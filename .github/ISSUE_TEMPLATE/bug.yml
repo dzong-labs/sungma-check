@@ -1,11 +1,11 @@
 name: Bug report
-description: Something in {{Repo}}, its docs or its workflows doesn't work as it should.
+description: Something in Sungma-check, its docs or its workflows doesn't work as it should.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        A security flaw goes through private reporting instead, never a public issue: see [SECURITY.md](https://github.com/dzong-labs/{{repo}}/blob/main/SECURITY.md).
+        A security flaw goes through private reporting instead, never a public issue: see [SECURITY.md](https://github.com/dzong-labs/sungma-check/blob/main/SECURITY.md).
   - type: input
     id: version
     attributes:

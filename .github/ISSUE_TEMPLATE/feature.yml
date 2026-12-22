@@ -1,23 +1,23 @@
 name: Feature request
-description: A concrete change you'd like {{Repo}} to make.
+description: A concrete change you'd like Sungma-check to make.
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        An idea that isn't concrete yet is better started in [Discussions](https://github.com/dzong-labs/{{repo}}/discussions). Check [ROADMAP.md](https://github.com/dzong-labs/{{repo}}/blob/main/ROADMAP.md) first: it lists what's planned and what isn't.
+        An idea that isn't concrete yet is better started in [Discussions](https://github.com/dzong-labs/sungma-check/discussions). Check [ROADMAP.md](https://github.com/dzong-labs/sungma-check/blob/main/ROADMAP.md) first: it lists what's planned and what isn't.
   - type: textarea
     id: problem
     attributes:
       label: The problem
-      description: What you're trying to do, and why {{Repo}} can't do it today.
+      description: What you're trying to do, and why Sungma-check can't do it today.
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
       label: The change you propose
-      description: How {{Repo}} would behave.
+      description: How Sungma-check would behave.
     validations:
       required: true
   - type: textarea

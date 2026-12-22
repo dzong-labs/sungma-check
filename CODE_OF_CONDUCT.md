@@ -1,13 +1,13 @@
 # Code of Conduct
 
-{{Repo}} is a technical project. This code covers how people treat each other in its issues, pull requests, reviews and any other project space, and it applies the same way to everyone.
+Sungma-check is a technical project. This code covers how people treat each other in its issues, pull requests, reviews and any other project space, and it applies the same way to everyone.
 
 ## Expected
 
 - Judge contributions on their technical merit: correctness, security, tests, clarity.
 - Criticize code and ideas, not people. Say what's wrong and, where you can, how to fix it.
 - Assume good faith. Ask before concluding someone meant harm.
-- Stay on topic. Project spaces are for {{Repo}}.
+- Stay on topic. Project spaces are for Sungma-check.
 - Accept a maintainer's decision once it's made, or make your case once more with new evidence.
 
 ## Not acceptable
@@ -22,8 +22,8 @@
 
 Report a problem to the maintainers through GitHub:
 
-- Privately, with the repository's [private report form](https://github.com/dzong-labs/{{repo}}/security/advisories/new). Start the title with "Code of conduct" so it isn't mistaken for a vulnerability. Only the maintainers see it, and it's kept confidential.
-- In an [issue](https://github.com/dzong-labs/{{repo}}/issues), if the matter needn't be private.
+- Privately, with the repository's [private report form](https://github.com/dzong-labs/sungma-check/security/advisories/new). Start the title with "Code of conduct" so it isn't mistaken for a vulnerability. Only the maintainers see it, and it's kept confidential.
+- In an [issue](https://github.com/dzong-labs/sungma-check/issues), if the matter needn't be private.
 
 You can also report a comment or an account to GitHub itself, with the "Report content" option on the comment or the profile.
 

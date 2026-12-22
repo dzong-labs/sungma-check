@@ -1,13 +1,13 @@
 [package]
-name = "{{crate}}"
+name = "sungma-check"
 version = "0.1.0"
 edition = "2024"
-description = "{{description}}"
+description = "Sungma's Check service: answers whether a subject holds a relation on an object"
 license = "Apache-2.0"
-repository = "https://github.com/dzong-labs/{{repo}}"
+repository = "https://github.com/dzong-labs/sungma-check"
 exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/scripts"]
 
-# {{Repo}}'s own code is safe Rust, tests included; only dependencies may use
+# Sungma-check's own code is safe Rust, tests included; only dependencies may use
 # unsafe.
 [lints.rust]
 unsafe_code = "forbid"

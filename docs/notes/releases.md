@@ -1,9 +1,9 @@
 ---
 title: A release is a signed tag on main, archived and signed by the release workflow
 type: note
-summary: The maintainer pushes a signed version tag on a main commit; the release workflow archives the tagged source and builds any package the repository ships, signs each file and their SHA256SUMS with a keyless GitHub artifact attestation, and puts them on a draft release that the maintainer reviews and publishes. A version is signed once and never changed. Binary and image builds come when {{Repo}} has code that ships as one.
+summary: The maintainer pushes a signed version tag on a main commit; the release workflow archives the tagged source and builds any package the repository ships, signs each file and their SHA256SUMS with a keyless GitHub artifact attestation, and puts them on a draft release that the maintainer reviews and publishes. A version is signed once and never changed. Binary and image builds come when Sungma-check has code that ships as one.
 status: evolving
-created: {{date}}
+created: 2026-12-22
 ---
 
 # A release is a signed tag on main, archived and signed by the release workflow
@@ -18,29 +18,29 @@ A release is the tagged source, plus any package the workflow builds, such as a 
 
    ```sh
    git switch main && git pull
-   git tag -s v0.1.0 -m "{{Repo}} 0.1.0"
+   git tag -s v0.1.0 -m "Sungma-check 0.1.0"
    git push origin v0.1.0
    ```
 
 2. The release workflow runs on the tag. When it finishes, a draft release holds the release's files and their `SHA256SUMS`, with notes GitHub generated from the merged pull requests.
-3. Edit the draft's notes for people who use {{Repo}}: what changed, and how to move across any breaking change. Then publish it.
+3. Edit the draft's notes for people who use Sungma-check: what changed, and how to move across any breaking change. Then publish it.
 
-{{Repo}} follows [Semantic Versioning](https://semver.org). Before 1.0, a breaking change bumps the minor version, `0.1.0` to `0.2.0`; anything else bumps the patch version.
+Sungma-check follows [Semantic Versioning](https://semver.org). Before 1.0, a breaking change bumps the minor version, `0.1.0` to `0.2.0`; anything else bumps the patch version.
 
 ## What the workflow does
 
 One job, `source`, runs on the tag, with only the permissions it needs. It:
 
 1. Refuses the tag unless its commit is on `main`, and refuses a tag that already has a release, draft or published.
-2. Archives the tagged commit with `git archive` as `{{crate}}-<version>.tar.gz`, every file under a `{{crate}}-<version>/` folder, packages anything else the repository ships, and writes `SHA256SUMS`.
-3. Signs each file with a GitHub artifact attestation, and keeps the signed bundle as `{{crate}}.intoto.jsonl`.
+2. Archives the tagged commit with `git archive` as `sungma-check-<version>.tar.gz`, every file under a `sungma-check-<version>/` folder, packages anything else the repository ships, and writes `SHA256SUMS`.
+3. Signs each file with a GitHub artifact attestation, and keeps the signed bundle as `sungma-check.intoto.jsonl`.
 4. Creates a draft release with the files, `SHA256SUMS` and the bundle.
 
 ## How signing works
 
 An artifact attestation is a Sigstore signature over a provenance statement: which repository, workflow, commit and run built the file. The workflow gets a short-lived certificate for its own identity from GitHub's Sigstore instance, signs with it, and discards it. No long-lived signing key exists, so there is none to store, rotate, leak or hand to a successor.
 
-A user checks a file with `gh attestation verify`, pinned to this repository and the release workflow, as SECURITY.md shows. The check fails unless the file was built and signed by `release.yml` in `dzong-labs/{{repo}}`.
+A user checks a file with `gh attestation verify`, pinned to this repository and the release workflow, as SECURITY.md shows. The check fails unless the file was built and signed by `release.yml` in `dzong-labs/sungma-check`.
 
 The tag is signed separately, by the maintainer's own key, so `git tag -v` and GitHub's "Verified" badge show who cut the release. That key signs only the tag, never the artifacts.
 

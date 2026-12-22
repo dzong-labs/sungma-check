@@ -1,4 +1,4 @@
-//! {{description}}
+//! Sungma's Check service: answers whether a subject holds a relation on an object
 
 /// The crate's version, as Cargo.toml sets it.
 #[must_use]
