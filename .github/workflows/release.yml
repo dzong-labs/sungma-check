@@ -51,7 +51,7 @@ jobs:
     - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
 
     - name: Package the crate
-      run: cargo package --locked
+      run: scripts/package.sh
 
     - name: Archive the tagged source, add the crate and sum them
       run: |

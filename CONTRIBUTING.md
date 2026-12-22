@@ -48,13 +48,21 @@ scripts/linux.sh mutants --workspace
 
 As in CI on a pull request, `mutants` tests only the lines changed since the branch left `origin/main`, committed or not. The build stays in the container and is discarded with it; named volumes keep the toolchain, the cargo registry and the installed tools.
 
+The weekly workflow checks that the release package is reproducible: `scripts/reproducible.sh` packages the crate twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
+
+`scripts/fuzz.sh` fuzzes every target under `fuzz/fuzz_targets`, on Linux, with a nightly toolchain and `cargo-fuzz`. There are no targets yet: `cargo fuzz init` adds the first, and with it comes a fuzz job in the Rust and Weekly workflows that runs the script.
+
+```sh
+NIGHTLY=nightly-2026-10-01 scripts/fuzz.sh 60
+```
+
 ## Tests
 
 Tests come with the change, written first where you can. New behaviour gets tests of that behaviour, and a bug fix gets a test that fails without the fix. A pull request that adds functionality without tests won't merge.
 
 ## Code and docs
 
-- A change a user can see updates the [README](README.md). Its pull request title becomes its line in the release notes on [GitHub Releases](https://github.com/dzong-labs/sungma-check/releases), so write the title for a user.
+- A change a user can see updates the [README](README.md). Its pull request title becomes its line in the release notes on [GitHub Releases](https://github.com/dzong-labs/sungma-check/releases), so write the title for a user. [CHANGELOG.md](CHANGELOG.md) holds the notes for 0.1.0 only.
 - No `unsafe`.
 - A new dependency, including a crate or a GitHub Action, needs a reason in the pull request. Prefer well-maintained ones with few dependencies of their own. Pin each action to a full commit SHA.
 - Never commit a key, a token, a password or other secret, even a test one.
