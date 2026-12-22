@@ -1,7 +1,8 @@
 name: Weekly
 
-# Branch coverage, weekly and by hand rather than on every change, because
-# runner minutes are limited. It reports and gates nothing.
+# The long runs: a check that the release package is reproducible, and
+# branch coverage. Weekly and by hand rather than on every change, because
+# runner minutes are limited.
 on:
   schedule:
     - cron: "17 8 * * 3"
@@ -14,6 +15,18 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  reproducible:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # No build cache, as in the release workflow; the builds are in clones
+    # outside the workspace, so a cache would only be saved, never used.
+    - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+    - name: Package twice and compare
+      run: scripts/reproducible.sh
+
   # Branch coverage needs a nightly compiler, so it runs here rather than
   # on every pull request; line coverage is enforced on every pull request.
   branch-coverage:
