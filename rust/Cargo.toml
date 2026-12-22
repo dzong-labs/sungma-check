@@ -1,0 +1,37 @@
+[package]
+name = "{{crate}}"
+version = "0.1.0"
+edition = "2024"
+description = "{{description}}"
+license = "Apache-2.0"
+repository = "https://github.com/dzong-labs/{{repo}}"
+exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/scripts"]
+
+# {{Repo}}'s own code is safe Rust, tests included; only dependencies may use
+# unsafe.
+[lints.rust]
+unsafe_code = "forbid"
+
+# No code panics, tests included: failures are values, and tests return
+# Result and propagate with ?. assert! and its kin are how a test fails.
+[lints.clippy]
+expect_used = "deny"
+get_unwrap = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+unwrap_in_result = "deny"
+unwrap_used = "deny"
+
+# cargo-mutants builds every mutant; debug info only slows those builds.
+# Line numbers in backtraces, without full debug info, and no incremental
+# state: both keep target/ small.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.mutants]
+inherits = "test"
+debug = "none"

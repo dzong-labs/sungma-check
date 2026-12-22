@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in {{Repo}}, its docs or its workflows doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A security flaw goes through private reporting instead, never a public issue: see [SECURITY.md](https://github.com/dzong-labs/{{repo}}/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The release tag, or the commit you used.
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did, and the output, error or log lines you got.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it
+      description: The steps, or a failing test. The smallest case that shows it is best. Remove secrets, host names and addresses you don't want public.
+    validations:
+      required: true

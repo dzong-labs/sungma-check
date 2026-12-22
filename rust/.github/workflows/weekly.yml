@@ -1,0 +1,37 @@
+name: Weekly
+
+# Branch coverage, weekly and by hand rather than on every change, because
+# runner minutes are limited. It reports and gates nothing.
+on:
+  schedule:
+    - cron: "17 8 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Branch coverage needs a nightly compiler, so it runs here rather than
+  # on every pull request; line coverage is enforced on every pull request.
+  branch-coverage:
+    runs-on: ubuntu-latest
+    env:
+      NIGHTLY: nightly-2026-10-01
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Install nightly
+      run: rustup toolchain install $NIGHTLY --profile minimal --component llvm-tools-preview
+    - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
+      with:
+        tool: cargo-llvm-cov@0.9.1
+    - name: Measure branch coverage
+      run: |
+        set -euo pipefail
+        cargo +$NIGHTLY llvm-cov --branch --workspace --locked --summary-only > coverage.txt
+        cat coverage.txt
+        { echo '```'; grep -E '^(Filename|TOTAL)' coverage.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
