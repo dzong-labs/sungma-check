@@ -44,9 +44,9 @@ fi
 "$(dirname "$0")/podman.sh"
 MSYS_NO_PATHCONV=1 exec podman run --rm \
   -v "$repo:/work" \
-  -v {{crate}}-cargo:/usr/local/cargo/registry \
-  -v {{crate}}-rustup:/usr/local/rustup \
-  -v {{crate}}-tools:/tools \
+  -v sungma-check-cargo:/usr/local/cargo/registry \
+  -v sungma-check-rustup:/usr/local/rustup \
+  -v sungma-check-tools:/tools \
   -e PATH=/tools/bin:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   "${target[@]}" \
   -e RUSTFLAGS="${RUSTFLAGS:--D warnings}" \
