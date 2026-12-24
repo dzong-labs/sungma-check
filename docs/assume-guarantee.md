@@ -1,7 +1,7 @@
 ---
 title: Assume-guarantee
 type: note
-summary: The guarantees Check owes its callers, the assumptions each rests on, and the edge cases that test each statement.
+summary: The guarantees Check owes its callers, the preconditions and assumptions each rests on, and the edge cases that test each statement.
 status: evolving
 ---
 
@@ -32,53 +32,75 @@ These symbols carry over to the Lean statements.
   | `a & b` | the subjects in both |
   | `a ! b` | the subjects in `a` and not in `b` |
 
-- `n` *depends on* `m` at `R` when the meaning of `n`'s rewrite uses `C R m`. It depends on `m` *through an exclusion* when that use is inside the right side of a `!`.
-- `n` is *stratified* at `R` when no cycle of dependencies that `n` reaches passes through an exclusion. The table then defines `C R n` even when dependencies form a cycle: it is the smallest set that satisfies the table, with every excluded set worked out before the set it is taken from. When `n` isn't stratified, the table can have no solution or several, and `C R n` is undefined.
+- A subject is *in* the closure of `n` at `R`, *out* of it, or *undefined*. Without exclusions, `C R n` is the smallest set that satisfies the table, even when facts form a cycle: a subject in it is in, and any other is out. With exclusions, treat the right side of each `!` as a set of its own, and guess what each holds:
+  1. Guess that every right side is empty. The smallest sets that satisfy the table under that guess leave nobody out who could be in, so they are upper bounds.
+  2. Guess that each right side holds what its upper bound does. The smallest sets are now lower bounds: they hold nobody who could be out.
+  3. Guess each right side from its lower bound for new upper bounds, then from those for new lower ones, until neither changes. Only finitely many facts count at `R`, so this ends.
+
+  A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is undefined: its membership hangs on a cycle through an exclusion, and the table can't settle it. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is undefined.
 - A *question* is a subjectset `n`, a subject `s` and, optionally, a zookie `z`, the oldest revision the caller accepts. Check chooses a revision `R` and gives an *answer*, member or not member, or it gives an *error*. An error is not an answer.
 
 ## Guarantees
 
-G1 and G2 are what Check exists for. The rest say when an answer can be relied on and what comes back when there is none.
+These are the same for every implementation. G1 and G2 are what Check exists for. The rest say when an answer can be relied on and what comes back when there is none.
 
-G1. **Sound.** If Check answers member at `R`, then `s ∈ C R n`. Rests on A1, A3, A4 and A5.
+G1. **Sound.** If Check answers member at `R`, then `s` is in the closure of `n` at `R`. Rests on P1, P2 and A1.
 
-G2. **Complete.** If Check answers not member at `R`, then `s ∉ C R n`. Rests on A1, A3, A4 and A5.
+G2. **Complete.** If Check answers not member at `R`, then `s` is out of the closure of `n` at `R`. Rests on P1, P2 and A1. When `s` is undefined, G1 and G2 allow neither answer, so Check gives an error.
 
-G3. **Grounded.** A member answer cites at least one fact, its grounds. Every ground counts at `R`. With each excluded set fixed at what it is at `R`, the grounds alone put `s` in the closure of `n`. Rests on A1, A3, A4 and A5.
+G3. **Grounded.** A member answer cites at least one fact, its grounds. Every ground counts at `R`. Given which subjects are out of each right side at `R`, the grounds alone put `s` in the closure of `n`. Rests on P1, P2 and A1.
 
-G4. **Fresh.** An answer names the `R` it was given at, and `R ≥ z`. A caller whose zookie came from a write therefore gets an answer that takes that write into account. The first sentence rests on no assumption, the second on A1.
+G4. **Fresh.** An answer names the `R` it was given at, and `R ≥ z`. Rests on no assumption.
 
-G5. **Repeatable.** Any two answers to the same `n` and `s` at the same `R` are equal, whenever they are asked, whichever Check answers, and in whatever order or however concurrently it evaluates. One of them may be an error instead. Follows from G1 and G2 for both answers, and from A2.
+G6. **No guesses.** Check answers only when what it read settles the answer: if some reads failed, the answer is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching an answer, or when the answer hangs on a detected violation of a precondition or an assumption. Rests on no assumption.
 
-G6. **No guesses.** Check answers only when what it read settles the answer: if some reads failed, the answer is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching an answer, or when the answer hangs on a detected violation of an assumption. Rests on no assumption.
+G7. **Ends.** Every question ends in an answer or an error, whatever cycles the facts form. Rests on A3.
 
-G7. **Ends.** Every question ends in an answer or an error, whatever cycles the facts form. Rests on A6.
+### Derived
+
+These follow from the guarantees above, so they are proved once, and no implementation proves them again.
+
+G5. **Repeatable.** Any two answers to the same `n` and `s` at the same `R` are equal, whenever they are asked, whichever Check answers, and in whatever order or however concurrently it evaluates. One of them may be an error instead. Follows from G1 and G2 for both answers, since no subject is both in and out, and from A2, which keeps the closure at `R` the same for both.
+
+G8. **Takes a write into account.** Suppose a write commits at `w`, and a question carries `w` as its zookie. An answer is then the membership at some `R ≥ w`, where the facts and namespace versions the write added hold and those it retired don't, unless a later write, up to `R`, changed them. Follows from G1, G2 and G4. This is what a caller uses Check for after a change.
+
+## Preconditions
+
+These are about what Write stores, whichever evaluator or store Check uses. They are stated once, like the guarantees. Each is *trusted* or *detectable*, as the assumptions are.
+
+P1. **Valid namespaces.** Every stored namespace version is one Write accepted: its rewrites are finite, every relation a rewrite uses on its own resource is declared, and its epochs are right. Detectable in part: a version Check can't read as a namespace is an error. A wrong epoch is trusted.
+
+P2. **Stable names.** Where Write stores names as ids, each name has one id and each id one name, and neither is ever reassigned. Trusted.
 
 ## Assumptions
 
-Each assumption is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give an error, per G6). None of them names a database: whatever store Check reads from has to meet A1 and A2.
+These are about the store Check reads from, so each store has to be shown to meet them. None of them names a database. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give an error, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it.
 
 A1. **Exact reads.** Every read in one check is made at that check's `R`, and a read that succeeds returns exactly the facts and the namespace version whose spans cover `R`. Being old is fine. Missing a write from before `R` is not, whether the read came from a replica, a cache or the primary. Trusted.
 
 A2. **Settled past.** Once Check has answered at `R`, no later write changes which facts and namespace versions hold at `R`. Trusted.
 
-A3. **Valid namespaces.** Every stored namespace version is one Write accepted: its rewrites are finite, every relation a rewrite uses on its own resource is declared, and its epochs are right. Detectable in part: a version Check can't read as a namespace is an error. A wrong epoch is trusted.
+A3. **Reads end.** Every read returns or fails in bounded time. Trusted. Used only for G7.
 
-A4. **Stable names.** Where names are stored as ids, each name has one id and each id one name, and neither is ever reassigned. Trusted.
+A cycle through an exclusion is not assumed away. Check gives an error when the answer hangs on one, so G1 and G2 hold whatever the facts are.
 
-A5. **No cycle through an exclusion.** `n` is stratified at `R`. Detectable: evaluating `n` comes back to a subjectset still being evaluated, with an exclusion between the two. Whether Check is where this gets caught is an open question.
-
-A6. **Reads end.** Every read returns or fails in bounded time. Trusted. Used only for G7.
-
-| Guarantee | Assumptions |
+| Guarantee | Rests on |
 | --- | --- |
-| G1 | A1, A3–A5 |
-| G2 | A1, A3–A5 |
-| G3 | A1, A3–A5 |
-| G4 | none for `R ≥ z`; A1 for seeing the write |
-| G5 | A1–A5 |
+| G1 | P1, P2, A1 |
+| G2 | P1, P2, A1 |
+| G3 | P1, P2, A1 |
+| G4 | none |
+| G5 | P1, P2, A1, A2 |
 | G6 | none |
-| G7 | A6 |
+| G7 | A3 |
+| G8 | P1, P2, A1 |
+
+## Proofs and tests
+
+- **Evaluators and stores are proved apart.** An evaluator is proved to meet G1–G4, G6 and G7 over any store that meets A1–A3. A store is shown to meet A1–A3 on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
+- **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed snapshots can give an answer true at no revision.
+- **Property tests** compare Check with a slow reference evaluator that follows the model step by step, on random facts and rewrites, cycles included.
+- **Kani** checks the logic that combines member, not member and error across `|`, `&` and `!`, which is small enough to cover in full.
 
 ## Edge cases
 
@@ -118,9 +140,9 @@ E13. **Folders in a ring.** Two folders, each the other's parent. The same as E1
 
 E14. **A ring on the excluded side.** `file:x#banned@group:a#member`, with E12's empty ring. The cycle doesn't pass through the exclusion, so the ring's closure is defined. It holds no identity, so no identity is excluded. Tests G1, G7.
 
-E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is in `viewer` exactly when she isn't in `banned`, and in `banned` exactly when she is in `viewer`. No closure satisfies the table. Tests A5, G6.
+E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is in `viewer` exactly when she isn't in `banned`, and in `banned` exactly when she is in `viewer`. No set satisfies the table, she is undefined in both, and Check gives an error for either. Tests G1, G2, G6.
 
-E16. **The same facts, another subject.** Under E15's facts, bob is bound by no fact. He isn't in the left side of `viewer`'s exclusion, so he is not a member however the right side comes out. A5 fails, but his answer doesn't hang on it. Tests G6.
+E16. **The same facts, another subject.** Under E15's facts, bob is bound by no fact. He isn't in the left side of `viewer`'s exclusion, so he is out of it however the right side comes out: not a member. The cycle doesn't touch his answer. Tests G2, G6.
 
 ### Revisions
 
@@ -130,7 +152,7 @@ E18. **A relation dropped and declared again.** A fact written at 12 under a rel
 
 E19. **Two snapshots in one check.** At 10 alice is removed from `group:eng`. At 11 `file:x#viewer@group:eng#member` is written. A check at 11 that reads the new fact but the group as it was at 9 answers member, and alice was never one at any revision. Tests A1.
 
-E20. **A zookie ahead of Check.** `z` is later than the latest revision Check can read at. An error, or a wait until it can; never an answer at an older revision. Tests G4.
+E20. **A zookie ahead of Check.** `z` is later than the latest revision Check can read at. An error, or a wait until it can; never an answer at an older revision. Tests G4, G8.
 
 E21. **No zookie.** Any `R` satisfies G4, even an old one. Tests G4. Whether to promise more is an open question.
 
@@ -158,7 +180,8 @@ E25. **A limit passed.** A chain of groups is longer than Check follows. An erro
 
 ## Open questions
 
-- **What to do about a cycle through an exclusion (A5, E15).** Sungma's current Check answers member for alice in both `file:x#viewer` and `file:x#banned`, though `viewer` leaves out everyone in `banned`. The proposal is that Check gives an error when the answer hangs on such a cycle, as G6 says. The alternative is for Write to refuse any namespace whose rewrites and constraints could form one. That catches it early, but it also refuses models whose facts never would, and because each namespace is written on its own, a later version of one can complete a cycle through another. Write could still warn.
+- **When Check must answer.** Nothing here makes it: a Check that always gave an error would meet every guarantee. The candidate is that a question whose subject is in or out gets an answer when no read fails and no limit is passed. That rules out giving an error for every cycle through an exclusion that evaluation meets, when the subject isn't undefined.
+- **Whether Write warns about a cycle through an exclusion.** Check gives an error when an answer hangs on one (E15). Write can't refuse every namespace that could form one without refusing models whose facts never do, and because each namespace is written on its own, a later version of one can complete a cycle through another. It could still warn.
 - **A name Sungma has never seen (E9).** The current Check answers a third thing, unknown. By the model, the closure is empty and the answer is not member. Unknown catches a caller's typo, and it also tells a prober which names exist.
 - **How fresh an answer without a zookie is (E21).** G4 promises nothing. Sungma's one-timeline spec says such a check reads the latest snapshot, which is more than a cached or replicated store may be able to give.
 - **A limit on total work.** The current limit is on how deep a check goes, 100 subjectsets. Work can still grow with the number of paths. G7 says a check ends, not that it ends soon.
