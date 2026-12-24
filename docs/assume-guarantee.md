@@ -7,7 +7,7 @@ status: evolving
 
 # Assume-guarantee
 
-Check answers one question: is this subject a member of the closure of this subjectset? A relation means whatever the caller gives it, `banned` as much as `viewer`, so what membership permits is the caller's conclusion.
+Check answers one question: is this subject a member of the closure of this subjectset? A relation's name means nothing to Check. What membership implies is the caller's conclusion.
 
 This says what Check must do. No code here meets it yet.
 
@@ -82,7 +82,7 @@ A6. **Reads end.** Every read returns or fails in bounded time. Trusted. Used on
 
 ## Edge cases
 
-Unless a case says otherwise, `viewer` is `(this | owner | (parent, viewer)) ! banned`, and `owner`, `banned`, `parent` and `member` are `this`.
+Unless a case says otherwise, `viewer` is `(this | owner | (parent, viewer)) ! banned`, and `owner`, `banned`, `parent` and `member` are `this`. The names are only names: any relation can be the right side of a `!`.
 
 ### Membership
 
@@ -92,7 +92,7 @@ E2. **A group and its members.** With `file:x#viewer@group:eng#member` and `grou
 
 E3. **A group in, one of its members out.** Add `group:eng#member@bob` and `file:x#banned@bob`. Bob is not a member of `file:x#viewer`, and `group:eng#member` still is. A subjectset's membership says nothing about each of its own members. Tests G1, G2.
 
-E4. **A group banned.** `file:x#banned@group:eng#member` excludes the group and everyone in its closure. Tests G2.
+E4. **A group on the excluded side.** With `file:x#banned@group:eng#member`, neither the group nor any subject in its closure is a member of `file:x#viewer`. Tests G2.
 
 E5. **A set and itself.** `group:eng#member` is not a member of its own closure unless the facts lead back to it, as in E12. Tests G2.
 
@@ -106,7 +106,7 @@ E8. **Nested exclusions.** `a ! b ! c` is `(a ! b) ! c`, so members of `b` and m
 
 E9. **Undeclared relation or namespace.** The closure is empty: not a member. Tests G2. What to answer for a name Sungma has never seen is an open question.
 
-E10. **Undeclared on the excluded side.** An undeclared set on the right of a `!` is empty, so it excludes nobody. Dropping `banned`'s facts by dropping a relation they pass through can therefore add members. Tests G1.
+E10. **Undeclared on the excluded side.** An undeclared set on the right of a `!` is empty, so it takes nothing away. Dropping a relation the right side draws on can therefore add members to the whole. Tests G1.
 
 E11. **Before the first write.** Every closure is empty. Tests G2.
 
@@ -118,7 +118,7 @@ E13. **Folders in a ring.** Two folders, each the other's parent. The same as E1
 
 E14. **A ring on the excluded side.** `file:x#banned@group:a#member`, with E12's empty ring. The cycle doesn't pass through the exclusion, so the ring's closure is defined. It holds no identity, so no identity is excluded. Tests G1, G7.
 
-E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is a viewer unless she is banned, and is banned if she is a viewer. No closure satisfies the table. Tests A5, G6.
+E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is in `viewer` exactly when she isn't in `banned`, and in `banned` exactly when she is in `viewer`. No closure satisfies the table. Tests A5, G6.
 
 E16. **The same facts, another subject.** Under E15's facts, bob is bound by no fact. He isn't in the left side of `viewer`'s exclusion, so he is not a member however the right side comes out. A5 fails, but his answer doesn't hang on it. Tests G6.
 
@@ -140,13 +140,13 @@ E22. **A write during a check.** The write is after `R`, so nothing it did shows
 
 E23. **A failed read that doesn't matter.** One side of a union fails to read and the other holds the subject: member. One side of an intersection fails to read and the other doesn't hold the subject: not member. The right side of an exclusion holds the subject and the left fails to read: not member. Tests G6.
 
-E24. **A failed read that does.** The left side of an exclusion holds the subject and the right fails to read. An error, not member: a missing ban is not the absence of one. Tests G6.
+E24. **A failed read that does.** The left side of an exclusion holds the subject and the right fails to read. An error, not member: a right side that couldn't be read is not an empty one. Tests G6.
 
 E25. **A limit passed.** A chain of groups is longer than Check follows. An error, never not member. Another path might have reached an answer first, so whether this question gives an answer or an error can depend on the order of evaluation. If it gives an answer, the answer is the same one. Tests G5, G6.
 
 ## Non-guarantees
 
-- Nothing about permission. A member of `banned` is a member.
+- Nothing about what membership means. That is the caller's.
 - Not that an answer is current. It is true at `R`, and later writes may already have changed it.
 - Not that the subject is who the caller says. Check answers about the subject it is given.
 - Not that the facts are right. Check derives from what was written.
