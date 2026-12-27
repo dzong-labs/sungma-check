@@ -371,9 +371,13 @@ theorem inter_takes_both :
 def e10 : Facts :=
   [(viewers file, bob), (banned file, .set (members eng)), (members eng, bob)]
 
-/-- The document's rules after `group` drops `member`. -/
+def droppedRules (n : Subjectset) : Option Rewrite :=
+  if n.object.ns = "group" then none else rules n
+
+/-- The document's rules after `group` drops `member`. A fact that points at a
+subjectset no longer declared stops counting. -/
 def dropped (F : Facts) : Snapshot :=
-  ⟨fun n => if n.object.ns = "group" then none else rules n, fun n s => (n, s) ∈ F⟩
+  ⟨droppedRules, fun n s => (n, s) ∈ F ∧ ∀ m, s = .set m → (droppedRules m).isSome⟩
 
 /-- E10: dropping a relation the right side draws on leaves that set empty, so
 it takes nothing away and bob becomes a member. -/
@@ -387,18 +391,18 @@ theorem e10_undeclared_on_the_excluded_side :
   · rintro s ⟨e, hr, _⟩
     cases hr
   · refine in_of_holds rfl (.excl (.unionLeft (.unionLeft
-      (.fact ⟨rfl, by simp [dropped, e10]⟩))) fun up => ?_)
+      (.fact ⟨rfl, by simp [dropped, e10, bob]⟩))) fun up => ?_)
     change (dropped e10).Holds (dropped e10).lower (viewers file) (.computed "banned") bob at up
     cases up with
     | computed hr h =>
       cases hr
       cases h with
       | fact h =>
-        have := h.2
-        simp [dropped, e10, bob, viewers, members, banned] at this
+        have := h.2.1
+        simp [e10, bob, viewers, members, banned] at this
       | nested h hr _ =>
-        have := h.2
-        simp [dropped, e10, viewers, members, banned] at this
+        have := h.2.1
+        simp [e10, viewers, members, banned] at this
         subst this
         cases hr
 
@@ -696,8 +700,8 @@ theorem e15_no_solution : ¬ ∃ T, (doc e15).Solves T := by
 
 /-- E15: Check gives an error for either. -/
 theorem e15_gets_error {S : Nat → Snapshot} {calls : Call → Prop} (g1 : Sound S calls)
-    (g2 : Complete S calls) (g4 : Fresh calls) {c : Call} (hc : calls c)
-    (facts : S c.revision = doc e15)
+    (g2 : Complete S calls) (g4 : Latest calls) {c : Call} (hc : calls c)
+    (facts : S c.latest = doc e15)
     (set : c.question.set = viewers file ∨ c.question.set = banned file)
     (subject : c.question.subject = alice) : ∃ retry, c.result = .error retry := by
   refine contradictory_gets_error g1 g2 g4 hc ?_
@@ -728,10 +732,10 @@ theorem e16_another_subject :
 
 /-- E16: so Check, when nothing fails, answers not member. -/
 theorem e16_answered {S : Nat → Snapshot} {calls : Call → Prop} (meets : Meets S calls)
-    {c : Call} (hc : calls c) (clear : c.clear) (facts : S c.revision = doc e15)
-    (set : c.question.set = viewers file) (subject : c.question.subject = bob) :
-    c.result = .notMember c.revision :=
-  answers_not_member meets hc clear (by rw [facts, set, subject]; exact e16_another_subject.1)
+    {c : Call} (hc : calls c) (clear : c.clear) (accepts : c.question.Accepts c.latest)
+    (facts : S c.latest = doc e15) (set : c.question.set = viewers file)
+    (subject : c.question.subject = bob) : c.result = .notMember c.latest :=
+  answers_not_member meets hc clear accepts (by rw [facts, set, subject]; exact e16_another_subject.1)
 
 def e26 : Facts := (banned file, alice) :: e15
 
@@ -746,13 +750,13 @@ theorem e26_fact_settles_the_cycle :
 
 /-- E26: so Check, when nothing fails, answers both. -/
 theorem e26_answered {S : Nat → Snapshot} {calls : Call → Prop} (meets : Meets S calls)
-    {c : Call} (hc : calls c) (clear : c.clear) (facts : S c.revision = doc e26)
-    (subject : c.question.subject = alice) :
-    (c.question.set = viewers file → c.result = .notMember c.revision) ∧
-      (c.question.set = banned file → c.result = .member c.revision) :=
-  ⟨fun set => answers_not_member meets hc clear
+    {c : Call} (hc : calls c) (clear : c.clear) (accepts : c.question.Accepts c.latest)
+    (facts : S c.latest = doc e26) (subject : c.question.subject = alice) :
+    (c.question.set = viewers file → c.result = .notMember c.latest) ∧
+      (c.question.set = banned file → c.result = .member c.latest) :=
+  ⟨fun set => answers_not_member meets hc clear accepts
       (by rw [facts, set, subject]; exact e26_fact_settles_the_cycle.1),
-    fun set => answers_member meets hc clear
+    fun set => answers_member meets hc clear accepts
       (by rw [facts, set, subject]; exact e26_fact_settles_the_cycle.2)⟩
 
 end SungmaCheck.Cases
