@@ -73,7 +73,7 @@ theorem closed {F : Facts} {s : Subject} {T : Subjectset → Prop} {X : Guess}
     · exact .inr (.inl h)
     · exact .inr (.inr ⟨u, p, h.2, hp, hx⟩)
 
-/-- With no fact under any `banned`, the right side is empty. -/
+/-- With no fact under any `banned`, the excluded side is empty. -/
 theorem nothing_banned {F : Facts} {s : Subject} {o : Resource}
     (none_ : ∀ n u, (n, u) ∈ F → n.relation ≠ "banned") :
     ¬ (doc F).upper (viewers o) right s := by
@@ -161,7 +161,7 @@ theorem e4_closure_of_group {s : Subject} (h : (doc e4).In (members eng) s) :
   · simpa [doc, e4, members, viewers, banned, file, eng] using h
   · simp [doc, e4, members, viewers, banned, file, eng, alice, bob] at h
 
-/-- E4: neither a group on the right side nor anyone in it is a member. -/
+/-- E4: neither a group on the excluded side nor anyone in it is a member. -/
 theorem e4_group_on_the_excluded_side {s : Subject}
     (h : s = .set (members eng) ∨ (doc e4).In (members eng) s) :
     (doc e4).Out (viewers file) s :=
@@ -371,19 +371,19 @@ theorem inter_takes_both :
 def e10 : Facts :=
   [(viewers file, bob), (banned file, .set (members eng)), (members eng, bob)]
 
-def droppedRules (n : Subjectset) : Option Rewrite :=
+def retiredRules (n : Subjectset) : Option Rewrite :=
   if n.object.ns = "group" then none else rules n
 
-/-- The document's rules after `group` drops `member`. A fact that points at a
-subjectset no longer declared stops counting. -/
-def dropped (F : Facts) : Snapshot :=
-  ⟨droppedRules, fun n s => (n, s) ∈ F ∧ ∀ m, s = .set m → (droppedRules m).isSome⟩
+/-- The document's rules after `group` retires `member`. A fact that refers to a
+retired relation is orphaned. -/
+def retired (F : Facts) : Snapshot :=
+  ⟨retiredRules, fun n s => (n, s) ∈ F ∧ ∀ m, s = .set m → (retiredRules m).isSome⟩
 
-/-- E10: dropping a relation the right side draws on leaves that set empty, so
+/-- E10: retiring a relation the excluded side draws on leaves that set empty, so
 it takes nothing away and bob becomes a member. -/
 theorem e10_undeclared_on_the_excluded_side :
-    (doc e10).Out (viewers file) bob ∧ (∀ s, ¬ (dropped e10).In (members eng) s) ∧
-      (dropped e10).In (viewers file) bob := by
+    (doc e10).Out (viewers file) bob ∧ (∀ s, ¬ (retired e10).In (members eng) s) ∧
+      (retired e10).In (viewers file) bob := by
   refine ⟨?_, ?_, ?_⟩
   · exact out_of_excluded rfl (lower_of_holds (.computed (q := "banned") rfl
       (.nested (m := members eng) ⟨rfl, by simp [doc, e10, banned, viewers]⟩ rfl
@@ -391,8 +391,8 @@ theorem e10_undeclared_on_the_excluded_side :
   · rintro s ⟨e, hr, _⟩
     cases hr
   · refine in_of_holds rfl (.excl (.unionLeft (.unionLeft
-      (.fact ⟨rfl, by simp [dropped, e10, bob]⟩))) fun up => ?_)
-    change (dropped e10).Holds (dropped e10).lower (viewers file) (.computed "banned") bob at up
+      (.fact ⟨rfl, by simp [retired, e10, bob]⟩))) fun up => ?_)
+    change (retired e10).Holds (retired e10).lower (viewers file) (.computed "banned") bob at up
     cases up with
     | computed hr h =>
       cases hr
@@ -412,7 +412,7 @@ def viaRight (declared : Bool) : Snapshot :=
     fun n s => (n, s) ∈
       [(viewers file, bob), (parents file, .resource specs), (⟨specs, "q"⟩, bob)]⟩
 
-/-- E10: a right side that is itself undeclared, `(parent, q)` with `q`
+/-- E10: an excluded side that is itself undeclared, `(parent, q)` with `q`
 undeclared on the parent, takes nothing away. -/
 theorem e10_undeclared_right_side :
     (viaRight true).Out (viewers file) bob ∧ (viaRight false).In (viewers file) bob := by
@@ -610,8 +610,8 @@ theorem e14_ring_on_the_excluded_side :
 
 def e15 : Facts := [(viewers file, alice), (banned file, .set (viewers file))]
 
-/-- Under E15's facts alice is in the right side exactly when she isn't in it:
-given a guess that leaves her out, the right side holds her. -/
+/-- Under E15's facts alice is in the excluded side exactly when she isn't in it:
+given a guess that leaves her out, the excluded side holds her. -/
 theorem e15_right_of_not {X : Guess} (h : ¬ X (viewers file) right alice) :
     (doc e15).Holds X (viewers file) right alice :=
   .computed (q := "banned") rfl
@@ -739,7 +739,7 @@ theorem e16_answered {S : Nat → Snapshot} {calls : Call → Prop} (meets : Mee
 
 def e26 : Facts := (banned file, alice) :: e15
 
-/-- E26: a fact puts alice on the right side outright, which settles the cycle:
+/-- E26: a fact puts alice on the excluded side outright, which settles the cycle:
 she is out of `viewer` and in `banned`. -/
 theorem e26_fact_settles_the_cycle :
     (doc e26).Out (viewers file) alice ∧ (doc e26).In (banned file) alice := by

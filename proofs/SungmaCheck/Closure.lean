@@ -9,7 +9,7 @@ namespace SungmaCheck.Snapshot
 variable (S : Snapshot)
 
 /-- One row of the table, with the subjectsets `s` is in given by `T` and the
-right sides read from `X`. -/
+excluded sides read from `X`. -/
 def Reading (s : Subject) (T : Subjectset → Prop) (X : Guess) (n : Subjectset) : Rewrite → Prop
   | .this => S.Counted n s ∨ ∃ m, S.Counted n (.set m) ∧ T m
   | .computed q => T ⟨n.object, q⟩
@@ -141,7 +141,7 @@ theorem out_of_closed {s : Subject} {T : Subjectset → Prop} {n : Subjectset}
     S.Out n s :=
   fun ⟨e, hr, up⟩ => h (closed n e hr (S.holds_reading closed up))
 
-/-- What the right side of a `!` surely holds, the whole doesn't. -/
+/-- What the excluded side of a `!` surely holds, the whole doesn't. -/
 theorem not_upper_excl {n : Subjectset} {a b : Rewrite} {s : Subject} (h : S.lower n b s) :
     ¬ S.upper n (.excl a b) s :=
   fun up => ((S.upper_iff _ _ _).1 up).2 h
@@ -163,7 +163,7 @@ def DependsOn (n : Subjectset) : Rewrite → Subjectset → Prop
   | .inter a b, m => DependsOn n a m ∨ DependsOn n b m
   | .excl a b, m => DependsOn n a m ∨ DependsOn n b m
 
-/-- The subjectsets `e` at `n` reads under the right side of a `!`. -/
+/-- The subjectsets `e` at `n` reads under the excluded side of a `!`. -/
 def DependsOnRight (n : Subjectset) : Rewrite → Subjectset → Prop
   | .this, _ | .computed _, _ | .via _ _, _ => False
   | .union a b, m | .inter a b, m => DependsOnRight n a m ∨ DependsOnRight n b m

@@ -38,7 +38,7 @@ structure Snapshot where
   facts : Subjectset → Subject → Prop
 
 /-- A value for every rewrite at every subjectset. As a guess, only its values
-at the right sides of a `!` are read. -/
+at the excluded sides of a `!` are read. -/
 def Guess := Subjectset → Rewrite → Subject → Prop
 
 instance : LE Guess := ⟨fun X Y => ∀ n e s, X n e s → Y n e s⟩
@@ -49,7 +49,7 @@ variable (S : Snapshot)
 
 def Counted (n : Subjectset) (s : Subject) : Prop := (S.rule n).isSome ∧ S.facts n s
 
-/-- `s` is in the meaning of `e` at `n`, when each right side of a `!` is read
+/-- `s` is in the meaning of `e` at `n`, when each excluded side of a `!` is read
 from the guess `X`. Being inductive, it is the smallest such meaning. -/
 inductive Holds (X : Guess) : Subjectset → Rewrite → Subject → Prop where
   | fact {n s} : S.Counted n s → Holds X n .this s
@@ -64,7 +64,7 @@ inductive Holds (X : Guess) : Subjectset → Rewrite → Subject → Prop where
   | inter {n a b s} : Holds X n a s → Holds X n b s → Holds X n (.inter a b) s
   | excl {n a b s} : Holds X n a s → ¬ X n b s → Holds X n (.excl a b) s
 
-/-- Γ: the sets that result from the guess `X`, right sides included. -/
+/-- Γ: the sets that result from the guess `X`, excluded sides included. -/
 def gamma (X : Guess) : Guess := fun n e s => S.Holds X n e s
 
 /-- The least fixpoint of Γ∘Γ, as the meet of its pre-fixpoints. -/
