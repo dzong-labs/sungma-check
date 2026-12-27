@@ -5,7 +5,7 @@ edition = "2024"
 description = "Sungma's Check service: answers whether a subject holds a relation on an object"
 license = "Apache-2.0"
 repository = "https://github.com/dzong-labs/sungma-check"
-exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/scripts"]
+exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/proofs", "/scripts"]
 
 # Sungma-check's own code is safe Rust, tests included; only dependencies may use
 # unsafe.

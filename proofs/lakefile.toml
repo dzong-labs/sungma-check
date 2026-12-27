@@ -1,0 +1,6 @@
+name = "sungma-check-proofs"
+defaultTargets = ["SungmaCheck"]
+
+[[lean_lib]]
+name = "SungmaCheck"
+globs = ["SungmaCheck", "SungmaCheck.+"]

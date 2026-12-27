@@ -1,0 +1,51 @@
+name: Proofs
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # Builds the Lean proofs, and fails if any proof rests on an axiom beyond
+  # Lean's standard three, which catches `sorry`. It runs on every change:
+  # the build takes under a minute, and a path filter could skip it.
+  check:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    # The axiom audit sees only what SungmaCheck.lean imports.
+    - name: Require every proof file to be imported
+      working-directory: proofs
+      run: |
+        diff <(find SungmaCheck -name '*.lean' | sed 's|\.lean$||; s|/|.|g; s|^|import |' | sort) \
+          <(grep '^import ' SungmaCheck.lean | sort)
+    - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+      with:
+        lake-package-directory: proofs
+        auto-config: false
+        build: true
+        build-args: --wfail
+        axiom-audit: true
+        # A restored build could hide a proof that no longer checks.
+        use-github-cache: false
+
+  # The status check to require for the proofs.
+  proofs-passed:
+    name: proofs passed
+    if: always()
+    needs: [ check ]
+    runs-on: ubuntu-latest
+    steps:
+    - name: Require every job to succeed
+      if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+      run: exit 1
