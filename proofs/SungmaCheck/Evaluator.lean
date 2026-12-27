@@ -978,6 +978,11 @@ theorem completes_made (c : S.Completes (got St V S)) : S.Completes (made St V) 
     next read => exact c.facts n f (by simp only [got, ite_eq_left read, h])
     next => cases h
 
+theorem completes_of_reads (c : S.Completes St.answers.reads) (V : List Subjectset) :
+    S.Completes (made St V) := by
+  constructor <;> intro n x h <;> simp only [made] at h <;> split at h <;>
+    first | exact c.rule n x h | exact c.facts n x h | cases h
+
 theorem got_of_all_known (failed : anyFailed St V = false) (bad : anyBad St V = false)
     (c : S.Completes (made St V)) : got St V S = .of S := by
   simp only [anyFailed, anyBad, Bool.or_eq_false_iff, List.any_eq_false] at failed bad
@@ -1234,6 +1239,21 @@ theorem verdicts_from_reads_made (St : Store) (limit : Nat) (q : Question) (R : 
   exact ⟨fun T h => ⟨(sound.member T h).2.2.2.2,
       fun _ c => Reads.decidedIn_in c (sound.member T h).2.2.2.1⟩,
     fun T h _ c => Reads.decidedOut_out c (sound.notMember T h).2.2.2⟩
+
+/-- An error with no failed read, bad data, token ahead or passed limit is over a
+subject that is contradictory in every completion of the reads made. -/
+theorem contradictory_of_error {St : Store} {limit : Nat} {q : Question} {R : Nat} {S : Snapshot}
+    {again : Bool} (error : (evaluate St limit q R).result = .error again)
+    (failed : anyFailed St (evaluate St limit q R).followed = false)
+    (bad : anyBad St (evaluate St limit q R).followed = false) (accepts : q.Accepts R)
+    (limited : (evaluate St limit q R).limited = false)
+    (c : S.Completes (made St (evaluate St limit q R).followed)) :
+    S.Contradictory q.set q.subject := by
+  refine Classical.not_not.1 fun no => ?_
+  have sound := says St limit q R (got St (evaluate St limit q R).followed S) (got_agrees _ _ _)
+  have answered := sound.decides (got_of_all_known failed bad c ▸ (S.decides_of _ _).2 no)
+    accepts limited
+  rcases answered with a | a <;> cases a.symm.trans error
 
 /-- G7: at most `limit` subjectsets are followed, none twice, and each costs at
 most a read of its rule and one of its facts, and as many again for each `(t, q)`
