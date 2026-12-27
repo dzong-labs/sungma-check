@@ -9,7 +9,7 @@ status: evolving
 
 Check answers one question: is this subject a member of the closure of this subjectset? A relation's name means nothing to Check. What membership implies is the caller's conclusion. Words follow [Sungma's glossary](https://github.com/dzong-labs/Sungma/tree/main/docs/glossary), and the storage and language rules this rests on are in [Sungma's specs](https://github.com/dzong-labs/Sungma/tree/main/docs/specs).
 
-This says what Check must do. No code here meets it yet.
+This says what Check must do. No Rust code here meets it yet. The reference evaluator in [the proofs](../proofs/README.md) meets the guarantees modelled there.
 
 ## Model
 

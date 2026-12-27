@@ -1,5 +1,7 @@
 import SungmaCheck.Cases
 import SungmaCheck.Closure
+import SungmaCheck.Evaluator
+import SungmaCheck.EvaluatorCases
 import SungmaCheck.Finite
 import SungmaCheck.FiniteCases
 import SungmaCheck.Grounds
