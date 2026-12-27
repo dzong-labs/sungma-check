@@ -121,7 +121,8 @@ theorem repeatable {S : Nat → Snapshot} (g1 : Sound calls) (g2 : Complete call
 
 /-- G8: a verdict on a question carrying a write's revision `w` as its token is
 given at some revision from `w` on, and is true of what the check read. That
-what it read includes the write is A1 and P5, which aren't modelled. -/
+what it read includes the write is A1 and P5, which `Timeline.lean` models
+apart from calls. -/
 theorem takes_write_into_account (g1 : Sound calls) (g2 : Complete calls)
     (g4 : Latest calls) {c : Call} (hc : calls c) {w : Nat} (z : c.question.token = some w)
     {R : Nat} (a : c.result.AnswersAt R) :

@@ -1,6 +1,6 @@
 # Proofs
 
-A Lean 4 model of the closure Check answers about, the statements of its main guarantees, and edge cases from [the assume-guarantee note](../docs/assume-guarantee.md) as checked theorems. There is no evaluator yet, neither in Rust nor here: these proofs are about the definitions, not about code.
+A Lean 4 model of the closure Check answers about and of the snapshot at a revision, the statements of its main guarantees, and edge cases from [the assume-guarantee note](../docs/assume-guarantee.md) as checked theorems. There is no evaluator yet, neither in Rust nor here: these proofs are about the definitions, not about code.
 
 | File | Holds |
 |------|-------|
@@ -8,6 +8,8 @@ A Lean 4 model of the closure Check answers about, the statements of its main gu
 | `Closure.lean` | Γ is antitone, and in implies the upper bound. When a subject is contradictory nowhere, `In` satisfies the table for that subject. With no `!`, nobody is contradictory and `In` is inside every solution of the table. In a stratified snapshot nobody is contradictory. The document's iteration stays outside the bounds, and where it stops it has reached them. |
 | `Guarantees.lean` | Calls, and G1, G2, G4 and G9, the guarantees modelled so far. From those: a contradictory subject gets an error, so does a token ahead of the latest revision, and G5 and G8. `can_be_met` gives calls that meet all four and, at any latest revision and whatever the check read, give a verdict on every question whose subject isn't contradictory when nothing fails and the token isn't ahead, so they aren't vacuous or in conflict. |
 | `Cases.lean` | E2, E3, E4, E5, E7, E8, E10, E12, E14, E15, E16 and E26, mostly with the document's rules and facts, and unnumbered cases for `&`, a part of an excluded subjectset, and a `parent` fact its own rewrite excludes. |
+| `Timeline.lean` | Writes of namespace versions, with the epochs they record, and of facts over revisions, and the snapshot at `R` derived from them. A check counts a fact by the epoch test on the versions it read, and under P1 that is "every relation it refers to was live from its write to `R`". Writes after `R` don't change the snapshot. At most one writing of a fact counts. G13, also for what a check read, and G8. |
+| `TimelineCases.lean` | E17, E18, E19, E22, E29, E30, E32, E33, E34, E37 and E39, each on a history that meets the preconditions, a counterexample to testing only the subjectset's relation, a check that counts a fact for an earlier relation, and E37 without P5's clause on versions. |
 
 ## The definition and the document's iteration
 
@@ -17,14 +19,19 @@ The document guesses that every excluded side is empty, takes upper bounds under
 
 ## Assumed
 
-- `reads`, on a call, is what the check's reads returned, as one snapshot. G1 and G2 are about it. `S R` is the snapshot at `R` once `R` is settled, and `settled_verdict` and G5 take `reads = S R` as given. That a revision settles (A2), and that `reads` holds every acknowledged write (A1, P5), aren't modelled. Nor is what a failed or skipped read would have returned: `reads` is taken to hold it, and nothing ties `reads` to a store.
-- `facts` stands for the facts whose span covers the revision and that refer only to live relations. It may be infinite in the model. Nothing proved here needs it finite.
+- `reads`, on a call, is what the check's reads returned, as one snapshot. G1 and G2 are about it. `S R` is the snapshot at `R` once `R` is settled, and `settled_verdict` and G5 take `reads = S R` as given. Nothing about a failed or skipped read is modelled: `reads` is taken to hold what it would have returned.
+- `Timeline.snapshot` derives that snapshot from writes. `Reads` is A1 and P5: the writes a check saw are stored ones, hold every acknowledged write up to `R`, and, for each relation an acknowledged fact refers to, hold a version from which that relation stayed live until the fact was written. The version Write checked the fact against is one (`checked_version_holds`). A settled `R` is one where the check saw every stored write up to it. That every revision settles in the end (A2) isn't modelled. A write is seen whole or not at all.
+- `Accepted` holds the preconditions on stored writes: each recorded epoch is where the relation's unbroken run starts (P1), one revision has at most one version of a namespace and doesn't both write and retire a fact (P4), and what a fact refers to was live when it was written (P3). P4's ordering of a fact and the versions it refers to is what makes P3 hold: `checked_version_holds` shows that the version the fact was checked against still holds at its revision. The order writes are stored in isn't modelled, so `Accepted` takes P3 as given. Valid rewrites, the rest of P1, aren't needed. Names are the model's own, so P2 doesn't arise.
+- A write that adds a fact ends any earlier span of it.
+- `facts` may be infinite in the model. Nothing proved here needs it finite.
 - `latest`, on a call, is the latest revision the store reported when the check started. It is given, so whether it catches up (A5) is not modelled.
 - `clear`, on a call, stands for "nothing failed": no read fails, Check detects no bad data, it passes no limit, and the event is recorded. G9 here covers only that case. The note's G9 also requires a verdict when a failed read doesn't matter.
 
 ## Not covered
 
-- Spans, retirement and mixed snapshots (E17 to E19, E22, E29, E30 and E32 to E34), and so G13 and the part of G8 about which facts hold after a write. G8 here says only that the verdict is at a revision from the write's on, and true of what the check read.
+- G13 for reads that miss versions. `retired_fact_not_read` gives it once the reads saw any version of the namespace stamped from the retirement through `R`. An orphaned fact can still count in one case: the reads missed every such version, the retiring one and any later one, and so read an older version that still records the epoch the fact was written under (`e39_missed_both_versions`). A1 allows that only while all of those versions are unacknowledged and no acknowledged fact was checked against one that declares the relation's name again, and never once `R` is settled. Nor is a fact kept from counting for an earlier relation of the same name: a check that sees an unacknowledged fact, but misses the unacknowledged versions that retired the relation and introduced the one the fact refers to, counts it for the retired one (`counts_for_an_earlier_relation`). Once the fact is acknowledged, P5 has the check see the version it refers to, and `retired_fact_not_read` applies to the facts of the retired relation.
+- Calls aren't tied to a store: no theorem gives a call's `reads` as `Timeline.snapshot` of anything.
+- Restoring a retired namespace or relation.
 - Grounds (G3), errors after failed reads or limits (G6), verdicts despite failed reads (the rest of G9), when an error says to retry (G14), ending (G7), events (G10), what the caller learns (G11) and who may ask (G12, E31).
 - The edge cases not listed above.
 - That calls ever report success. `clear` is a free field, so `Meets` doesn't rule out calls that always claim a failure, or an empty set of calls. `can_be_met` shows only that better calls exist.
