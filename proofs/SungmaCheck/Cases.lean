@@ -81,7 +81,6 @@ theorem nothing_banned {F : Facts} {s : Subject} {o : Resource}
     (closed (fun n u h _ _ => none_ n u h) (fun _ _ _ => by simp [viewers])) ?_
   simp [Reading, right, viewers]
 
-/-- A group's subjectset as a subject of `viewer`, and one identity in it. -/
 def e2 : Facts := [(viewers file, .set (members eng)), (members eng, alice)]
 
 /-- E2: both the group's member and the group are members of `viewer`. -/
@@ -246,7 +245,6 @@ def e8 (body : Rewrite) : Snapshot :=
   ⟨fun n => if n.relation = "viewer" then some body else some .this,
     fun n s => (n, s) ∈ e8Facts⟩
 
-/-- The subjectsets other than `viewer` that list `s`. -/
 def Listed (s : Subject) (m : Subjectset) : Prop := m.relation ≠ "viewer" ∧ (m, s) ∈ e8Facts
 
 theorem e8_listed (body : Rewrite) {s : Subject} {r : String} (ne : r ≠ "viewer")
@@ -404,7 +402,6 @@ theorem e10_undeclared_on_the_excluded_side :
         subst this
         cases hr
 
-/-- `viewer` is `this ! (parent, q)`, and a folder declares `q` or doesn't. -/
 def viaRight (declared : Bool) : Snapshot :=
   ⟨fun n => if n.relation = "viewer" then some (.excl .this (.via "parent" "q"))
       else if n.relation = "q" ∧ declared = false then none else some .this,
@@ -429,7 +426,6 @@ theorem e10_undeclared_right_side :
       cases hp
       cases hr
 
-/-- `viewer` is `this ! banned`, and `member` is `this | part`. -/
 def parted : Snapshot :=
   ⟨fun n => if n.relation = "viewer" then some (.excl .this right)
       else if n.relation = "member" then some (.union .this (.computed "part")) else some .this,
@@ -497,7 +493,6 @@ theorem part_of_excluded_group_is_in :
       (.nested (m := members eng) ⟨rfl, by simp [parted, banned, viewers]⟩ rfl
         (.unionRight (.computed (q := "part") rfl inPart)))))
 
-/-- `parent` is `this ! omitted`, and a file's `viewer` is `(parent, viewer)`. -/
 def omitting : Snapshot :=
   ⟨fun n => if n.relation = "parent" then some (.excl .this (.computed "omitted"))
       else if n.object.ns = "file" ∧ n.relation = "viewer" then some (.via "parent" "viewer")
@@ -517,7 +512,6 @@ theorem parent_fact_followed_though_excluded :
       (.via (u := .resource specs) (p := specs) ⟨rfl, by simp [omitting, parents, viewers]⟩ rfl rfl
         (.fact ⟨rfl, by simp [omitting, viewers]⟩))
 
-/-- Two groups, each a member of the other. -/
 def ring : Facts := [(members ga, .set (members gb)), (members gb, .set (members ga))]
 
 /-- E12: no identity is in either group of a ring, and each group's subjectset

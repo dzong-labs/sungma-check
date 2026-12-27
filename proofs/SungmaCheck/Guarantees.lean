@@ -54,7 +54,8 @@ def Decides : Prop :=
     (¬ (S c.revision).Contradictory c.question.set c.question.subject →
       c.result.AnswersAt c.revision)
 
-/-- What an evaluator must meet. -/
+/-- The guarantees modelled so far. An evaluator also owes G3, G6, G7 and
+G11, which aren't stated here. -/
 def Meets : Prop := Sound S calls ∧ Complete S calls ∧ Fresh calls ∧ Decides S calls
 
 variable {S calls}

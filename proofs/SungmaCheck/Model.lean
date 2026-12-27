@@ -19,7 +19,6 @@ inductive Subject where
   | set (n : Subjectset)
   | resource (o : Resource)
 
-/-- The resource a subject names, for `(t, q)`. -/
 def Subject.names : Subject → Option Resource
   | .identity _ => none
   | .set n => some n.object
@@ -77,7 +76,6 @@ def upper : Guess := S.gamma S.lower
 def Member (X : Guess) (n : Subjectset) (s : Subject) : Prop :=
   ∃ e, S.rule n = some e ∧ X n e s
 
-/-- In the closure: `s` is in `C R n`. -/
 def In (n : Subjectset) (s : Subject) : Prop := S.Member S.lower n s
 
 def Upper (n : Subjectset) (s : Subject) : Prop := S.Member S.upper n s

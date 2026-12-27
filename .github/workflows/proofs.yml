@@ -28,7 +28,7 @@ jobs:
       working-directory: proofs
       run: |
         diff <(find SungmaCheck -name '*.lean' | sed 's|\.lean$||; s|/|.|g; s|^|import |' | sort) \
-          <(grep '^import ' SungmaCheck.lean | sort)
+          <(grep '^import SungmaCheck\.' SungmaCheck.lean | sort)
     - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
       with:
         lake-package-directory: proofs
@@ -39,7 +39,6 @@ jobs:
         # A restored build could hide a proof that no longer checks.
         use-github-cache: false
 
-  # The status check to require for the proofs.
   proofs-passed:
     name: proofs passed
     if: always()

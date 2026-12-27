@@ -6,7 +6,7 @@ A Lean 4 model of the closure Check answers about, the statements of its main gu
 |------|-------|
 | `Model.lean` | A snapshot at one revision (`rule` and `facts`), the six rewrites, `Holds X n e s` (the meaning of a rewrite when each right side of a `!` is read from the guess `X`), Γ, the two bounds, in, out and contradictory, and the document's table as `Solves`. |
 | `Closure.lean` | Γ is antitone, and in implies the upper bound. When a subject is contradictory nowhere, `In` satisfies the table for that subject. With no `!`, nobody is contradictory and `In` is inside every solution of the table. In a stratified snapshot nobody is contradictory. The document's iteration stays outside the bounds, and where it stops it has reached them. |
-| `Guarantees.lean` | Calls, and G1, G2, G4 and G9 as what an evaluator must meet. From those: a contradictory subject gets an error, G5 and G8. `can_be_met` gives calls that meet all four and answer, when nothing fails, every question whose subject isn't contradictory, so they aren't vacuous or in conflict. |
+| `Guarantees.lean` | Calls, and G1, G2, G4 and G9, the guarantees modelled so far. From those: a contradictory subject gets an error, G5 and G8. `can_be_met` gives calls that meet all four and answer, when nothing fails, every question whose subject isn't contradictory, so they aren't vacuous or in conflict. |
 | `Cases.lean` | E2, E3, E4, E5, E7, E8, E10, E12, E14, E15, E16 and E26, mostly with the document's rules and facts, and unnumbered cases for `&`, a part of an excluded group, and a `parent` fact its own rewrite excludes. |
 
 ## The definition and the document's iteration
