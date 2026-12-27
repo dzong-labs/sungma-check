@@ -24,7 +24,7 @@ The document guesses that every excluded side is empty, takes upper bounds under
 
 ## Not covered
 
-- Spans, retirement and mixed snapshots (E17 to E19, E29, E30 and E32), and so the part of G8 about which facts hold after a write. G8 here says only that the answer is the membership at a revision from the write's on.
+- Spans, retirement and mixed snapshots (E17 to E19, E29, E30 and E32), and so G13 and the part of G8 about which facts hold after a write. G8 here says only that the answer is the membership at a revision from the write's on.
 - Grounds (G3), errors after failed reads or limits (G6), ending (G7), events (G10), what the caller learns (G11) and who may ask (G12, E31).
 - The edge cases not listed above.
 - That calls ever report success. `clear` is a free field, so `Meets` doesn't rule out calls that always claim a failure, or an empty set of calls. `can_be_met` shows only that better calls exist.

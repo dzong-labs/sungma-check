@@ -85,6 +85,8 @@ G5. **Repeatable.** Any two verdicts on the same `n` and `s` at the same `R` are
 
 G8. **Takes a write into account.** Suppose a write commits at `w`, and a question carries its revision token. A verdict is then the membership at some `R ≥ w`, where the facts the write added count, those it retired don't, and its namespace versions hold, unless a later write, up to `R`, changed them. Follows from G1, G2 and G4. This is what a caller uses Check for after a change.
 
+G13. **Retired for good.** A fact never counts for a relation or namespace other than the ones it refers to. Once one of them is retired, nothing written under the same name later makes the fact count again, on either side of an exclusion. The stored data holds this, since a fact says which relation it refers to and not only its name (P3). Follows from G1 and G2 and from when a fact counts.
+
 ## Preconditions
 
 These are about what Write stores, whichever evaluator or store Check uses. They are stated once, like the guarantees. Each is *trusted* or *detectable*, as the assumptions are.
@@ -127,6 +129,7 @@ A cycle through an exclusion is not assumed away. Check gives an error when the 
 | G10 | A4 |
 | G11 | none |
 | G12 | P1–P4, A1, A2 |
+| G13 | P1–P4, A1, A2 |
 
 ## Proofs and tests
 
@@ -185,11 +188,11 @@ E26. **A cycle through an exclusion that a fact settles.** Add `file:x#banned@al
 
 E17. **The ends of a span.** A fact written at 10 and retired at 20 counts at 10 and at 19, and not at 9 or 20. Tests G1, G2.
 
-E18. **A retired relation and a later one of the same name.** A fact is written at 12. Its relation is retired at 20, and another of the same name is introduced at 30. The fact counts at 15, and not at 25 or 35: it refers to the first relation. Tests G1, G2.
+E18. **A retired relation and a later one of the same name.** A fact is written at 12. Its relation is retired at 20, and another of the same name is introduced at 30. The fact counts at 15, and not at 25 or 35: it refers to the first relation. Tests G13.
 
-E29. **A subject whose relation is retired.** `file:x#viewer@group:eng#member` is written at 12. `group` retires `member` at 20 and introduces another `member` at 30, and `group:eng#member@mallory` is written at 31. At 35 the first fact is orphaned, so neither mallory nor `group:eng#member` is in `file:x#viewer`. `file:x#viewer@group:eng#member` written at 36 is another fact, about the second `member`, and counts. The same holds when both relations are in one namespace, and on the excluded side of a `!`, where an orphaned fact can add members. Tests G1, G2, P3.
+E29. **A subject whose relation is retired.** `file:x#viewer@group:eng#member` is written at 12. `group` retires `member` at 20 and introduces another `member` at 30, and `group:eng#member@mallory` is written at 31. At 35 the first fact is orphaned, so neither mallory nor `group:eng#member` is in `file:x#viewer`. `file:x#viewer@group:eng#member` written at 36 is another fact, about the second `member`, and counts. The same holds when both relations are in one namespace, and on the excluded side of a `!`, where an orphaned fact can add members. Tests G13, P3.
 
-E30. **A parent's namespace is retired.** `file:x#parent@folder:specs#...` is written at 12, `folder` is retired at 20, and another `folder` is created at 30. At 35 the fact is orphaned and leads nowhere. A resource member refers to its namespace and to no relation in it, so while `folder` lives, the fact leads to whichever `viewer` is live, one introduced after the fact included. Tests G1, G2, P3.
+E30. **A parent's namespace is retired.** `file:x#parent@folder:specs#...` is written at 12, `folder` is retired at 20, and another `folder` is created at 30. At 35 the fact is orphaned and leads nowhere. A resource member refers to its namespace and to no relation in it, so while `folder` lives, the fact leads to whichever `viewer` is live, one introduced after the fact included. Tests G13, P3.
 
 E19. **Two snapshots in one check.** At 10 alice is removed from `group:eng`. At 11 `file:x#viewer@group:eng#member` is written. A check at 11 that reads the new fact but the group as it was at 9 answers member, and alice was never one at any revision. Tests A1.
 
