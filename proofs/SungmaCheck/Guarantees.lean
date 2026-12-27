@@ -1,4 +1,4 @@
-import SungmaCheck.Reads
+import SungmaCheck.Grounds
 
 /-!
 # Guarantees
@@ -53,10 +53,17 @@ structure Call where
   limited : Prop
   recorded : Prop
   result : Result
+  /-- The grounds the event cites for a member verdict. -/
+  grounds : List (Subjectset × Subject)
 
 /-- Nothing failed: no read fails, Check detects no bad data, it passes no
 limit, and the event is recorded. -/
 def Call.clear (c : Call) : Prop := ¬ c.failedRead ∧ ¬ c.badData ∧ ¬ c.limited ∧ c.recorded
+
+/-- What the check read completes `got`, so the event's grounds are grounds in it
+too. -/
+def Call.Cites (c : Call) : Prop :=
+  c.got.Cites c.question.set c.question.subject c.grounds
 
 variable (calls : Call → Prop)
 
@@ -67,6 +74,9 @@ def Sound : Prop :=
 /-- G2. -/
 def Complete : Prop :=
   ∀ c, calls c → ∀ R, c.result = .notMember R → c.reads.Out c.question.set c.question.subject
+
+/-- G3. That the caller isn't given the grounds is G11. -/
+def Grounded : Prop := ∀ c, calls c → ∀ R, c.result = .member R → c.Cites
 
 /-- G4. -/
 def Latest : Prop :=
@@ -92,11 +102,16 @@ def SaysWhenToRetry : Prop :=
   ∀ c, calls c → ∀ retry, c.result = .error retry →
     (retry = true ↔ c.failedRead ∨ ¬ c.question.Accepts c.latest ∨ ¬ c.recorded)
 
-/-- The guarantees modelled so far. An evaluator also owes G3, G7, G10 and
-G11, which aren't stated here. -/
-def Meets : Prop :=
-  Sound calls ∧ Complete calls ∧ Latest calls ∧ NoGuesses calls ∧ Decides calls ∧
-    SaysWhenToRetry calls
+/-- The guarantees modelled so far. An evaluator also owes G7, G10 and G11,
+which aren't stated here. -/
+structure Meets : Prop where
+  sound : Sound calls
+  complete : Complete calls
+  grounded : Grounded calls
+  latest : Latest calls
+  noGuesses : NoGuesses calls
+  decides : Decides calls
+  saysWhenToRetry : SaysWhenToRetry calls
 
 variable {calls}
 
@@ -130,6 +145,12 @@ theorem settled_verdict {S : Nat → Snapshot} (g1 : Sound calls) (g2 : Complete
       (c.result = .notMember R → (S R).Out c.question.set c.question.subject) :=
   settled ▸ ⟨g1 c hc R, g2 c hc R⟩
 
+/-- From G3: at a settled revision, the grounds are grounds at that revision. -/
+theorem settled_grounds {S : Nat → Snapshot} (g3 : Grounded calls) {c : Call} (hc : calls c)
+    {R : Nat} (settled : c.reads = S R) (member : c.result = .member R) :
+    (S R).Grounds c.question.set c.question.subject c.grounds :=
+  settled ▸ (g3 c hc R member).2 _ c.completes
+
 /-- G5: two verdicts on one subjectset and subject at one settled revision are
 equal. -/
 theorem repeatable {S : Nat → Snapshot} (g1 : Sound calls) (g2 : Complete calls)
@@ -159,6 +180,17 @@ theorem takes_write_into_account (g1 : Sound calls) (g2 : Complete calls)
   rcases a with a | a
   · exact .inl ⟨a, g1 c hc R a⟩
   · exact .inr ⟨a, g2 c hc R a⟩
+
+/-- From G2 and G3: a subject that is in gets an error when no facts the reads
+returned are grounds in every completion. -/
+theorem ungrounded_gets_error (g2 : Complete calls) (g3 : Grounded calls) {c : Call}
+    (hc : calls c) (isIn : c.reads.In c.question.set c.question.subject)
+    (ungrounded : ¬ ∃ g, c.got.Cites c.question.set c.question.subject g) :
+    ∃ retry, c.result = .error retry := by
+  refine Result.error_of_unanswered fun R a => ?_
+  rcases a with a | a
+  · exact ungrounded ⟨_, g3 c hc R a⟩
+  · exact c.reads.not_in_and_out _ _ ⟨isIn, g2 c hc R a⟩
 
 /-- From G6: when two completions of what the reads gave disagree, the check
 gets an error. -/
@@ -259,25 +291,33 @@ theorem answers_not_member (g1 : Sound calls) (g9 : Decides calls) {c : Call}
   exact (c.reads.decidedOut_of _ _).2 h
 
 /-- When a read failed and the subject is in under every completion, though the
-reads don't decide it, the guarantees allow member and an error that says to
-retry, and nothing else. -/
+reads don't decide it, the guarantees allow member, citing grounds, and an
+error that says to retry, and nothing else. -/
 theorem member_or_retry {c : Call}
     (isIn : ∀ S : Snapshot, S.Completes c.got → S.In c.question.set c.question.subject)
     (undecided : ¬ c.got.Decides c.question.set c.question.subject) (failed : c.failedRead)
     (accepts : c.question.Accepts c.latest) (limit : ¬ c.limited) (recorded : c.recorded) :
-    Meets (· = c) ↔ c.result = .member c.latest ∨ c.result = .error true := by
+    Meets (· = c) ↔ c.result = .member c.latest ∧ c.Cites ∨ c.result = .error true := by
   constructor
   · intro meets
     cases h : c.result with
-    | member R => exact .inl (by rw [(meets.2.2.1 c rfl R (.inl h)).1])
+    | member R =>
+      exact .inl ⟨by rw [(meets.latest c rfl R (.inl h)).1], meets.grounded c rfl R h⟩
     | notMember R =>
-      exact (c.reads.not_in_and_out _ _ ⟨isIn _ c.completes, meets.2.1 c rfl R h⟩).elim
-    | error retry => exact .inr (by rw [(meets.2.2.2.2.2 c rfl retry h).2 (.inl failed)])
+      exact (c.reads.not_in_and_out _ _ ⟨isIn _ c.completes, meets.complete c rfl R h⟩).elim
+    | error retry => exact .inr (by rw [(meets.saysWhenToRetry c rfl retry h).2 (.inl failed)])
   · intro h
-    refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro c rfl
+    have cites : ∀ R, c.result = .member R → c.Cites := by
+      intro R member
+      rcases h with h | h
+      · exact h.2
+      · cases h.symm.trans member
+    replace h := h.imp_left And.left
+    refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro c rfl
     · exact fun _ _ => isIn _ c.completes
     · intro R no
       rcases h with h | h <;> cases h.symm.trans no
+    · exact cites
     · intro R a
       rcases h with h | h <;> rcases a with a | a <;> cases h.symm.trans a
       exact ⟨rfl, accepts⟩
@@ -299,10 +339,24 @@ noncomputable def answer (c : Call) : Result :=
   else .error (decide (c.failedRead ∨ ¬ c.question.Accepts c.latest ∨ ¬ c.recorded))
 
 open Classical in
+/-- The grounds that go with `answer c`, among the facts the reads returned. -/
+noncomputable def cited (c : Call) : List (Subjectset × Subject) :=
+  if h : c.got.DecidedIn c.question.set c.question.subject then
+    Classical.choose (Reads.grounds_of_decidedIn h)
+  else []
+
+theorem cited_spec (c : Call) (isIn : c.got.DecidedIn c.question.set c.question.subject) :
+    c.got.Cites c.question.set c.question.subject (cited c) := by
+  rw [cited, dite_eq_left isIn]
+  exact Classical.choose_spec (Reads.grounds_of_decidedIn isIn)
+
+open Classical in
 /-- The guarantees can be met together, by calls in every circumstance: any
 question, latest revision, reads and failures. -/
-theorem can_be_met : ∃ calls, Meets calls ∧ ∀ c : Call, ∃ r, calls { c with result := r } := by
-  refine ⟨fun c => c.result = answer c, ?_, fun c => ⟨answer c, rfl⟩⟩
+theorem can_be_met : ∃ calls, Meets calls ∧
+    ∀ c : Call, ∃ r g, calls { c with result := r, grounds := g } := by
+  refine ⟨fun c => c.result = answer c ∧ c.grounds = cited c, ?_,
+    fun c => ⟨answer c, cited c, rfl, rfl⟩⟩
   have verdict : ∀ c : Call, c.result = answer c → ∀ R, c.result.AnswersAt R →
       R = c.latest ∧ c.question.Accepts c.latest ∧ ¬ c.limited ∧ c.recorded ∧
         (c.result = .member R → c.got.DecidedIn c.question.set c.question.subject) ∧
@@ -322,15 +376,19 @@ theorem can_be_met : ∃ calls, Meets calls ∧ ∀ c : Call, ∃ r, calls { c w
         rcases a with a | a <;> cases a
         exact ⟨rfl, accepts, limit, recorded, nofun, fun _ => decides.resolve_left notIn⟩
     next => rcases a with a | a <;> cases h.symm.trans a
-  have noGuesses : NoGuesses fun c => c.result = answer c := fun c h =>
-    ⟨fun R a S hS => Reads.decidedIn_in hS ((verdict c h R (.inl a)).2.2.2.2.1 a),
-      fun R a S hS => Reads.decidedOut_out hS ((verdict c h R (.inr a)).2.2.2.2.2 a),
-      fun R a => ⟨(verdict c h R a).2.2.1, (verdict c h R a).2.2.2.1⟩⟩
+  have noGuesses : NoGuesses fun c => c.result = answer c ∧ c.grounds = cited c := fun c h =>
+    ⟨fun R a S hS => Reads.decidedIn_in hS ((verdict c h.1 R (.inl a)).2.2.2.2.1 a),
+      fun R a S hS => Reads.decidedOut_out hS ((verdict c h.1 R (.inr a)).2.2.2.2.2 a),
+      fun R a => ⟨(verdict c h.1 R a).2.2.1, (verdict c h.1 R a).2.2.2.1⟩⟩
   refine ⟨fun c h R a => (noGuesses c h).1 R a _ c.completes,
     fun c h R a => (noGuesses c h).2.1 R a _ c.completes,
-    fun c h R a => ?_, noGuesses, fun c h decides accepts limit recorded => ?_,
-    fun c h retry e => ?_⟩
-  · obtain ⟨rfl, accepts, _⟩ := verdict c h R a
+    fun c h R a => ?_, fun c h R a => ?_, noGuesses,
+    fun c ⟨h, _⟩ decides accepts limit recorded => ?_, fun c ⟨h, _⟩ retry e => ?_⟩
+  · obtain ⟨rfl, _, _, _, isIn, _⟩ := verdict c h.1 R (.inl a)
+    unfold Call.Cites
+    rw [h.2]
+    exact cited_spec c (isIn a)
+  · obtain ⟨rfl, accepts, _⟩ := verdict c h.1 R a
     exact ⟨rfl, accepts⟩
   · change c.result = answer c at h
     rw [h, answer, ite_eq_left ⟨decides, accepts, limit, recorded⟩]

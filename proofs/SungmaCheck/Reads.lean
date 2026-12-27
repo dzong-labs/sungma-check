@@ -23,6 +23,22 @@ structure Snapshot.Completes (S : Snapshot) (P : Reads) : Prop where
   rule : ∀ n r, P.rule n = some r → S.rule n = r
   facts : ∀ n f, P.facts n = some f → S.facts n = f
 
+/-- `Holds` carries over to a snapshot with more rules and counted facts, and to a
+smaller guess. -/
+theorem Snapshot.holds_mono {S T : Snapshot}
+    (rule : ∀ n e, S.rule n = some e → T.rule n = some e)
+    (counted : ∀ n s, S.Counted n s → T.Counted n s) {X Y : Guess} (le : Y ≤ X) {n : Subjectset}
+    {e : Rewrite} {s : Subject} (h : S.Holds X n e s) : T.Holds Y n e s := by
+  induction h with
+  | fact h => exact .fact (counted _ _ h)
+  | nested h hr _ ih => exact .nested (counted _ _ h) (rule _ _ hr) ih
+  | computed hr _ ih => exact .computed (rule _ _ hr) ih
+  | via h hp hr _ ih => exact .via (counted _ _ h) hp (rule _ _ hr) ih
+  | unionLeft _ ih => exact .unionLeft ih
+  | unionRight _ ih => exact .unionRight ih
+  | inter _ _ iha ihb => exact .inter iha ihb
+  | excl _ hx ih => exact .excl ih fun h => hx (le _ _ _ h)
+
 namespace Reads
 
 open Snapshot
@@ -55,6 +71,9 @@ inductive HighHolds (X : Guess) : Subjectset → Rewrite → Subject → Prop wh
 
 /-- The completion that puts nobody behind an unknown answer. -/
 def least : Snapshot := ⟨fun n => (P.rule n).join, fun n s => ∃ f, P.facts n = some f ∧ f s⟩
+
+/-- A read gave the fact. A skipped read counts as giving what it would have. -/
+def Returned (n : Subjectset) (s : Subject) : Prop := P.least.facts n s
 
 def low (X : Guess) : Guess := P.least.gamma X
 
@@ -122,25 +141,19 @@ theorem not_upper_excl {n : Subjectset} {a b : Rewrite} {s : Subject} (h : P.low
 section
 variable {P} {S : Snapshot}
 
-theorem low_le_gamma (c : S.Completes P) {X Y : Guess} (le : Y ≤ X) : P.low X ≤ S.gamma Y := by
-  have rule : ∀ n e, P.least.rule n = some e → S.rule n = some e :=
-    fun n _ h => c.rule _ _ (Option.join_eq_some_iff.1 h)
-  have counted : ∀ n s, P.least.Counted n s → S.Counted n s := by
-    rintro n s ⟨hr, f, hf, h⟩
-    obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 hr
-    exact ⟨by rw [rule _ _ he]; rfl, by rw [c.facts _ _ hf]; exact h⟩
-  intro n e s h
-  change P.least.Holds X n e s at h
-  change S.Holds Y n e s
-  induction h with
-  | fact h => exact .fact (counted _ _ h)
-  | nested h hr _ ih => exact .nested (counted _ _ h) (rule _ _ hr) ih
-  | computed hr _ ih => exact .computed (rule _ _ hr) ih
-  | via h hp hr _ ih => exact .via (counted _ _ h) hp (rule _ _ hr) ih
-  | unionLeft _ ih => exact .unionLeft ih
-  | unionRight _ ih => exact .unionRight ih
-  | inter _ _ iha ihb => exact .inter iha ihb
-  | excl _ hx ih => exact .excl ih fun h => hx (le _ _ _ h)
+theorem rule_of_least (c : S.Completes P) {n : Subjectset} {e : Rewrite}
+    (h : P.least.rule n = some e) : S.rule n = some e :=
+  c.rule _ _ (Option.join_eq_some_iff.1 h)
+
+theorem counted_of_least (c : S.Completes P) {n : Subjectset} {s : Subject}
+    (h : P.least.Counted n s) : S.Counted n s := by
+  obtain ⟨hr, f, hf, h⟩ := h
+  obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 hr
+  exact ⟨by rw [rule_of_least c he]; rfl, by rw [c.facts _ _ hf]; exact h⟩
+
+theorem low_le_gamma (c : S.Completes P) {X Y : Guess} (le : Y ≤ X) : P.low X ≤ S.gamma Y :=
+  fun _ _ _ h =>
+    holds_mono (S := P.least) (fun _ _ => rule_of_least c) (fun _ _ => counted_of_least c) le h
 
 theorem gamma_le_high (c : S.Completes P) {X Y : Guess} (le : X ≤ Y) : S.gamma Y ≤ P.high X := by
   have counted : ∀ n s, S.Counted n s → P.Maybe n s := by

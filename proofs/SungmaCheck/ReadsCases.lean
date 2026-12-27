@@ -89,11 +89,11 @@ theorem e23_answered {calls : Call → Prop} (meets : Meets calls) {c : Call} (h
       c.result = .notMember c.latest) := by
   obtain ⟨union, inter, excl⟩ := e23_failed_read_that_does_not_matter
   refine ⟨fun got subject =>
-      decided_in_answers_member meets.2.1 meets.2.2.2.2.1 hc accepts limit recorded ?_,
+      decided_in_answers_member meets.complete meets.decides hc accepts limit recorded ?_,
     fun got subject =>
-      decided_out_answers_not_member meets.1 meets.2.2.2.2.1 hc accepts limit recorded ?_,
+      decided_out_answers_not_member meets.sound meets.decides hc accepts limit recorded ?_,
     fun got subject =>
-      decided_out_answers_not_member meets.1 meets.2.2.2.2.1 hc accepts limit recorded ?_⟩ <;>
+      decided_out_answers_not_member meets.sound meets.decides hc accepts limit recorded ?_⟩ <;>
   rw [got, set, subject] <;> assumption
 
 def ownerNotBanned : Rewrite := .excl (.computed "owner") right
@@ -148,22 +148,29 @@ def noSuchParent : Reads :=
     fun n => if n.relation = "parent" then none
       else some fun s => (n, s) ∈ [(viewers file, alice)]⟩
 
+/-- E35: her own fact, which was read, is her grounds in every completion. -/
+theorem e35_grounds :
+    noSuchParent.Cites (viewers file) alice [(viewers file, alice)] := by
+  refine ⟨by simp [Returned, least, noSuchParent, viewers], fun S c => ?_⟩
+  have rule : S.rule (viewers file) = some (.excl .this (.via "parent" "q")) := c.rule _ _ rfl
+  have facts : S.facts (viewers file) = fun s => (viewers file, s) ∈ [(viewers file, alice)] :=
+    c.facts _ _ rfl
+  have named : (S.rule (viewers file)).isSome := by rw [rule]; rfl
+  refine ⟨?_, _, rule, .excl (.fact ⟨named, List.mem_singleton_self _⟩) fun up => ?_⟩
+  · simp [Counted, rule, facts]
+  change S.Holds S.lower (viewers file) (.via "parent" "q") alice at up
+  cases up with
+  | @via _ _ _ _ p _ _ _ _ hr =>
+    have none_ : S.rule ⟨p, "q"⟩ = none := c.rule _ _ rfl
+    cases none_.symm.trans hr
+
 /-- E35: alice is a member whatever the failed read would have returned, and the
 reads still don't decide her. -/
 theorem e35_in_every_completion_but_undecided :
     (∀ S : Snapshot, S.Completes noSuchParent → S.In (viewers file) alice) ∧
       ¬ noSuchParent.Decides (viewers file) alice := by
   constructor
-  · intro S c
-    have rule : S.rule (viewers file) = some (.excl .this (.via "parent" "q")) := c.rule _ _ rfl
-    have facts : S.facts (viewers file) = fun s => (viewers file, s) ∈ [(viewers file, alice)] :=
-      c.facts _ _ rfl
-    refine in_of_holds rule (.excl (.fact ⟨by rw [rule]; rfl, by simp [facts]⟩) fun up => ?_)
-    change S.Holds S.lower (viewers file) (.via "parent" "q") alice at up
-    cases up with
-    | @via _ _ _ _ p _ _ _ _ hr =>
-      have none_ : S.rule ⟨p, "q"⟩ = none := c.rule _ _ rfl
-      cases none_.symm.trans hr
+  · exact fun S c => (e35_grounds.2 S c).isIn
   · rintro (⟨e, hr, h⟩ | out)
     · cases hr
       rw [← low_upper] at h
@@ -180,12 +187,12 @@ theorem e35_in_every_completion_but_undecided :
         obtain ⟨_, _, h, _⟩ := h
         cases h
 
-/-- E35: so with nothing else wrong, Check may answer member or give an error that
-says to retry, and nothing else. -/
+/-- E35: so with nothing else wrong, Check may answer member, citing grounds, or
+give an error that says to retry, and nothing else. -/
 theorem e35_member_or_retry {c : Call} (failed : c.failedRead) (got : c.got = noSuchParent)
     (set : c.question.set = viewers file) (subject : c.question.subject = alice)
     (accepts : c.question.Accepts c.latest) (limit : ¬ c.limited) (recorded : c.recorded) :
-    Meets (· = c) ↔ c.result = .member c.latest ∨ c.result = .error true := by
+    Meets (· = c) ↔ c.result = .member c.latest ∧ c.Cites ∨ c.result = .error true := by
   obtain ⟨isIn, undecided⟩ := e35_in_every_completion_but_undecided
   rw [← got, ← set, ← subject] at isIn undecided
   exact member_or_retry isIn undecided failed accepts limit recorded
@@ -246,6 +253,88 @@ theorem e36_gets_error {calls : Call → Prop} (g6 : NoGuesses calls) (g14 : Say
     (by rw [set, subject]; exact e36_contradictory)
   rw [h, (g14 c hc retry h).2 (.inl failed)]
 
+def eitherWay : Rewrite :=
+  .union (.excl (.computed "editor") (.via "parent" "q"))
+    (.inter (.computed "owner") (.via "parent" "q"))
+
+def e38 : Facts := [(editors file, alice), (owners file, alice), (⟨specs, "q"⟩, alice)]
+
+/-- What the lost read would have returned is `file:x#parent@folder:specs#...`. -/
+def e38Led : Facts := (parents file, .resource specs) :: e38
+
+theorem e38Led_completes : (flat eitherWay e38Led).Completes (failing eitherWay "parent" e38) :=
+  failing_completed (G := [(parents file, .resource specs)]) (by simp [parents])
+
+/-- E38: alice is a member whatever the failed read would have returned. -/
+theorem e38_in_every_completion (S : Snapshot) (c : S.Completes (failing eitherWay "parent" e38)) :
+    S.In (viewers file) alice := by
+  have rule : ∀ n, S.rule n = flatRules eitherWay n := fun _ => c.rule _ _ rfl
+  have facts : ∀ n, n.relation ≠ "parent" → S.facts n = fun s => (n, s) ∈ e38 :=
+    fun _ h => c.facts _ _ (ite_eq_right h)
+  have direct : ∀ X q, ⟨file, q⟩ ∈ [editors file, owners file] →
+      S.Holds X (viewers file) (.computed q) alice := by
+    intro X q h
+    simp [editors, owners] at h
+    rcases h with rfl | rfl <;>
+      refine .computed (rule _) (.fact ⟨(congrArg Option.isSome (rule _) :), ?_⟩) <;>
+      rw [facts _ (by simp)] <;> simp [e38, editors, owners, viewers]
+  refine in_of_holds (e := eitherWay) (rule _) ?_
+  by_cases h : S.upper (viewers file) (.via "parent" "q") alice
+  · refine .unionRight (.inter (direct _ _ (by simp [owners])) ?_)
+    have meet : ∀ m, S.DependsOn (viewers file) (.via "parent" "q") m →
+        S.Upper m alice → S.In m alice := by
+      rintro m ⟨_, p, _, _, rfl⟩ ⟨e, hr, up⟩
+      have this_ : S.rule ⟨p, "q"⟩ = some .this := rule _
+      cases hr.symm.trans this_
+      rcases (S.upper_iff _ _ _).1 up with counted | ⟨_, set, _⟩
+      · exact in_of_holds hr (.fact counted)
+      · have := set.2
+        rw [facts _ (by simp)] at this
+        simp [e38, editors, owners, alice] at this
+    have low := S.upper_le_lower_of_dependencies meet h
+    rw [← S.gamma_upper] at low
+    exact low
+  · exact .unionLeft (.excl (direct _ _ (by simp [editors])) h)
+
+/-- E38: when the lost read would have returned that fact, no facts the reads
+returned are grounds. -/
+theorem e38_no_grounds_returned (g : Facts)
+    (returned : ∀ f ∈ g, (failing eitherWay "parent" e38).Returned f.1 f.2) :
+    ¬ (flat eitherWay e38Led).Grounds (viewers file) alice g := by
+  intro grounds
+  obtain ⟨e, hr, h⟩ := grounds.holds
+  cases hr
+  have led : (flat eitherWay e38Led).upper (viewers file) (.via "parent" "q") alice :=
+    lower_le_upper _ _ _ _ (lower_of_holds (.via (u := .resource specs) (p := specs)
+      ⟨rfl, List.mem_cons_self⟩ rfl rfl (.fact ⟨rfl, by simp [flat, e38Led, e38]⟩)))
+  change ((flat eitherWay e38Led).restrict g).Holds _ (viewers file) eitherWay alice at h
+  cases h with
+  | unionLeft h => cases h with | excl _ no => exact no led
+  | unionRight h =>
+    cases h with
+    | inter _ h =>
+      cases h with
+      | via h =>
+        obtain ⟨f, read, mem⟩ := returned _ h.2
+        simp only [failing] at read
+        split at read
+        next => cases read
+        next other => exact other trivial
+
+/-- E38: so no facts the reads returned are grounds in every completion, and Check
+gives an error that says to retry. -/
+theorem e38_gets_error {calls : Call → Prop} (g2 : Complete calls) (g3 : Grounded calls)
+    (g14 : SaysWhenToRetry calls) {c : Call} (hc : calls c) (failed : c.failedRead)
+    (got : c.got = failing eitherWay "parent" e38) (set : c.question.set = viewers file)
+    (subject : c.question.subject = alice) : c.result = .error true := by
+  obtain ⟨retry, h⟩ := ungrounded_gets_error g2 g3 hc
+    (by rw [set, subject]; exact e38_in_every_completion _ (got ▸ c.completes))
+    (by
+      rw [set, subject, got]
+      exact fun ⟨g, returned, all⟩ =>
+        e38_no_grounds_returned g returned (all _ e38Led_completes))
+  rw [h, (g14 c hc retry h).2 (.inl failed)]
+
 /-- E15: under its facts, with nothing unknown, the reads don't decide alice. -/
 theorem e15_undecided : ¬ (Reads.of (doc e15)).Decides (viewers file) alice :=
   fun h => ((doc e15).decides_of _ _).1 h e15_contradictory.1
@@ -255,7 +344,7 @@ retry. -/
 theorem e20_says_retry {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
     {z : Nat} (token : c.question.token = some z) (ahead : c.latest < z) :
     c.result = .error true :=
-  token_ahead_says_retry meets.2.2.1 meets.2.2.2.2.2 hc
+  token_ahead_says_retry meets.latest meets.saysWhenToRetry hc
     fun accepts => Nat.not_le_of_lt ahead (accepts z token)
 
 /-- E25: a limit passed gets an error, and with no failed read one that says not
@@ -263,9 +352,9 @@ to retry. -/
 theorem e25_limit_passed {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
     (limited : c.limited) : ∃ retry, c.result = .error retry ∧
       (¬ c.failedRead → c.question.Accepts c.latest → c.recorded → retry = false) := by
-  obtain ⟨retry, h⟩ := limit_gets_error meets.2.2.2.1 hc limited
+  obtain ⟨retry, h⟩ := limit_gets_error meets.noGuesses hc limited
   exact ⟨retry, h, fun reads accepts recorded =>
-    lasting_error_says_no_retry meets.2.2.2.2.2 hc reads accepts recorded h⟩
+    lasting_error_says_no_retry meets.saysWhenToRetry hc reads accepts recorded h⟩
 
 /-- E25: when the same question over the same reads gives a verdict twice, in
 whatever order each was evaluated, the verdict is the same one. -/
@@ -273,13 +362,13 @@ theorem e25_same_verdict {calls : Call → Prop} (meets : Meets calls) {c₁ c�
     (h₁ : calls c₁) (h₂ : calls c₂) (question : c₁.question = c₂.question)
     (reads : c₁.reads = c₂.reads) {R : Nat} (a₁ : c₁.result.AnswersAt R)
     (a₂ : c₂.result.AnswersAt R) : c₁.result = c₂.result :=
-  repeatable (S := fun _ => c₂.reads) meets.1 meets.2.1 h₁ h₂ (by rw [question])
+  repeatable (S := fun _ => c₂.reads) meets.sound meets.complete h₁ h₂ (by rw [question])
     (by rw [question]) reads rfl a₁ a₂
 
 /-- E27: with the event store down, the caller gets an error that says to
 retry. -/
 theorem e27_event_store_down {calls : Call → Prop} (meets : Meets calls) {c : Call}
     (hc : calls c) (down : ¬ c.recorded) : c.result = .error true :=
-  unrecorded_says_retry meets.2.2.2.1 meets.2.2.2.2.2 hc down
+  unrecorded_says_retry meets.noGuesses meets.saysWhenToRetry hc down
 
 end SungmaCheck.Cases
