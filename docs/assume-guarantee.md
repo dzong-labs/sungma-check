@@ -32,13 +32,15 @@ These symbols carry over to the Lean statements.
   | `a & b` | the subjects in both |
   | `a ! b` | the subjects in `a` and not in `b` |
 
-- A subject is *in* the closure of `n` at `R`, *out* of it, or *undefined*. Without exclusions, `C R n` is the smallest set that satisfies the table, even when facts form a cycle: a subject in it is in, and any other is out. With exclusions, treat the right side of each `!` as a set of its own, and guess what each holds:
+- A subject is *in* the closure of `n` at `R`, *out* of it, or *contradictory*. Without exclusions, `C R n` is the smallest set that satisfies the table, even when facts form a cycle: a subject in it is in, and any other is out. With exclusions, treat the right side of each `!` as a set of its own, and guess what each holds:
   1. Guess that every right side is empty. The smallest sets that satisfy the table under that guess leave nobody out who could be in, so they are upper bounds.
   2. Guess that each right side holds what its upper bound does. The smallest sets are now lower bounds: they hold nobody who could be out.
   3. Guess each right side from its lower bound for new upper bounds, then from those for new lower ones, until neither changes. Only finitely many facts count at `R`, so this ends.
 
-  A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is undefined: its membership hangs on a cycle through an exclusion, and the table can't settle it. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is undefined.
-- A *question* is a subjectset `n`, a subject `s` and, optionally, a zookie `z`, the oldest revision the caller accepts. Check chooses a revision `R` and gives an *answer*, member or not member, or it gives an *error*. An error is not an answer.
+  A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion, and the table can't settle it. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
+- A *question* is a subjectset `n`, a subject `s` and, optionally, a zookie `z`, the oldest revision the caller accepts. Check chooses a revision `R` and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store.
+- A *result* is an *answer*, member or not member at `R`, or an *error*, which is no decision and says only whether to retry. An error is not an answer.
+- An *event* holds the question, the result, `R` when one was chosen, and the *reason*. For an error the reason is what prevented an answer: a failed read, a contradictory subject, bad data, a zookie ahead of what Check can read, or a limit. For an answer it says `not_defined` when the question holds a name Sungma has no record of. Each event has an id, the id of the Check process that made it, and that process's next number.
 
 ## Guarantees
 
@@ -46,15 +48,21 @@ These are the same for every implementation. G1 and G2 are what Check exists for
 
 G1. **Sound.** If Check answers member at `R`, then `s` is in the closure of `n` at `R`. Rests on P1, P2 and A1.
 
-G2. **Complete.** If Check answers not member at `R`, then `s` is out of the closure of `n` at `R`. Rests on P1, P2 and A1. When `s` is undefined, G1 and G2 allow neither answer, so Check gives an error.
+G2. **Complete.** If Check answers not member at `R`, then `s` is out of the closure of `n` at `R`. Rests on P1, P2 and A1. When `s` is contradictory, G1 and G2 allow neither answer, so Check gives an error.
 
-G3. **Grounded.** A member answer cites at least one fact, its grounds. Every ground counts at `R`. Given which subjects are out of each right side at `R`, the grounds alone put `s` in the closure of `n`. Rests on P1, P2 and A1.
+G3. **Grounded.** Check reaches a member answer from at least one fact, its grounds. The caller isn't given them (G11). Every ground counts at `R`. Given which subjects are out of each right side at `R`, the grounds alone put `s` in the closure of `n`. Rests on P1, P2 and A1.
 
 G4. **Fresh.** An answer names the `R` it was given at, and `R ≥ z`. Rests on no assumption.
 
-G6. **No guesses.** Check answers only when what it read settles the answer: if some reads failed, the answer is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching an answer, or when the answer hangs on a detected violation of a precondition or an assumption. Rests on no assumption.
+G6. **No guesses.** Check answers only when what it read settles the answer: if some reads failed, the answer is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching an answer, or when the answer hangs on a detected violation of a precondition or an assumption, or when its event can't be recorded. Rests on no assumption.
 
 G7. **Ends.** Every question ends in an answer or an error, whatever cycles the facts form. Rests on A3.
+
+G9. **Decides.** Check gives an answer when `s` is in or out of the closure of `n` at `R`, Check can read at a revision that satisfies `z`, no read fails, it detects no bad data, it passes no limit, and the event is recorded. Meeting a cycle through an exclusion is not by itself a reason for an error: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on P1, P2 and A1.
+
+G10. **Recorded.** Before an answer is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, so a missing event shows. Rests on A4.
+
+G11. **Tells the caller no more than the result.** The result carries no grounds and no reason. A name Sungma has no record of gets not member, the same as any other subject that is out, so the caller can't use Check to find out which names exist. Rests on no assumption.
 
 ### Derived
 
@@ -74,13 +82,15 @@ P2. **Stable names.** Where Write stores names as ids, each name has one id and 
 
 ## Assumptions
 
-These are about the store Check reads from, so each store has to be shown to meet them. None of them names a database. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give an error, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it.
+A1–A3 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give an error, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it.
 
 A1. **Exact reads.** Every read in one check is made at that check's `R`, and a read that succeeds returns exactly the facts and the namespace version whose spans cover `R`. Being old is fine. Missing a write from before `R` is not, whether the read came from a replica, a cache or the primary. Trusted.
 
 A2. **Settled past.** Once Check has answered at `R`, no later write changes which facts and namespace versions hold at `R`. Trusted.
 
-A3. **Reads end.** Every read returns or fails in bounded time. Trusted. Used only for G7.
+A3. **Reads and recording end.** Every read, and every attempt to record an event, succeeds or fails in bounded time. Trusted. Used only for G7.
+
+A4. **Durable events.** Once the event store acknowledges an event, the event is never lost or changed. Trusted, but a lost event shows as a gap (G10). Standard output doesn't meet this: a crash loses what is buffered, and a collector can lose lines without Check knowing. It is for development only.
 
 A cycle through an exclusion is not assumed away. Check gives an error when the answer hangs on one, so G1 and G2 hold whatever the facts are.
 
@@ -94,10 +104,14 @@ A cycle through an exclusion is not assumed away. Check gives an error when the 
 | G6 | none |
 | G7 | A3 |
 | G8 | P1, P2, A1 |
+| G9 | P1, P2, A1 |
+| G10 | A4 |
+| G11 | none |
 
 ## Proofs and tests
 
-- **Evaluators and stores are proved apart.** An evaluator is proved to meet G1–G4, G6 and G7 over any store that meets A1–A3. A store is shown to meet A1–A3 on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
+- **Evaluators and stores are proved apart.** An evaluator is a pure function from a question and a snapshot to a result and an event. It is proved to meet the guarantees that aren't derived, except G10, over any store that meets A1–A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
+- **Recording happens outside the evaluator.** G10 is about the small piece around it, which records the event and only then returns the result.
 - **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed snapshots can give an answer true at no revision.
 - **Property tests** compare Check with a slow reference evaluator that follows the model step by step, on random facts and rewrites, cycles included.
 - **Kani** checks the logic that combines member, not member and error across `|`, `&` and `!`, which is small enough to cover in full.
@@ -126,7 +140,7 @@ E8. **Nested exclusions.** `a ! b ! c` is `(a ! b) ! c`, so members of `b` and m
 
 ### Nothing there
 
-E9. **Undeclared relation or namespace.** The closure is empty: not a member. Tests G2. What to answer for a name Sungma has never seen is an open question.
+E9. **Undeclared relation or namespace.** The closure is empty: not a member. If Sungma has no record of the name at all, the caller still gets not member, and the event says `not_defined`. Tests G2, G11.
 
 E10. **Undeclared on the excluded side.** An undeclared set on the right of a `!` is empty, so it takes nothing away. Dropping a relation the right side draws on can therefore add members to the whole. Tests G1.
 
@@ -140,9 +154,11 @@ E13. **Folders in a ring.** Two folders, each the other's parent. The same as E1
 
 E14. **A ring on the excluded side.** `file:x#banned@group:a#member`, with E12's empty ring. The cycle doesn't pass through the exclusion, so the ring's closure is defined. It holds no identity, so no identity is excluded. Tests G1, G7.
 
-E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is in `viewer` exactly when she isn't in `banned`, and in `banned` exactly when she is in `viewer`. No set satisfies the table, she is undefined in both, and Check gives an error for either. Tests G1, G2, G6.
+E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is in `viewer` exactly when she isn't in `banned`, and in `banned` exactly when she is in `viewer`. No set satisfies the table, she is contradictory in both, and Check gives an error for either. Not member of both would be false: if she isn't in `banned`, the table puts her in `viewer`. Tests G1, G2, G6.
 
-E16. **The same facts, another subject.** Under E15's facts, bob is bound by no fact. He isn't in the left side of `viewer`'s exclusion, so he is out of it however the right side comes out: not a member. The cycle doesn't touch his answer. Tests G2, G6.
+E16. **The same facts, another subject.** Under E15's facts, bob is bound by no fact. He isn't in the left side of `viewer`'s exclusion, so he is out of it however the right side comes out: not a member. The cycle doesn't touch his answer. Tests G2, G6, G9.
+
+E26. **A cycle through an exclusion that a fact settles.** Add `file:x#banned@alice` to E15's facts. She is now in `banned` outright, so she is out of `viewer`, though evaluating either can still meet the cycle. Check must answer both. Tests G1, G2, G9.
 
 ### Revisions
 
@@ -166,22 +182,27 @@ E24. **A failed read that does.** The left side of an exclusion holds the subjec
 
 E25. **A limit passed.** A chain of groups is longer than Check follows. An error, never not member. Another path might have reached an answer first, so whether this question gives an answer or an error can depend on the order of evaluation. If it gives an answer, the answer is the same one. Tests G5, G6.
 
+E27. **The event store is down.** Check reaches an answer and can't record it. The caller gets an error that says to retry. Tests G6, G10.
+
+E28. **Recorded, not returned.** Check stops after the event is recorded and before the caller has the result, or the acknowledgement comes after Check gave up waiting. The event stays, for an answer nobody received. A retry makes a second event with its own id. Tests G10.
+
 ## Non-guarantees
 
 - Nothing about what membership means. That is the caller's.
 - Not that an answer is current. It is true at `R`, and later writes may already have changed it.
 - Not that the subject is who the caller says. Check answers about the subject it is given.
 - Not that the facts are right. Check derives from what was written.
-- Which grounds are cited when several would do.
-- Why a subject is not a member. Not member cites nothing.
+- Which grounds Check reaches a member answer from when several would do.
+- Why a subject is not a member. Not member has no grounds.
+- What happens to an event after the event store acknowledges it. A consumer, such as an audit tool or a UEBA processor, answers for its own copy, and can check it by the ids and numbers.
+- That how long an answer takes tells the caller nothing. G11 covers what the result says.
 - That a question which gave an error once will give one again, or that one which gave an answer always will.
 - How long an answer takes, or how many reads.
 - Nothing holds when a trusted assumption fails undetected. A store that breaks A1 gives wrong answers with real grounds.
 
 ## Open questions
 
-- **When Check must answer.** Nothing here makes it: a Check that always gave an error would meet every guarantee. The candidate is that a question whose subject is in or out gets an answer when no read fails and no limit is passed. That rules out giving an error for every cycle through an exclusion that evaluation meets, when the subject isn't undefined.
 - **Whether Write warns about a cycle through an exclusion.** Check gives an error when an answer hangs on one (E15). Write can't refuse every namespace that could form one without refusing models whose facts never do, and because each namespace is written on its own, a later version of one can complete a cycle through another. It could still warn.
-- **A name Sungma has never seen (E9).** The current Check answers a third thing, unknown. By the model, the closure is empty and the answer is not member. Unknown catches a caller's typo, and it also tells a prober which names exist.
+- **Whether events carry grounds.** Grounds are facts about people and groups, and they make events larger. An auditor could instead work them out by asking the same question at the same `R`, which needs facts and namespace versions kept for as long as events are audited.
 - **How fresh an answer without a zookie is (E21).** G4 promises nothing. Sungma's one-timeline spec says such a check reads the latest snapshot, which is more than a cached or replicated store may be able to give.
 - **A limit on total work.** The current limit is on how deep a check goes, 100 subjectsets. Work can still grow with the number of paths. G7 says a check ends, not that it ends soon.
