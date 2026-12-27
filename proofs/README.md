@@ -18,14 +18,14 @@ The document guesses that every excluded side is empty, takes upper bounds under
 ## Assumed
 
 - `reads`, on a call, is what the check's reads returned, as one snapshot. G1 and G2 are about it. `S R` is the snapshot at `R` once `R` is settled, and `settled_verdict` and G5 take `reads = S R` as given. That a revision settles (A2), and that `reads` holds every acknowledged write (A1, P5), aren't modelled. Nor is what a failed or skipped read would have returned: `reads` is taken to hold it, and nothing ties `reads` to a store.
-- `facts` stands for the facts whose span covers the revision and that refer only to live relations and namespaces. It may be infinite in the model. Nothing proved here needs it finite.
+- `facts` stands for the facts whose span covers the revision and that refer only to live relations. It may be infinite in the model. Nothing proved here needs it finite.
 - `latest`, on a call, is the latest revision the store reported when the check started. It is given, so whether it catches up (A5) is not modelled.
-- `clear`, on a call, stands for G9's "nothing failed": no read fails, Check detects no bad data, it passes no limit, and the event is recorded.
+- `clear`, on a call, stands for "nothing failed": no read fails, Check detects no bad data, it passes no limit, and the event is recorded. G9 here covers only that case. The note's G9 also requires a verdict when a failed read doesn't matter.
 
 ## Not covered
 
 - Spans, retirement and mixed snapshots (E17 to E19, E22, E29, E30 and E32 to E34), and so G13 and the part of G8 about which facts hold after a write. G8 here says only that the verdict is at a revision from the write's on, and true of what the check read.
-- Grounds (G3), errors after failed reads or limits (G6), ending (G7), events (G10), what the caller learns (G11) and who may ask (G12, E31).
+- Grounds (G3), errors after failed reads or limits (G6), verdicts despite failed reads (the rest of G9), when an error says to retry (G14), ending (G7), events (G10), what the caller learns (G11) and who may ask (G12, E31).
 - The edge cases not listed above.
 - That calls ever report success. `clear` is a free field, so `Meets` doesn't rule out calls that always claim a failure, or an empty set of calls. `can_be_met` shows only that better calls exist.
 - The Rust code, and Kani checks that tie it to a model.

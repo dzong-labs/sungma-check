@@ -44,6 +44,7 @@ These symbols carry over to the Lean statements.
   3. Guess each excluded side from its lower bound for new upper bounds, then from those for new lower ones, until neither changes. Only finitely many facts count at `R`, so this ends.
 
   A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
+- A read that fails leaves what it would have returned unknown, and so does one that returns *bad data*, an item Check can't read as what it should be. To allow for that, take the same bounds, and count an unknown answer as putting nobody in a lower bound and everybody in an upper one. The check's reads *decide* `s` when it ends up in the last lower bound, and so in, or outside the last upper bound, and so out. When every read succeeds, they decide every subject that isn't contradictory.
 - A *question* is a subjectset `n`, a subject `s` and, optionally, a revision token `z`, the oldest revision the caller accepts. Check takes `R`, the latest revision when it starts, reads at `R`, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
 - A *result* is a *verdict*, member or not member with the revision token of `R`, or an *error*, which says only whether to retry. An error is not a verdict, and a caller must never take one for not member.
 - An *event* holds who asked, the question, the result, `R` when one was read, the grounds of a member verdict, and the *reason*. For an error the reason is what prevented a verdict: a failed read, a contradictory subject, bad data, a revision token ahead of the latest, or a limit. For a verdict it says `not_defined` when the question holds a namespace or relation name Sungma has no record of. Sungma keeps no record of resource ids and identities, so it can't say that of them. Each event has an id, the id of the Check process that made it, and that process's next number.
@@ -63,9 +64,9 @@ G4. **Latest.** A verdict is given at `R`, the latest revision the store reporte
 
 G6. **No guesses.** Check answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of a precondition or an assumption, or when its event can't be recorded. Rests on no assumption.
 
-G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Rests on A3.
+G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R`, so a check that follows no subjectset twice runs out of them. Rests on A3.
 
-G9. **Decides.** Check gives a verdict when `s` isn't contradictory in what the check read, `z` isn't ahead of `R`, no read fails, it detects no bad data, it passes no limit, and the event is recorded. Meeting a cycle through an exclusion is not by itself a reason for an error: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on P1–P4, A1 and A2.
+G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of `R`, it passes no limit, and the event is recorded. A failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on P1–P4, A1 and A2.
 
 G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, so a missing event shows, unless every later event of that process is missing too. Rests on A4.
 
@@ -78,6 +79,8 @@ G12. **Asks first.** The endpoint evaluates a question only for a caller who may
 - A question that breaks the grammar or a length limit is refused before that, and the caller may be told why. A name with no live relation isn't a fault of that kind.
 
 Rests on P1–P4, A1 and A2.
+
+G14. **Says when to retry.** An error says to retry exactly when a read failed, `z` was ahead of `R`, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
 ### Derived
 
@@ -97,7 +100,7 @@ P1. **Valid namespaces.** Every stored namespace version is one Write accepted: 
 
 P2. **Stable names.** Where Write stores names as ids, each name has one id and each id one name, and neither is ever reassigned. Trusted.
 
-P3. **Valid facts.** Every stored fact is one Write accepted. Everything it refers to was live when it was written, and its relation's constraints admitted the subject. The store has the revision it was written at, which with the epochs tells which relation of a name it refers to, and has that right. Its spans don't overlap. Detectable in part: an item Check can't read as a fact is bad data, and so is a fact that doesn't say when it was written. The rest is trusted.
+P3. **Valid facts.** Every stored fact is one Write accepted. Everything it refers to was live at the revision it was written at, and its relation's constraints admitted the subject. The store has the revision it was written at, which with the epochs tells which relation of a name it refers to, and has that right. Its spans don't overlap. Detectable in part: an item Check can't read as a fact is bad data, and so is a fact that doesn't say when it was written. The rest is trusted.
 
 P4. **Whole writes.** A write takes one revision, and is stored whole at that revision or not at all. A write that starts after another was acknowledged takes a later revision. A write that touches the same fact or namespace as one already stored at its revision or later is refused, or takes a revision after it, so a write that lands late never undoes a newer one. Other writes that overlap may take the same revision, and a snapshot there holds them all. Trusted.
 
@@ -105,7 +108,7 @@ P5. **Acknowledged means readable.** Write acknowledges a write only once every 
 
 ## Assumptions
 
-A1, A2, A3 and A5 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give an error, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it.
+A1, A2, A3 and A5 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it.
 
 A1. **Exact reads.** Every read in one check is made at that check's `R`, and a read that succeeds returns exactly the facts and the namespace version whose spans cover `R`. It may miss a write that hadn't been acknowledged when the check started, unless `R` was settled by then. It never misses an acknowledged one. All the reads of one check, those for G12 included, see a write whole or not at all: if one read misses it, they all do. Looking up a name is a read too: when it finds no id, no namespace version at or before `R` uses the name, with the same exception. Trusted.
 
@@ -134,11 +137,12 @@ A cycle through an exclusion is not assumed away. Check gives an error when the 
 | G11 | none |
 | G12 | P1–P4, A1, A2 |
 | G13 | P1–P4, A1, A2 |
+| G14 | none |
 
 ## Proofs and tests
 
-- **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result and an event. It is proved to meet G1–G3, G6, G7, G9 and G11 over any store that meets A1–A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
-- **The rest is a small piece around the evaluator.** It takes the latest revision (G4), asks whether the caller may ask (G12), and records the event before it returns the result, or returns an error when it can't (G6, G10).
+- **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result and an event. It is proved to meet G1–G3, G6, G7, G9, G11 and its part of G14 over any store that meets A1–A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
+- **The rest is a small piece around the evaluator.** It takes the latest revision (G4), asks whether the caller may ask (G12), and records the event before it returns the result, or returns an error when it can't (G6, G10, G14).
 - **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed snapshots can give a verdict true at no revision.
 - **Replay** evaluates a recorded question again at its recorded `R`. If `R` wasn't settled when the check ran, replay can give another verdict (E33). It isn't a check, since a check is always at the latest revision.
 - **Property tests** compare Check with a slow reference evaluator that follows the model step by step, on random facts and rewrites, cycles included.
@@ -182,7 +186,7 @@ E13. **Folders in a ring.** Two folders, each the other's parent. The same as E1
 
 E14. **A ring on the excluded side.** `file:x#banned@team:a#member`, with E12's empty ring. The cycle doesn't pass through the exclusion, so the ring's closure is defined. It holds no identity, so no identity is excluded. Tests G1, G7.
 
-E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is in `viewer` exactly when she isn't in `banned`, and in `banned` exactly when she is in `viewer`. No set satisfies the table, she is contradictory in both, and Check gives an error for either. Not member of both would be false: if she isn't in `banned`, the table puts her in `viewer`. Tests G1, G2, G6.
+E15. **A cycle through an exclusion.** `file:x#viewer@alice` and `file:x#banned@file:x#viewer`. Alice is in `viewer` exactly when she isn't in `banned`, and in `banned` exactly when she is in `viewer`. No set satisfies the table, she is contradictory in both, and Check gives an error for either. Not member of both would be false: if she isn't in `banned`, the table puts her in `viewer`. Asking again changes nothing, so the error says not to retry. Tests G1, G2, G6, G14.
 
 E16. **The same facts, another subject.** Under E15's facts, bob is bound by no fact. He isn't in the base of `viewer`'s exclusion, so he is out of it however the excluded side comes out: not a member. The cycle doesn't touch his verdict. Tests G2, G6, G9.
 
@@ -200,7 +204,7 @@ E30. **A parent's namespace is retired.** `file:x#parent@folder:specs#...` is wr
 
 E19. **Two moments in one check.** At 10 alice is removed from `team:eng#member`, and the write is acknowledged. At 11 `file:x#viewer@team:eng#member` is written. A check at 11 that reads the new fact but `team:eng#member` as it was at 9 answers member, and alice was never one at any revision. A1 rules it out. Had the two writes overlapped, a check could miss the first and see the second, as in E33. Tests A1.
 
-E20. **A revision token ahead of the latest.** An error, never a verdict at an older revision. It can happen to a good token while the latest the store reports is behind, and then a retry clears it. Tests G4, G8, A5.
+E20. **A revision token ahead of the latest.** An error, never a verdict at an older revision. It can happen to a good token while the latest the store reports is behind, and then a retry clears it, so the error says to retry. Tests G4, G8, G14, A5.
 
 E21. **No revision token.** The verdict is at the latest revision the store reports, as it is with one. A token never makes Check read an older revision. Tests G4.
 
@@ -216,13 +220,15 @@ E32. **`this`, removed and brought back.** `viewer` is `this`, and `file:x#viewe
 
 ### Failures
 
-E23. **A failed read that doesn't matter.** One side of a union fails to read and the other holds the subject: member. One side of an intersection fails to read and the other doesn't hold the subject: not member. The excluded side of an exclusion holds the subject and the base fails to read: not member. Tests G6.
+E23. **A failed read that doesn't matter.** One side of a union fails to read and the other holds the subject: member. One side of an intersection fails to read and the other doesn't hold the subject: not member. The excluded side of an exclusion holds the subject and the base fails to read: not member. Tests G6, G9.
 
-E24. **A failed read that does.** The base of an exclusion holds the subject and the excluded side fails to read. An error, not member: an excluded side that couldn't be read is not an empty one. Tests G6.
+E24. **A failed read that does.** The base of an exclusion holds the subject and the excluded side fails to read. An error, not member: an excluded side that couldn't be read is not an empty one. It says to retry. Tests G6, G14.
 
-E25. **A limit passed.** A chain of subjectsets is longer than Check follows. An error, never not member. Another path might have reached a verdict first, so whether this question gives a verdict or an error can depend on the order of evaluation. If it gives a verdict, the verdict is the same one. Tests G5, G6.
+E35. **A failed read that only looks as if it matters.** `viewer` is `editor | (owner ! editor)`, `owner` holds alice, and `editor` fails to read. If alice is in `editor`, the left side holds her, and if she isn't, the right side does, so she is a member either way. Each side alone is undecided, so Check may give an error, and that error says to retry. Tests G6, G9, G14.
 
-E27. **The event store is down.** Check reaches a verdict and can't record it. The caller gets an error that says to retry. Tests G6, G10.
+E25. **A limit passed.** A chain of subjectsets is longer than Check follows. An error, never not member. Another path might have reached a verdict first, so whether this question gives a verdict or an error can depend on the order of evaluation. If it gives a verdict, the verdict is the same one. If it gives an error and no read failed, the error says not to retry. Tests G5, G6, G14.
+
+E27. **The event store is down.** Check reaches a verdict and can't record it. The caller gets an error that says to retry. Tests G6, G10, G14.
 
 E28. **Recorded, not returned.** Check stops after the event is recorded and before the caller has the result, or the acknowledgement comes after Check gave up waiting. The event stays, for a verdict nobody received. A retry makes a second event with its own id. Tests G10.
 
@@ -244,6 +250,41 @@ E28. **Recorded, not returned.** Check stops after the event is recorded and bef
 - That a question which gave an error once will give one again, or that one which gave a verdict always will.
 - How long a verdict takes, or how many reads.
 - Nothing holds when a trusted assumption fails undetected. A store that breaks A1 gives wrong verdicts with real grounds.
+
+## Choices
+
+Decisions that could have gone another way, with what each costs, in case we change our minds.
+
+### Answering despite a failed read (G9)
+
+**Chosen:** Check must answer when one side of a `|`, `&` or `!` settles the whole, even if the other side couldn't be read.
+
+| Option | For | Against |
+| --- | --- | --- |
+| Give an error on any failed read | Simplest to build and to prove. | One slow or broken part of the store takes down checks that never depended on it. |
+| **Answer when one side settles it** | Rides out most failures. It's what evaluating each side once and combining the results gives, so it costs no more reads. | Evaluation has to carry "unknown" as well as in and out. Whether a question gets a verdict can depend on which reads fail. |
+| Answer whenever every possible value of the failed read gives the same verdict | Answers the most, E35 included. | Needs reasoning by cases over what a read might have returned, whose cost can double with each failed read. |
+
+An evaluator may still answer in a case like E35, since G6 allows it. It just isn't owed.
+
+**Reconsider if** real failures often land in cases like E35, or carrying "unknown" proves a source of bugs.
+
+### When an error says to retry (G14)
+
+**Chosen:** retry when a read failed, the revision token was ahead, or the event couldn't be recorded. Otherwise don't.
+
+| Option | For | Against |
+| --- | --- | --- |
+| Promise nothing | Nothing to prove. | A caller can't rely on it. It either retries what can't succeed or gives up on what would. |
+| Always say to retry | Never gives up too early. | A contradictory subject or a passed limit is asked about forever, and a question that passes a limit is among the most costly. |
+| **Say it by cause** | A caller can act on it without being told the cause. | The points below. |
+
+- **It tells the caller a little.** An error that says not to retry shows that the subject is contradictory, the data is bad or a limit was passed, though not which. G11 allows it, since it is part of the result.
+- **A limit isn't always permanent.** What a check meets first can depend on the order of its reads, so another try might have answered (E25). We accept that, to keep costly questions from being repeated.
+- **A token can be ahead for good.** One that names no real write never comes within reach, and Check can't tell it from one that is only early. Callers should cap their retries.
+- **Both kinds at once say to retry.** That can cost one more try before the lasting cause shows.
+
+**Reconsider if** callers need to tell the causes apart, or if retries after a failed read add load to a store that is already struggling.
 
 ## Open questions
 
