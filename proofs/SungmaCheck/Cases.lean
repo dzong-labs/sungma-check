@@ -14,9 +14,9 @@ open Snapshot Guarantees
 def file : Resource := ⟨"file", "x"⟩
 def specs : Resource := ⟨"folder", "specs"⟩
 def other : Resource := ⟨"folder", "other"⟩
-def eng : Resource := ⟨"group", "eng"⟩
-def ga : Resource := ⟨"group", "a"⟩
-def gb : Resource := ⟨"group", "b"⟩
+def eng : Resource := ⟨"team", "eng"⟩
+def ga : Resource := ⟨"team", "a"⟩
+def gb : Resource := ⟨"team", "b"⟩
 
 def alice : Subject := .identity "alice"
 def bob : Subject := .identity "bob"
@@ -36,8 +36,8 @@ def viewer : Rewrite :=
 
 def rules (n : Subjectset) : Option Rewrite :=
   match n.object.ns, n.relation with
-  | "group", "member" => some .this
-  | "group", _ => none
+  | "team", "member" => some .this
+  | "team", _ => none
   | _, "viewer" => some viewer
   | _, "owner" | _, "banned" | _, "parent" => some .this
   | _, _ => none
@@ -83,8 +83,8 @@ theorem nothing_banned {F : Facts} {s : Subject} {o : Resource}
 
 def e2 : Facts := [(viewers file, .set (members eng)), (members eng, alice)]
 
-/-- E2: both the group's member and the group are members of `viewer`. -/
-theorem e2_group_and_member_are_in :
+/-- E2: both the subjectset and its member are members of `viewer`. -/
+theorem e2_subjectset_and_member_are_in :
     (doc e2).In (viewers file) alice ∧ (doc e2).In (viewers file) (.set (members eng)) := by
   have none_ : ∀ n u, (n, u) ∈ e2 → n.relation ≠ "banned" := by
     intro n u h
@@ -117,8 +117,8 @@ def e3 : Facts :=
   [(viewers file, .set (members eng)), (members eng, alice), (members eng, bob),
     (banned file, bob)]
 
-/-- E3: a member of the group is out, and the group is still in. -/
-theorem e3_group_in_member_out :
+/-- E3: a member of the subjectset is out, and the subjectset is still in. -/
+theorem e3_subjectset_in_member_out :
     (doc e3).Out (viewers file) bob ∧ (doc e3).In (viewers file) (.set (members eng)) := by
   constructor
   · exact out_of_excluded rfl
@@ -142,7 +142,7 @@ def e4 : Facts :=
   [(viewers file, .set (members eng)), (members eng, alice), (members eng, bob),
     (banned file, .set (members eng))]
 
-theorem e4_banned_group {s : Subject} (h : s = .set (members eng) ∨ s = alice ∨ s = bob) :
+theorem e4_banned_subjectset {s : Subject} (h : s = .set (members eng) ∨ s = alice ∨ s = bob) :
     (doc e4).Out (viewers file) s := by
   have out : (doc e4).lower (viewers file) right s := by
     refine lower_of_holds (.computed (q := "banned") rfl ?_)
@@ -153,7 +153,7 @@ theorem e4_banned_group {s : Subject} (h : s = .set (members eng) ∨ s = alice 
       rcases h with rfl | rfl <;> simp [doc, e4]
   exact out_of_excluded rfl out
 
-theorem e4_closure_of_group {s : Subject} (h : (doc e4).In (members eng) s) :
+theorem e4_closure_of_subjectset {s : Subject} (h : (doc e4).In (members eng) s) :
     s = alice ∨ s = bob := by
   obtain ⟨_, hr, h⟩ := h
   cases hr
@@ -161,11 +161,11 @@ theorem e4_closure_of_group {s : Subject} (h : (doc e4).In (members eng) s) :
   · simpa [doc, e4, members, viewers, banned, file, eng] using h
   · simp [doc, e4, members, viewers, banned, file, eng, alice, bob] at h
 
-/-- E4: neither a group on the excluded side nor anyone in it is a member. -/
-theorem e4_group_on_the_excluded_side {s : Subject}
+/-- E4: neither a subjectset on the excluded side nor anyone in it is a member. -/
+theorem e4_subjectset_on_the_excluded_side {s : Subject}
     (h : s = .set (members eng) ∨ (doc e4).In (members eng) s) :
     (doc e4).Out (viewers file) s :=
-  e4_banned_group (h.imp id e4_closure_of_group)
+  e4_banned_subjectset (h.imp id e4_closure_of_subjectset)
 
 def e7 : Facts :=
   [(parents file, .set (owners specs)), (parents file, carol), (viewers specs, alice),
@@ -372,16 +372,16 @@ def e10 : Facts :=
   [(viewers file, bob), (banned file, .set (members eng)), (members eng, bob)]
 
 def retiredRules (n : Subjectset) : Option Rewrite :=
-  if n.object.ns = "group" then none else rules n
+  if n.object.ns = "team" then none else rules n
 
-/-- The document's rules after `group` retires `member`. A fact that refers to a
+/-- The document's rules after `team` retires `member`. A fact that refers to a
 retired relation is orphaned. -/
 def retired (F : Facts) : Snapshot :=
   ⟨retiredRules, fun n s => (n, s) ∈ F ∧ ∀ m, s = .set m → (retiredRules m).isSome⟩
 
 /-- E10: retiring a relation the excluded side draws on leaves that set empty, so
 it takes nothing away and bob becomes a member. -/
-theorem e10_undeclared_on_the_excluded_side :
+theorem e10_no_relation_on_the_excluded_side :
     (doc e10).Out (viewers file) bob ∧ (∀ s, ¬ (retired e10).In (members eng) s) ∧
       (retired e10).In (viewers file) bob := by
   refine ⟨?_, ?_, ?_⟩
@@ -412,9 +412,9 @@ def viaRight (declared : Bool) : Snapshot :=
     fun n s => (n, s) ∈
       [(viewers file, bob), (parents file, .resource specs), (⟨specs, "q"⟩, bob)]⟩
 
-/-- E10: an excluded side that is itself undeclared, `(parent, q)` with `q`
-undeclared on the parent, takes nothing away. -/
-theorem e10_undeclared_right_side :
+/-- E10: an excluded side with no live relation, `(parent, q)` where the
+parent has no `q`, takes nothing away. -/
+theorem e10_no_relation_through_a_parent :
     (viaRight true).Out (viewers file) bob ∧ (viaRight false).In (viewers file) bob := by
   constructor
   · exact out_of_excluded rfl (lower_of_holds (.via (u := .resource specs) (p := specs)
@@ -437,9 +437,9 @@ def parted : Snapshot :=
       (⟨eng, "part"⟩, alice)]⟩
 
 /-- Not one of the document's numbered cases, though it follows from them: a
-part of an excluded group is still in as a subject, while everyone in that part
+part of an excluded subjectset is still in as a subject, while everyone in that part
 is out. -/
-theorem part_of_excluded_group_is_in :
+theorem part_of_excluded_subjectset_is_in :
     parted.In (viewers file) (.set ⟨eng, "part"⟩) ∧ parted.In ⟨eng, "part"⟩ alice ∧
       ∀ s, parted.In ⟨eng, "part"⟩ s → parted.Out (viewers file) s := by
   have inPart : parted.Holds parted.upper ⟨eng, "part"⟩ .this alice :=
@@ -518,7 +518,7 @@ theorem parent_fact_followed_though_excluded :
 
 def ring : Facts := [(members ga, .set (members gb)), (members gb, .set (members ga))]
 
-/-- E12: no identity is in either group of a ring, and each group's subjectset
+/-- E12: no identity is in either subjectset of a ring, and each one
 is in its own closure, the facts leading back to it. -/
 theorem e12_empty_ring (name : String) :
     (doc ring).Out (members ga) (.identity name) ∧
@@ -542,7 +542,7 @@ theorem e12_empty_ring (name : String) :
     in_of_holds rfl (.nested (m := members ga) ⟨rfl, by simp [doc, ring]⟩ rfl
       (.fact ⟨rfl, by simp [doc, ring]⟩))⟩
 
-/-- E12: once one group of the ring holds alice, both do. -/
+/-- E12: once one subjectset of the ring holds alice, both do. -/
 theorem e12_ring_with_a_member :
     let S := doc ((members gb, alice) :: ring)
     S.In (members ga) alice ∧ S.In (members gb) alice := by
@@ -699,12 +699,12 @@ theorem e15_no_solution : ¬ ∃ T, (doc e15).Solves T := by
   exact never (inViewers.2 fun h => never (inBanned.1 h))
 
 /-- E15: Check gives an error for either. -/
-theorem e15_gets_error {S : Nat → Snapshot} {calls : Call → Prop} (g1 : Sound S calls)
-    (g2 : Complete S calls) (g4 : Latest calls) {c : Call} (hc : calls c)
-    (facts : S c.latest = doc e15)
+theorem e15_gets_error {calls : Call → Prop} (g1 : Sound calls)
+    (g2 : Complete calls) {c : Call} (hc : calls c)
+    (facts : c.reads = doc e15)
     (set : c.question.set = viewers file ∨ c.question.set = banned file)
     (subject : c.question.subject = alice) : ∃ retry, c.result = .error retry := by
-  refine contradictory_gets_error g1 g2 g4 hc ?_
+  refine contradictory_gets_error g1 g2 hc ?_
   rw [facts, subject]
   rcases set with set | set <;> rw [set]
   · exact e15_contradictory.1
@@ -731,9 +731,9 @@ theorem e16_another_subject :
   exact ⟨out, fun h => out h.1⟩
 
 /-- E16: so Check, when nothing fails, answers not member. -/
-theorem e16_answered {S : Nat → Snapshot} {calls : Call → Prop} (meets : Meets S calls)
+theorem e16_answered {calls : Call → Prop} (meets : Meets calls)
     {c : Call} (hc : calls c) (clear : c.clear) (accepts : c.question.Accepts c.latest)
-    (facts : S c.latest = doc e15) (set : c.question.set = viewers file)
+    (facts : c.reads = doc e15) (set : c.question.set = viewers file)
     (subject : c.question.subject = bob) : c.result = .notMember c.latest :=
   answers_not_member meets hc clear accepts (by rw [facts, set, subject]; exact e16_another_subject.1)
 
@@ -749,9 +749,9 @@ theorem e26_fact_settles_the_cycle :
     in_of_holds rfl inBanned⟩
 
 /-- E26: so Check, when nothing fails, answers both. -/
-theorem e26_answered {S : Nat → Snapshot} {calls : Call → Prop} (meets : Meets S calls)
+theorem e26_answered {calls : Call → Prop} (meets : Meets calls)
     {c : Call} (hc : calls c) (clear : c.clear) (accepts : c.question.Accepts c.latest)
-    (facts : S c.latest = doc e26) (subject : c.question.subject = alice) :
+    (facts : c.reads = doc e26) (subject : c.question.subject = alice) :
     (c.question.set = viewers file → c.result = .notMember c.latest) ∧
       (c.question.set = banned file → c.result = .member c.latest) :=
   ⟨fun set => answers_not_member meets hc clear accepts
