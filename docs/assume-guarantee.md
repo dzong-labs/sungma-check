@@ -58,7 +58,7 @@ G1. **Sound.** If Check answers member at `R`, then `s` is in the closure of `n`
 
 G2. **Complete.** If Check answers not member at `R`, then `s` is out of the closure of `n` that follows from what the check read, which is the closure at `R` when `R` is settled, as in G1. Rests on P1–P4, A1 and A2. When `s` is contradictory, G1 and G2 allow neither verdict, so Check gives an error.
 
-G3. **Grounded.** Check reaches a member verdict from at least one fact, its grounds. The caller isn't given them (G11). Every ground counts in what the check read, and so at `R` when `R` is settled, and the event cites them. Given which subjects are out of each excluded side in what the check read, the grounds alone put `s` in the closure of `n`. Rests on P1–P4, A1 and A2.
+G3. **Grounded.** Check reaches a member verdict from at least one fact, its grounds. The caller isn't given them (G11). Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so in what the check read, and so at `R` when `R` is settled, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The event cites the grounds. They needn't be the fewest facts that would. Rests on P1–P4, A1 and A2.
 
 G4. **Latest.** A verdict is given at `R`, the latest revision the store reported when the check started, whatever `n` and `s` are, and names it. When `z` is ahead of `R`, Check gives an error. A caller that needs a verdict to take a write into account sends that write's token. Without one, `R` may be a little older than the newest write. Rests on no assumption.
 
@@ -232,6 +232,8 @@ E35. **A failed read that couldn't matter, though Check can't tell.** `viewer` i
 
 E36. **A failed read that only seems not to matter.** `viewer` is `editor | (owner ! editor)`, `owner` holds alice, and `editor` fails to read. It looks as if she is a member either way: through the left side if she is in `editor`, and through the right if she isn't. But the unread fact could be `file:x#editor@file:x#viewer`, a cycle through the exclusion, and then she is contradictory. So Check gives an error, which says to retry. Tests G6, G14.
 
+E38. **A member with no grounds to cite.** `viewer` is `(editor ! (parent, q)) | (owner & (parent, q))`, and `editor` and `q` are `this`. Facts put alice in `editor`, in `owner` and in `folder:specs#q`, nothing else is written except perhaps under `parent`, and `parent` fails to read. If `parent` leads to a `q` that holds her, the right side does too, and if not, the left side does, so she is a member either way. But if `file:x#parent@folder:specs#...` is what the read would have returned, her membership rests on that fact, and Check never saw it. No facts it did read are grounds in both cases, so it gives an error, which says to retry. Tests G2, G3, G14.
+
 E25. **A limit passed.** A chain of subjectsets is longer than Check follows. An error, never not member. Another path might have reached a verdict first, so whether this question gives a verdict or an error can depend on the order of evaluation. If it gives a verdict, the verdict is the same one. If it gives an error and no read failed, the error says not to retry. Tests G5, G6, G14.
 
 E27. **The event store is down.** Check reaches a verdict and can't record it. The caller gets an error that says to retry. Tests G6, G10, G14.
@@ -269,9 +271,9 @@ Decisions that could have gone another way, with what each costs, in case we cha
 | --- | --- | --- |
 | Give an error on any failed read | Simplest to build and to prove. | One slow or broken part of the store takes down checks that never depended on it. |
 | **Answer when one side settles it** | Rides out most failures. It's what evaluating each side once and combining the results gives, so it costs no more reads. | Evaluation has to carry "unknown" as well as in and out. Whether a question gets a verdict can depend on which reads fail. |
-| Answer whenever every possible value of the failed read gives the same verdict | Answers the most, E35 included. | Needs reasoning about everything a read might have returned, cycles included, and that is easy to get wrong (E36). |
+| Answer whenever every possible value of the failed read gives the same verdict | Answers the most, E35 included. | Needs reasoning about everything a read might have returned, cycles included, and that is easy to get wrong (E36). In E38 the verdict would have no grounds (G3). |
 
-An evaluator may still answer in a case like E35, since G6 allows it. It just isn't owed.
+An evaluator may still answer in a case like E35, since G6 allows it. It just isn't owed. In a case like E38 it may not, since no facts it read would be grounds in every case.
 
 **Reconsider if** real failures often land in cases like E35, or carrying "unknown" proves a source of bugs.
 
