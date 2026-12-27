@@ -228,7 +228,9 @@ E23. **A failed read that doesn't matter.** One side of a union fails to read an
 
 E24. **A failed read that does.** The base of an exclusion holds the subject and the excluded side fails to read. An error, not member: an excluded side that couldn't be read is not an empty one. It says to retry. Tests G6, G14.
 
-E35. **A failed read that only looks as if it matters.** `viewer` is `editor | (owner ! editor)`, `owner` holds alice, and `editor` fails to read. If alice is in `editor`, the left side holds her, and if she isn't, the right side does, so she is a member either way. Each side alone is undecided, so Check may give an error, and that error says to retry. Tests G6, G9, G14.
+E35. **A failed read that couldn't matter, though Check can't tell.** `viewer` is `this ! (parent, q)`, no namespace declares `q`, `file:x#viewer@alice` is written, and `parent` fails to read. Whatever its facts are, they lead to nobody, so alice is a member. The reads don't decide her, since an unread `parent` counts as putting everybody in the upper bound of the excluded side. Check may give an error, which says to retry, or answer member. Tests G6, G9, G14.
+
+E36. **A failed read that only seems not to matter.** `viewer` is `editor | (owner ! editor)`, `owner` holds alice, and `editor` fails to read. It looks as if she is a member either way: through the left side if she is in `editor`, and through the right if she isn't. But the unread fact could be `file:x#editor@file:x#viewer`, a cycle through the exclusion, and then she is contradictory. So Check gives an error, which says to retry. Tests G6, G14.
 
 E25. **A limit passed.** A chain of subjectsets is longer than Check follows. An error, never not member. Another path might have reached a verdict first, so whether this question gives a verdict or an error can depend on the order of evaluation. If it gives a verdict, the verdict is the same one. If it gives an error and no read failed, the error says not to retry. Tests G5, G6, G14.
 
@@ -267,7 +269,7 @@ Decisions that could have gone another way, with what each costs, in case we cha
 | --- | --- | --- |
 | Give an error on any failed read | Simplest to build and to prove. | One slow or broken part of the store takes down checks that never depended on it. |
 | **Answer when one side settles it** | Rides out most failures. It's what evaluating each side once and combining the results gives, so it costs no more reads. | Evaluation has to carry "unknown" as well as in and out. Whether a question gets a verdict can depend on which reads fail. |
-| Answer whenever every possible value of the failed read gives the same verdict | Answers the most, E35 included. | Needs reasoning by cases over what a read might have returned, whose cost can double with each failed read. |
+| Answer whenever every possible value of the failed read gives the same verdict | Answers the most, E35 included. | Needs reasoning about everything a read might have returned, cycles included, and that is easy to get wrong (E36). |
 
 An evaluator may still answer in a case like E35, since G6 allows it. It just isn't owed.
 
