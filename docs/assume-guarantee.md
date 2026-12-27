@@ -41,7 +41,7 @@ These symbols carry over to the Lean statements.
 - A subject is *in* the closure of `n` at `R`, *out* of it, or *contradictory*. Without exclusions, `C R n` is the smallest set that satisfies the table, even when facts form a cycle: a subject in it is in, and any other is out. With exclusions, treat the excluded side of each `!` as a set of its own, and guess what each holds:
   1. Guess that every excluded side is empty. The smallest sets that satisfy the table under that guess leave nobody out who could be in, so they are upper bounds.
   2. Guess that each excluded side holds what its upper bound does. The smallest sets are now lower bounds: they hold nobody who could be out.
-  3. Guess each excluded side from its lower bound for new upper bounds, then from those for new lower ones, until neither changes. Only finitely many facts count at `R`, so this ends.
+  3. Guess each excluded side from its lower bound for new upper bounds, then from those for new lower ones, until neither changes. Only finitely many facts count at `R` and only finitely many relations are live, so this ends.
 
   A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
 - A read that fails leaves what it would have returned unknown, and so does one that returns *bad data*, an item Check can't read as what it should be. To allow for that, take the same bounds, and count an unknown answer as putting nobody in a lower bound and everybody in an upper one. The check's reads *decide* `s` when it ends up in the last lower bound, and so in, or outside the last upper bound, and so out. When every read succeeds, they decide every subject that isn't contradictory.
@@ -64,7 +64,7 @@ G4. **Latest.** A verdict is given at `R`, the latest revision the store reporte
 
 G6. **No guesses.** Check answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of a precondition or an assumption, or when its event can't be recorded. Rests on no assumption.
 
-G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R`, so a check that follows no subjectset twice runs out of them. Rests on A3.
+G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A3.
 
 G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of `R`, it passes no limit, and the event is recorded. A failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on P1–P4, A1 and A2.
 

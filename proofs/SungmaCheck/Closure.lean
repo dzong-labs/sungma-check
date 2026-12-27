@@ -303,6 +303,16 @@ def lowerStep : Nat → Guess
   | 0 => fun _ _ _ => False
   | k + 1 => S.gamma (S.gamma (lowerStep k))
 
+theorem lowerStep_le_succ (k : Nat) : S.lowerStep k ≤ S.lowerStep (k + 1) := by
+  induction k with
+  | zero => exact fun _ _ _ h => h.elim
+  | succ k ih => exact S.gamma_gamma_monotone ih
+
+theorem lowerStep_mono {i j : Nat} (le : i ≤ j) : S.lowerStep i ≤ S.lowerStep j := by
+  induction le with
+  | refl => exact fun _ _ _ h => h
+  | step _ ih => exact fun n e s h => S.lowerStep_le_succ _ n e s (ih n e s h)
+
 /-- Every lower bound of the iteration holds nobody outside `lower`. -/
 theorem lowerStep_le_lower (k : Nat) : S.lowerStep k ≤ S.lower := by
   induction k with
