@@ -9,15 +9,18 @@ namespace SungmaCheck
 structure Resource where
   ns : String
   id : String
+  deriving DecidableEq
 
 structure Subjectset where
   object : Resource
   relation : String
+  deriving DecidableEq
 
 inductive Subject where
   | identity (name : String)
   | set (n : Subjectset)
   | resource (o : Resource)
+  deriving DecidableEq
 
 def Subject.names : Subject → Option Resource
   | .identity _ => none
@@ -31,6 +34,7 @@ inductive Rewrite where
   | union (a b : Rewrite)
   | inter (a b : Rewrite)
   | excl (a b : Rewrite)
+  deriving DecidableEq
 
 /-- `rule R` and `facts R` at one revision `R`. -/
 structure Snapshot where
