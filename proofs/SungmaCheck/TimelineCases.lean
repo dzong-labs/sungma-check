@@ -159,10 +159,10 @@ theorem accepted
     u.declared v some_ w⟩
 
 omit u in
-/-- Reads that hold the first write meet P5: no later write declares anything. -/
+/-- Timeline.Reads that hold the first write meet P5: no later write declares anything. -/
 theorem reads {V : List Write} {acked : History} {R : Nat} (all : Unchanged V)
     (ok : Accepted (log V)) (first : genesis ∈ W) (sub : ∀ x ∈ W, x ∈ V)
-    (seen : ∀ x, acked x → x.rev ≤ R → x ∈ W) : Reads (log V) acked (log W) R := by
+    (seen : ∀ x, acked x → x.rev ≤ R → x ∈ W) : Timeline.Reads (log V) acked (log W) R := by
   refine ⟨sub, seen, fun x ack le f mem n refers =>
     declaring_of_holding ok (sub x (seen x ack le)) mem refers fun v rels holds => ?_⟩
   obtain ⟨y, hy, rfl, m⟩ := holds.1
@@ -407,7 +407,7 @@ omit c in
 /-- With nothing from 20 on acknowledged, a check may miss either version. -/
 theorem reads {A V : List Write} {R : Nat} (all : Recreated ns W) (ok : Accepted (log W))
     (first : genesis ∈ V) (sub : ∀ x ∈ V, x ∈ W) (acked : ∀ x ∈ A, x ∈ V ∧ x.rev < 20) :
-    Reads (log W) (log A) (log V) R := by
+    Timeline.Reads (log W) (log A) (log V) R := by
   refine ⟨sub, fun x hx _ => (acked x hx).1, fun x hx _ f mem n refers =>
     declaring_of_holding ok (sub x (acked x hx).1) mem refers fun v rels holds => ?_⟩
   have early := Nat.lt_of_le_of_lt holds.2.1 (acked x hx).2
@@ -635,7 +635,7 @@ theorem e39_not_counted {seen : History} {R v : Nat} {rels : String → Option (
 
 /-- E39: a check at 35 that missed both versions still counts the first fact. -/
 theorem e39_missed_both_versions :
-    Reads (log e29) (log e39Acknowledged) (log e39Acknowledged) 35 ∧
+    Timeline.Reads (log e29) (log e39Acknowledged) (log e39Acknowledged) 35 ∧
       (snapshot (log e39Acknowledged) 35).facts engViews.1 engViews.2 := by
   have u : Unchanged e39Acknowledged := unchanged_cons (by simp)
   refine ⟨e29_recreated.reads e29_accepted u.first (by simp [e39Acknowledged, e29])
@@ -654,10 +654,10 @@ def e39MissedRetirement : List Write :=
 /-- E39: a check at 35 that missed only the version at 20 reads `member`'s epoch
 as 30, and doesn't count the first fact. -/
 theorem e39_missed_retirement :
-    Reads (log e29) (log e39Acknowledged) (log e39MissedRetirement) 35 ∧
+    Timeline.Reads (log e29) (log e39Acknowledged) (log e39MissedRetirement) 35 ∧
       Recorded (log e39MissedRetirement) 35 (members eng) 30 ∧
       ¬ (snapshot (log e39MissedRetirement) 35).facts engViews.1 engViews.2 := by
-  have reads : Reads (log e29) (log e39Acknowledged) (log e39MissedRetirement) 35 :=
+  have reads : Timeline.Reads (log e29) (log e39Acknowledged) (log e39MissedRetirement) 35 :=
     e29_recreated.reads e29_accepted (.head _) (by simp [e39MissedRetirement, e29])
       (by simp [e39Acknowledged, e39MissedRetirement, genesis])
   have saw : back "team" ∈ e39MissedRetirement := by simp [e39MissedRetirement]
@@ -675,7 +675,7 @@ theorem e39_missed_retirement :
 /-- E39: once either version is acknowledged, no check at its revision or after
 counts the fact as written at 12. -/
 theorem e39_acknowledged_retirement {acked seen : History} {R : Nat} {x : Write}
-    (reads : Reads (log e29) acked seen R) (which : x = gone "team" ∨ x = back "team")
+    (reads : Timeline.Reads (log e29) acked seen R) (which : x = gone "team" ∨ x = back "team")
     (ack : acked x) (le : x.rev ≤ R) : ¬ Passes seen engViews 12 R := by
   rcases which with rfl | rfl <;>
     exact e39_not_counted reads.stored (stored_of_acknowledged reads ack le (.head _))
@@ -683,7 +683,7 @@ theorem e39_acknowledged_retirement {acked seen : History} {R : Nat} {x : Write}
 
 /-- E39: nor once mallory's fact is, since P5 has the check see the version at 30. -/
 theorem e39_acknowledged_member {acked seen : History} {R : Nat}
-    (reads : Reads (log e29) acked seen R) (ack : acked ⟨31, [.add malloryMember]⟩)
+    (reads : Timeline.Reads (log e29) acked seen R) (ack : acked ⟨31, [.add malloryMember]⟩)
     (le : 31 ≤ R) : ¬ Passes seen engViews 12 R :=
   retired_before_acknowledged_fact (n := members eng) (r := 20) e29_accepted reads ack le
     (.head _) (.inl rfl) (.inr rfl)
@@ -720,7 +720,7 @@ theorem earlierRelation_accepted : Accepted (log earlierRelation) := by
 under it, counts it for the first `member`, so bob is in `viewer`. The two facts
 count together at no revision. -/
 theorem counts_for_an_earlier_relation :
-    ∃ acked seen, Reads (log earlierRelation) acked seen 36 ∧
+    ∃ acked seen, Timeline.Reads (log earlierRelation) acked seen 36 ∧
       (snapshot seen 36).In (viewers file) bob ∧
       ∀ R, ¬ ((snapshot (log earlierRelation) R).facts engViews.1 engViews.2 ∧
         (snapshot (log earlierRelation) R).facts bobMember.1 bobMember.2) := by
@@ -1377,7 +1377,7 @@ theorem e19_mixed_snapshot_is_true_at_no_revision :
 /-- E19: A1 rules the mixed snapshot out. Whatever a check at 11 reads, once the
 removal is acknowledged alice isn't in. -/
 theorem e19_exact_reads_rule_it_out {acked seen : History}
-    (reads : Reads (log e19) acked seen 11) (ack : acked aliceRemoved) :
+    (reads : Timeline.Reads (log e19) acked seen 11) (ack : acked aliceRemoved) :
     (snapshot seen 11).Out (viewers file) alice := by
   have gone_ : ¬ (snapshot seen 11).facts aliceMember.1 aliceMember.2 := by
     refine acknowledged_retirement_holds e19_accepted reads ack (by decide) (.head _)
@@ -1401,7 +1401,7 @@ theorem e19_exact_reads_rule_it_out {acked seen : History}
 /-- E19: had the two writes overlapped, a check could miss the removal, see the
 new fact, and answer member. -/
 theorem e19_overlapping_writes :
-    ∃ acked seen, Reads (log e19) acked seen 11 ∧ ¬ acked aliceRemoved ∧
+    ∃ acked seen, Timeline.Reads (log e19) acked seen 11 ∧ ¬ acked aliceRemoved ∧
       (snapshot seen 11).In (viewers file) alice := by
   let W : List Write := [genesis, ⟨1, [.add aliceMember]⟩, engViewsLate]
   have u : Unchanged W := by
@@ -1538,7 +1538,7 @@ theorem e33_accepted : Accepted (log e33) := by
 /-- E33: two checks at 7, neither missing an acknowledged write, answer
 differently, since 7 wasn't settled. -/
 theorem e33_two_checks_at_one_revision :
-    ∃ acked early late, Reads (log e33) acked early 7 ∧ Reads (log e33) acked late 7 ∧
+    ∃ acked early late, Timeline.Reads (log e33) acked early 7 ∧ Timeline.Reads (log e33) acked late 7 ∧
       (snapshot early 7).In (members eng) bob ∧ (snapshot late 7).Out (members eng) bob := by
   let W : List Write := [genesis, ⟨1, [.add bobMember]⟩, ⟨7, [.add aliceMember]⟩]
   have u : Unchanged W := by
@@ -1591,7 +1591,7 @@ theorem e34_accepted : Accepted (log e34) := by
       | cases k
 
 /-- E34: once 7 is settled, both writes stamped 7 hold there. -/
-theorem e34_both_hold {acked seen : History} (reads : Reads (log e34) acked seen 7)
+theorem e34_both_hold {acked seen : History} (reads : Timeline.Reads (log e34) acked seen 7)
     (all : ∀ w, log e34 w → w.rev ≤ 7 → seen w) :
     (snapshot seen 7).In (members eng) alice ∧ (snapshot seen 7).In (members eng) bob := by
   rw [settled_reads reads all]
@@ -1663,7 +1663,7 @@ theorem e37_accepted : Accepted (log e37) := by
 
 /-- E37: a check at 7 finds alice a member, though the version at 5 wasn't
 acknowledged before the fact was written. -/
-theorem e37_acknowledged_fact_is_found {acked seen : History} (reads : Reads (log e37) acked seen 7)
+theorem e37_acknowledged_fact_is_found {acked seen : History} (reads : Timeline.Reads (log e37) acked seen 7)
     (ack : acked aliceAdded) : (snapshot seen 7).In (members eng) alice := by
   have found : (snapshot seen 7).facts (members eng) alice := by
     refine acknowledged_fact_counts (f := aliceMember) e37_accepted reads ack (by decide)
