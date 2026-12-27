@@ -31,6 +31,8 @@ CI's `passed` check must succeed. It runs these, and the hooks run most of them 
 - CodeQL, for Rust and for the workflows.
 - Sign-off: every commit is signed off by its author, as [License](#license) describes. The `DCO` check verifies it on every pull request; only Dependabot's own commits, on pull requests it opened, are exempt.
 
+CI's `proofs passed` check must succeed too. It builds the Lean proofs and audits their axioms; [proofs/README.md](proofs/README.md#build) says how to build them locally.
+
 Enable the hooks once per clone:
 
 ```sh
