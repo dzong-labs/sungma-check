@@ -379,6 +379,13 @@ theorem live_to_version_read {v : Nat} (ok : Accepted h) (sub : ∀ x, seen x �
   have ep := ok.epochs v' n p ⟨v', rels', x, .self (holds.1.mono sub), gives⟩
   exact fun r lo hi => ep.2.1 r (by omega) (by omega)
 
+/-- G13 for one writing of a fact, on what a check read, settled or not. -/
+theorem retired_writing_not_read {v : Nat} (ok : Accepted h) (sub : ∀ x, seen x → h x)
+    (refers : f.RefersTo n) (gone : ¬ Declared h r n)
+    (saw : Stored seen v (.version n.object.ns rels)) (after : r ≤ v) (le : v ≤ R)
+    (before : w ≤ r) : ¬ Passes seen f w R :=
+  fun passes => gone (live_to_version_read ok sub passes refers saw le r before after)
+
 /-- G13 for what a check read, settled or not: if the reads saw any version of the
 namespace stamped from the retirement on, the fact doesn't count. -/
 theorem retired_fact_not_read {v : Nat} (ok : Accepted h) (sub : ∀ x, seen x → h x)
@@ -386,8 +393,18 @@ theorem retired_fact_not_read {v : Nat} (ok : Accepted h) (sub : ∀ x, seen x �
     (saw : Stored seen v (.version n.object.ns rels)) (after : r ≤ v) (le : v ≤ R)
     (again : ∀ w, Stored seen w (.add f) → w ≤ R → w ≤ r) : ¬ (snapshot seen R).facts f.1 f.2 := by
   rintro ⟨w, passes⟩
-  exact gone (live_to_version_read ok sub passes refers saw le r
-    (again w passes.1.1 passes.1.2.1) after)
+  exact retired_writing_not_read ok sub refers gone saw after le
+    (again w passes.1.1 passes.1.2.1) passes
+
+/-- G13 and P5: once a fact that refers to a later relation of the name is
+acknowledged, a fact written before the retirement doesn't count. -/
+theorem retired_before_acknowledged_fact {x : Write} {g : Fact} (ok : Accepted h)
+    (reads : Reads h acked seen R) (ack : acked x) (le : x.rev ≤ R) (mem : .add g ∈ x.changes)
+    (refersG : g.RefersTo n) (refers : f.RefersTo n) (gone : ¬ Declared h r n)
+    (later : r ≤ x.rev) (before : w ≤ r) : ¬ Passes seen f w R := by
+  obtain ⟨v, rels, saw, early, live⟩ := reads.declaring x ack le g mem n refersG
+  exact retired_writing_not_read ok reads.stored refers gone saw
+    (Nat.le_of_not_lt fun lt => gone (live r (by omega) later)) (by omega) before
 
 /-! ## G8 -/
 
@@ -465,10 +482,8 @@ theorem acknowledged_fact_counts {x : Write} (ok : Accepted h) (reads : Reads h 
     by_cases k : r ≤ x.rev
     · exact live₀ r a k
     · exact declared n r refers (by omega) (by omega)
-  obtain ⟨z, v', rels', p, holds', gives⟩ := run v lo (Nat.le_refl _)
+  obtain ⟨p, ⟨v', rels', z, holds', gives⟩, start⟩ := (throughout_iff_recorded ok.epochs lo).1 run
   obtain rfl := gives_of_holding ok.oneVersion atV holds'
-  obtain ⟨e, ep, start⟩ := (throughout_iff_epoch lo).1 run
-  have := epoch_unique ep (ok.epochs _ n p ⟨v, rels, z, atV, gives⟩)
   exact ⟨p, ⟨v, rels, z, ⟨stored, hi, fun v' rels' s k => newest v' ⟨rels', s⟩ k⟩, gives⟩,
     by omega⟩
 

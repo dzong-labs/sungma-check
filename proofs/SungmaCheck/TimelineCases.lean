@@ -629,10 +629,9 @@ def e39Acknowledged : List Write := [genesis, ⟨12, [.add engViews]⟩]
 
 theorem e39_not_counted {seen : History} {R v : Nat} {rels : String → Option (Rewrite × Nat)}
     (sub : ∀ x, seen x → log e29 x) (saw : Stored seen v (.version "team" rels)) (lo : 20 ≤ v)
-    (le : v ≤ R) : ¬ Passes seen engViews 12 R := fun passes =>
-  e29_recreated.not_declared (n := members eng) team_version rfl (Nat.le_refl 20) (by omega)
-    (live_to_version_read (n := members eng) e29_accepted sub passes (.inr rfl) saw le 20
-      (by omega) lo)
+    (le : v ≤ R) : ¬ Passes seen engViews 12 R :=
+  retired_writing_not_read (n := members eng) e29_accepted sub (.inr rfl)
+    (e29_recreated.not_declared team_version rfl (Nat.le_refl 20) (by omega)) saw lo le (by omega)
 
 /-- E39: a check at 35 that missed both versions still counts the first fact. -/
 theorem e39_missed_both_versions :
@@ -678,22 +677,18 @@ counts the fact as written at 12. -/
 theorem e39_acknowledged_retirement {acked seen : History} {R : Nat} {x : Write}
     (reads : Reads (log e29) acked seen R) (which : x = gone "team" ∨ x = back "team")
     (ack : acked x) (le : x.rev ≤ R) : ¬ Passes seen engViews 12 R := by
-  rcases which with rfl | rfl
-  · exact e39_not_counted reads.stored (stored_of_acknowledged reads ack le (.head _))
-      (by decide) le
-  · exact e39_not_counted reads.stored (stored_of_acknowledged reads ack le (.head _))
+  rcases which with rfl | rfl <;>
+    exact e39_not_counted reads.stored (stored_of_acknowledged reads ack le (.head _))
       (by decide) le
 
 /-- E39: nor once mallory's fact is, since P5 has the check see the version at 30. -/
 theorem e39_acknowledged_member {acked seen : History} {R : Nat}
     (reads : Reads (log e29) acked seen R) (ack : acked ⟨31, [.add malloryMember]⟩)
-    (le : 31 ≤ R) : ¬ Passes seen engViews 12 R := by
-  obtain ⟨v, rels, saw, early, live⟩ :=
-    reads.declaring _ ack le malloryMember (.head _) (members eng) (.inl rfl)
-  change v ≤ 31 at early
-  refine e39_not_counted reads.stored saw (Nat.le_of_not_lt fun lt => ?_) (by omega)
-  exact e29_recreated.not_declared (n := members eng) team_version rfl (Nat.le_refl 20) (by omega)
-    (live 20 (by omega) (by decide))
+    (le : 31 ≤ R) : ¬ Passes seen engViews 12 R :=
+  retired_before_acknowledged_fact (n := members eng) (r := 20) e29_accepted reads ack le
+    (.head _) (.inl rfl) (.inr rfl)
+    (e29_recreated.not_declared team_version rfl (Nat.le_refl 20) (by omega)) (by decide)
+    (by omega)
 
 /-! ### A fact that counts for an earlier relation -/
 
@@ -1644,7 +1639,8 @@ theorem e37_accepted : Accepted (log e37) := by
   · simp [e37] at hx hy
     rcases hx with rfl | rfl <;> rcases hy with rfl | rfl <;>
       simp [teamVersion, aliceAdded] at a r
-  · rintro r ⟨⟨ns, id⟩, q⟩ p ⟨v, rels, x, ⟨⟨y, hy, rfl, m⟩, le, _⟩, gives⟩
+  · refine epochs_of_versions fun v ⟨⟨ns, id⟩, q⟩ rels x p ⟨y, hy, hv, m⟩ gives => ?_
+    subst hv
     simp [log, e37] at hy
     rcases hy with rfl | rfl <;> simp [teamVersion, aliceAdded] at m
     obtain ⟨rfl, rfl⟩ := m
@@ -1652,7 +1648,7 @@ theorem e37_accepted : Accepted (log e37) := by
     obtain rfl : q = "member" := by
       simp only [nsRules, rules] at k
       split at k <;> simp_all
-    refine ⟨le, fun r' lo _ => e37_declared r' lo, fun j j' => ?_⟩
+    refine ⟨Nat.le_refl _, fun r' lo _ => e37_declared r' lo, fun j j' => ?_⟩
     rintro ⟨_, v, rels, _, ⟨⟨z, hz, rfl, mz⟩, early, _⟩, _⟩
     simp [log, e37] at hz
     rcases hz with rfl | rfl <;> simp [teamVersion, aliceAdded] at mz early
