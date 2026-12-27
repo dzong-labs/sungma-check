@@ -608,6 +608,13 @@ theorem e14_ring_on_the_excluded_side :
       (not_upper_of_closed (closed_ "alice") ?_))
     simp [Reading, right, viewers]
 
+/-- A value that holds `s` exactly when the guess doesn't is left between the
+bounds. -/
+theorem bounds_of_flips {S : Snapshot} {n : Subjectset} {e : Rewrite} {s : Subject}
+    (flips : ∀ X, S.gamma X n e s ↔ ¬ X n e s) : S.upper n e s ∧ ¬ S.lower n e s := by
+  have low : ¬ S.lower n e s := fun h => (flips _).1 (S.lower_le_upper _ _ _ h) h
+  exact ⟨(flips _).2 low, low⟩
+
 def e15 : Facts := [(viewers file, alice), (banned file, .set (viewers file))]
 
 /-- Under E15's facts alice is in the excluded side exactly when she isn't in it:
@@ -641,14 +648,8 @@ theorem e15_not_of_right {X : Guess} (h : (doc e15).Holds X (viewers file) right
 
 theorem e15_bounds :
     (doc e15).upper (viewers file) right alice ∧
-      ¬ (doc e15).lower (viewers file) right alice := by
-  have low : ¬ (doc e15).lower (viewers file) right alice := by
-    let X : Guess := fun n e s => ¬ (n = viewers file ∧ e = right ∧ s = alice)
-    have pre : (doc e15).gamma ((doc e15).gamma X) ≤ X := by
-      rintro n e s h ⟨rfl, rfl, rfl⟩
-      exact e15_not_of_right h (e15_right_of_not fun x => x ⟨rfl, rfl, rfl⟩)
-    exact fun h => (doc e15).lower_least pre _ _ _ h ⟨rfl, rfl, rfl⟩
-  exact ⟨e15_right_of_not low, low⟩
+      ¬ (doc e15).lower (viewers file) right alice :=
+  bounds_of_flips fun _ => ⟨e15_not_of_right, e15_right_of_not⟩
 
 /-- E15: a cycle through an exclusion leaves alice contradictory in `viewer`
 and in `banned`. -/
@@ -698,12 +699,19 @@ theorem e15_no_solution : ¬ ∃ T, (doc e15).Solves T := by
   have never : ¬ T (viewers file) alice := fun h => inViewers.1 h (inBanned.2 h)
   exact never (inViewers.2 fun h => never (inBanned.1 h))
 
-/-- E15: Check gives an error for either. -/
+/-- E15: Check gives an error for either, and with no failed read it says not to
+retry. -/
 theorem e15_gets_error {calls : Call → Prop} (g1 : Sound calls)
-    (g2 : Complete calls) {c : Call} (hc : calls c)
+    (g2 : Complete calls) (g14 : SaysWhenToRetry calls) {c : Call} (hc : calls c)
     (facts : c.reads = doc e15)
     (set : c.question.set = viewers file ∨ c.question.set = banned file)
-    (subject : c.question.subject = alice) : ∃ retry, c.result = .error retry := by
+    (subject : c.question.subject = alice) :
+    ∃ retry, c.result = .error retry ∧
+      (¬ c.failedRead → c.recorded → c.question.Accepts c.latest → retry = false) := by
+  suffices ∃ retry, c.result = .error retry by
+    obtain ⟨retry, h⟩ := this
+    exact ⟨retry, h, fun reads recorded accepts =>
+      lasting_error_says_no_retry g14 hc reads accepts recorded h⟩
   refine contradictory_gets_error g1 g2 hc ?_
   rw [facts, subject]
   rcases set with set | set <;> rw [set]
@@ -735,7 +743,7 @@ theorem e16_answered {calls : Call → Prop} (meets : Meets calls)
     {c : Call} (hc : calls c) (clear : c.clear) (accepts : c.question.Accepts c.latest)
     (facts : c.reads = doc e15) (set : c.question.set = viewers file)
     (subject : c.question.subject = bob) : c.result = .notMember c.latest :=
-  answers_not_member meets hc clear accepts (by rw [facts, set, subject]; exact e16_another_subject.1)
+  answers_not_member meets.1 meets.2.2.2.2.1 hc clear accepts (by rw [facts, set, subject]; exact e16_another_subject.1)
 
 def e26 : Facts := (banned file, alice) :: e15
 
@@ -754,9 +762,9 @@ theorem e26_answered {calls : Call → Prop} (meets : Meets calls)
     (facts : c.reads = doc e26) (subject : c.question.subject = alice) :
     (c.question.set = viewers file → c.result = .notMember c.latest) ∧
       (c.question.set = banned file → c.result = .member c.latest) :=
-  ⟨fun set => answers_not_member meets hc clear accepts
+  ⟨fun set => answers_not_member meets.1 meets.2.2.2.2.1 hc clear accepts
       (by rw [facts, set, subject]; exact e26_fact_settles_the_cycle.1),
-    fun set => answers_member meets hc clear accepts
+    fun set => answers_member meets.2.1 meets.2.2.2.2.1 hc clear accepts
       (by rw [facts, set, subject]; exact e26_fact_settles_the_cycle.2)⟩
 
 end SungmaCheck.Cases
