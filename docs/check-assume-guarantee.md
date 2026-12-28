@@ -76,7 +76,8 @@ G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahea
 
 G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Refusals are recorded too:
 - **From a known caller,** each has an event that says who the caller was, what it asked and why it was refused. When the question broke the grammar or a size limit, or the subject token wasn't valid, the event says only that, and holds nothing of what was sent.
-- **Without a valid caller token,** refusals are counted by cause, and an event gives the counts every so often. It holds nothing of what was sent. So nobody can fill the event store without being known, which would stop verdicts as well, since each has to be recorded.
+- **Without a valid caller token,** each has an event too, since an attempt to get in is what someone watching for attacks needs to see. It says when, from what network address, and what was wrong with the token: none, badly signed, expired, or meant for another service. When the issuer did sign it, the event names the identity in it. It holds nothing else of what was sent.
+- **Those events are kept apart** from the rest, with room and numbers of their own, so a flood of them can't keep a verdict from being recorded. When they come faster than they can be recorded, the ones left out are counted by cause and address, and an event gives the counts. So a flood shows as one, and nothing goes missing unseen.
 - If a refusal can't be recorded, the request is refused all the same.
 
 Rests on A4.
@@ -181,7 +182,8 @@ What somebody might try against Check, and which statement stops it. When in dou
 | Wear Check out with a costly question | G17, G7 |
 | Get member out of a failure | G6 |
 | Act without leaving a trace, or try one relation after another | G10: refusals are recorded too |
-| Fill the event store without a token, so that no verdict can be recorded | G10: those refusals are only counted |
+| Fill the event store without a token, so that no verdict can be recorded | G10: those events are kept apart |
+| Try to get in without a valid token, unseen | G10: each attempt has an event, or is counted in one |
 | Collect tokens from logs or events | G18 |
 | Change facts or events behind Check's back | A7 |
 | Listen in, or change an answer on the way | A8 |
@@ -267,7 +269,7 @@ E21. **No floor.** The verdict is at the latest revision the store reports once 
 
 E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and an application keeps that token with the file. He is removed at 20. A check with floor 10, by a Check process that has heard of 30, is at 30 and answers not member. Taken as exact, the token would answer member for good. Tests G4.
 
-E41. **No caller token.** The request is refused, and nothing is evaluated. The same for one that has expired, one meant for another service, and one signed by another issuer. A header that names a caller changes nothing. A thousand such requests raise a count, and leave no event each. Tests G15, G10.
+E41. **No caller token.** The request is refused, and nothing is evaluated. The same for one that has expired, one meant for another service, and one signed by another issuer. A header that names a caller changes nothing. Each has an event with its address and what was wrong. The expired one names the identity in it, since the issuer signed it, and the one signed by another issuer doesn't. A million at once are partly counted, and verdicts go on being recorded. Tests G15, G10.
 
 E42. **A right for one relation.** The billing service is in `sungma.relation:invoice/viewer#reader` and in no other. It gets answers about `invoice:7#viewer`, and is refused on `invoice:7#payer` and `file:x#viewer`. Tests G12.
 
