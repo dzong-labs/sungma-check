@@ -52,9 +52,9 @@ FRG6. **All of it or an error.** A list is whole. If any part of it couldn't be 
 
 FRG7. **One view.** Every answer the reader gives comes from the view at `R`, and so does every answer of the `RelationReader` created with it.
 
-FRG8. **Complete.** The view holds every write at or before `R`, whatever order they were stored in, and nothing is added to it later. A reader that can't tell that its view is complete gives a failed read.
+FRG8. **Nothing stored is left out.** The answer takes in every write at or before `R` that the store holds. With FRA3, that is every write at or before `R`. A reader over a cache or a copy that is behind the store waits for it to catch up, or gives a failed read.
 
-FRG9. **The same every time.** The same question at the same `R` always gets the same answer, or an error, whichever reader gives it and whenever. Lists may come in another order. Follows from FRG1, FRG3 and FRG8.
+FRG9. **The same every time.** The same question at the same `R` always gets the same answer, or an error, whichever reader gives it and whenever. Lists may come in another order. Follows from FRG1, FRG3, FRG8 and FRA3.
 
 FRG10. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a fact is bad data, and so is one that doesn't say when it was written, or says a revision later than `R`.
 
@@ -66,18 +66,20 @@ FRA1. **One revision for one check.** A check creates both readers at the same `
 
 FRA2. **A reported revision.** The reader is created at a revision the store has reported as its latest, then or earlier, and never at one still to come. The same as RRA2.
 
-What an implementation assumes about its own store belongs with the implementation, along with how that gives FRG1 to FRG11. One that keeps a cache or a copy has to show that it holds every write at or before `R`, retirements included, before it answers at `R` (FRG8).
+FRA3. **`R` is closed.** Before a reader is created at `R`, every write stamped at or before `R` is stored, in whatever order, or never will be. So the view at `R` is complete and never changes. A reader can't check this: a write that hasn't been stored looks the same as one nobody made. Trusted. It is what lets FRG1, FRG7, FRG8 and FRG9 hold for every write at or before `R`, and not only for those stored so far.
+
+What an implementation assumes about its own store belongs with the implementation, along with how that gives FRG1 to FRG11. One that keeps a cache or a copy has to show that it has every write at or before `R` that the store holds, retirements included, before it answers at `R` (FRG8).
 
 ## What Check rests on this
 
 | Check assumes | Given by |
 | --- | --- |
-| A1, one complete view | FRG1 to FRG9, and FRG11 for finite lists |
+| A1, one complete view | FRG1 to FRG9 with FRA3, and FRG11 for finite lists |
 | A3, reads end | FRG11 |
 | Bad data is noticed | FRG6, FRG10 |
 | G3, every ground was read | FRG1, since the event cites these facts |
 
-Check can't see FRG1 to FRG5, FRG7 or FRG8 fail. If one does, a verdict can be wrong with nothing to show it.
+Check can't see FRG1 to FRG5, FRG7, FRG8 or FRA3 fail. If one does, a verdict can be wrong with nothing to show it.
 
 ## Edge cases
 
@@ -101,7 +103,7 @@ FRE9. **One write, two facts.** One write retires `file:x#banned@bob` and adds `
 
 FRE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20. A check at 20 that reads a copy from before the retirement would find bob a member, so a reader over that copy gives a failed read, or waits for it to catch up. Tests FRG8.
 
-FRE11. **Writes stored out of order.** Writes stamped 5, 6 and 7 are stored in the order 7, 5, 6. After 7 and 5, a reader can answer at 5, and not yet at 6 or 7. Once 6 is stored it can answer at all three. Tests FRG8.
+FRE11. **Writes stored out of order.** Writes stamped 5, 6 and 7 are stored in the order 7, 5, 6. After 7 and 5, only 5 is closed, so a reader may be created at 5 and not at 6 or 7. One created at 7 would answer without the write at 6, and couldn't know. Tests FRA3.
 
 ## Non-guarantees
 

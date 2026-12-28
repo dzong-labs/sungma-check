@@ -66,9 +66,9 @@ RRG4. **Well formed.** The bytecode is well formed. Bytecode that isn't is bad d
 
 RRG5. **One view.** Every answer the reader gives comes from the view at `R`, and so does every answer of the `FactReader` created with it. In particular, two relations of one namespace come from one version of it (RRE5).
 
-RRG6. **Complete.** The view holds every write at or before `R`, whatever order they were stored in, and nothing is added to it later. A reader that can't tell that its view is complete gives a failed read.
+RRG6. **Nothing stored is left out.** The answer takes in every write at or before `R` that the store holds. With RRA3, that is every write at or before `R`. A reader over a cache or a copy that is behind the store waits for it to catch up, or gives a failed read.
 
-RRG7. **The same every time.** The same `i` at the same `R` always gets the same answer, or an error, whichever reader gives it and whenever. The bytecode may differ in shape. Follows from RRG1, RRG2, RRG3 and RRG6.
+RRG7. **The same every time.** The same `i` at the same `R` always gets the same answer, or an error, whichever reader gives it and whenever. The bytecode may differ in shape. Follows from RRG1, RRG2, RRG3, RRG6 and RRA3.
 
 RRG8. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a relation is bad data: bytecode that isn't well formed, a missing epoch, or one later than `R`.
 
@@ -80,17 +80,19 @@ RRA1. **One revision for one check.** A check creates both readers at the same `
 
 RRA2. **A reported revision.** Readers are created at a revision the store has reported as its latest, then or earlier, and never at one still to come.
 
-What an implementation assumes about its own store belongs with the implementation, along with how that gives RRG1 to RRG9. One that keeps a cache or a copy has two things to show: that an entry is never used at a revision it doesn't hold at (RRE3), and that it holds every write at or before `R` before it answers at `R` (RRG6).
+RRA3. **`R` is closed.** Before a reader is created at `R`, every write stamped at or before `R` is stored, in whatever order, or never will be. So the view at `R` is complete and never changes. A reader can't check this: a write that hasn't been stored looks the same as one nobody made. Trusted. It is what lets RRG1, RRG5, RRG6 and RRG7 hold for every write at or before `R`, and not only for those stored so far.
+
+What an implementation assumes about its own store belongs with the implementation, along with how that gives RRG1 to RRG9. One that keeps a cache or a copy has two things to show: that an entry is never used at a revision it doesn't hold at (RRE3), and that it has every write at or before `R` that the store holds before it answers at `R` (RRG6).
 
 ## What Check rests on this
 
 | Check assumes | Given by |
 | --- | --- |
-| A1, one complete view, apart from looking up names | RRG1, RRG2, RRG3, RRG5, RRG6, RRG7, and RRG9 for finitely many relations |
+| A1, one complete view, apart from looking up names | RRG1, RRG2, RRG3, RRG5, RRG6 and RRG7 with RRA3, and RRG9 for finitely many relations |
 | A3, reads end | RRG9 |
 | Bad data is noticed | RRG4, RRG8 |
 
-Check can't see RRG1, RRG2, RRG3, RRG5 or RRG6 fail. If one does, a verdict can be wrong with nothing to show it. RRG4 is checked when the bytecode is built.
+Check can't see RRG1, RRG2, RRG3, RRG5, RRG6 or RRA3 fail. If one does, a verdict can be wrong with nothing to show it. RRG4 is checked when the bytecode is built.
 
 ## Edge cases
 
@@ -106,7 +108,7 @@ RRE4. **A new rewrite for the same relation.** `viewer` is introduced at 10 as `
 
 RRE5. **Two relations of one namespace, read apart.** Until 20, `viewer` is `this` and `editor` is `viewer`. A version at 20 swaps them: `editor` is `this` and `viewer` is `editor`. A check that got `viewer` from the new version and `editor` from the old would find each defined as the other, and nobody in either. Both must come from one version, though they are read apart. Tests RRG5.
 
-RRE6. **A fact seen, and not its relation.** `team`'s first version is stamped 5, and `team:eng#member@alice` is stamped 7. At 7 the reader must find `member`, or alice would be out. This is E37 of Check's document. Tests RRG6.
+RRE6. **A fact seen, and not its relation.** `team`'s first version is stamped 5, and `team:eng#member@alice` is stamped 7. At 7 the reader must find `member`, or alice would be out. This is E37 of Check's document. Tests RRG6, RRA3.
 
 RRE7. **A store that is down.** An error, never none. A relation read as none on the excluded side of a `!` would let in everybody it excludes. Tests RRG1, RRG8.
 
@@ -135,7 +137,7 @@ RRE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` l
 | Pass `R` with every read | One reader serves every check. | One wrong `R` mixes two revisions in a check, and nothing shows it. |
 | **Create the reader at `R`** | A reader can't answer at another revision. An implementation has somewhere to keep what one check needs. | A reader is made for every check. |
 
-The same `R` doesn't by itself give RRG5. Two reads at `R` can differ if a write at or before `R` is stored between them, so an implementation has to show that none can be (RRG6).
+The same `R` doesn't by itself give RRG5. Two reads at `R` can differ if a write at or before `R` is stored between them, which RRA3 rules out.
 
 ## Open questions
 
