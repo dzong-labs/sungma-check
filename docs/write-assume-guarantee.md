@@ -32,7 +32,7 @@ P1. **Valid namespaces.** Every stored namespace version is one Write accepted: 
 
 P2. **Stable names.** Where Write stores names as ids, each name has one id and each id one name, and neither is ever reassigned.
 
-P3. **Valid facts.** Every stored fact is one Write accepted. Write judged it by the newest namespace versions it could read: everything the fact refers to was live in them, and its relation's constraints admitted the subject. A write that overlaps may have replaced one of those versions at or before the revision the fact was written at. If that retired a relation the fact names, and none of that name is live at the fact's revision, the fact never counts, since a later relation of the same name has a later epoch. The store has the revision the fact was written at, and has that right. The spans of one fact don't overlap.
+P3. **Valid facts.** Every stored fact is one Write accepted. Write judged it by the newest namespace versions it could read: everything the fact refers to was live in them, and its relation's constraints admitted the subject. A write that overlaps may have replaced one of those versions at or before the revision the fact was written at. If that retired a relation the fact names, and none of that name is live at the fact's revision, the fact never counts, since a later relation of the same name has a later epoch. If another of that name had been introduced by then, the fact refers to that one, and counts, though its constraints weren't asked (PE8). The store has the revision the fact was written at, and has that right. The spans of one fact don't overlap.
 
 P4. **Whole writes, ordered by revision.** A write takes one revision, and is stored whole at that revision or not at all. A write that starts after another was acknowledged takes a later revision.
 - What holds at a revision depends on the revisions of the writes, and never on the order they were stored in. So a write that is stored late never undoes one with a later revision.
@@ -98,6 +98,8 @@ PE5. **A copy that is behind.** A write stamped 5 is stored, and 5 is closed. A 
 PE6. **A relation retired while a fact is written.** `team:eng#member@alice` is stamped 7 and judged by a version that declares `member`. Another write, stamped 6, retires `member`, and is stored first. The fact is stored at 7, where no `member` is live, and never counts. If `team` introduces `member` again at 9, the fact is still older than the new epoch. Tests P3.
 
 PE7. **An older write stored later.** Bob has been a member since 50. A write stamped 100 adds him again, and is stored before one stamped 95 that retires him. At 95 he isn't a member, and at 100 he is, the same as if they had been stored in the other order. Tests P4.
+
+PE8. **A relation replaced while a fact is written.** `viewer` admits anybody. It is retired at 5, and another `viewer`, which admits only teams, is introduced at 6. `file:x#viewer@alice` is stamped 7 and was judged by the first version. It refers to the second `viewer`, and counts, though that one wouldn't have admitted it. It takes a fact stamped before the retirement was stored, on a clock whose latest bound was already past the whole of the retirement, its acknowledgement and the new version's stamp. Tests P3.
 
 ## Open questions
 
