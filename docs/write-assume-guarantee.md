@@ -43,7 +43,7 @@ P5. **Acknowledged means readable.** A write is acknowledged only once the lates
 
 P6. **The latest is closed.** The latest revision the store reports is closed, and so is every earlier one. It never goes back to an earlier one. So Write never stores a write at or before a revision that has been reported, however long ago that write was stamped, and stamps new ones after it. Whether a write is still in time has to be a condition of the transaction that stores it: a check made any earlier can be out of date by the time the write is stored. Readers are created only at revisions the store has reported, or earlier ones (FRA2, RRA2). This is what they assume in FRA3 and RRA3.
 
-P7. **Every revision closes.** Every revision is closed in the end, a write whose writer stopped halfway included, and the latest the store reports reaches or passes that of every stored write.
+P7. **Every revision closes.** Every revision is closed in the end, a write whose writer stopped halfway included, and the latest the store reports reaches or passes that of every stored write. No writer can hold this up for longer than a set time, whether it stopped, hangs, or goes on running with a write it can't get stored.
 
 Writes needn't be stored in the order of their revisions. Only the versions of one namespace are, each after the one it's based on (P4).
 
@@ -57,9 +57,9 @@ WA2. **Conditional transactions.** The database stores all of a transaction's it
 
 WA3. **Current reads.** A read that asks for it finds everything stored before the read began. P3 to P6 rest on it.
 
-WA4. **Something keeps running.** The database answers in the end, clocks go on, and there is always a process to find that a writer has stopped. Only P7 rests on it.
+WA4. **Something keeps running.** The database answers in the end, clocks go on, and there is always one process that works, to find that another has fallen behind. Only P7 rests on it.
 
-WA5. **Nobody else writes.** Only Write can change the facts, the namespaces and what it keeps beside them. P1 to P6 rest on it.
+WA5. **Nobody else writes.** Only Write can change the facts, the namespaces and what it keeps beside them, the latest revision and whatever that is worked out from included. Which processes are part of Write is a right like any other, given by a subjectset. P1 to P6 rest on it.
 
 Who may write, and how Write knows them, isn't said here. That is about Write as a service, and this is only about what it owes the readers.
 
@@ -104,6 +104,10 @@ PE6. **A relation retired while a fact is written.** `team:eng#member@alice` is 
 PE7. **An older write stored later.** Bob has been a member since 50. A write stamped 100 adds him again, and is stored before one stamped 95 that retires him. At 95 he isn't a member, and at 100 he is, the same as if they had been stored in the other order. Tests P4.
 
 PE8. **A relation replaced while a fact is written.** `viewer` admits anybody. It is retired at 5, and another `viewer`, which admits only teams, is introduced at 6. `file:x#viewer@alice` is stamped 7 and was judged by the first version. It refers to the second `viewer`, and counts, though that one wouldn't have admitted it. It takes a fact stamped before the retirement was stored, on a clock whose latest bound was already past the whole of the retirement, its acknowledgement and the new version's stamp. Tests P3.
+
+PE9. **A writer that stops before its first write.** It starts, and crashes before it has stamped anything or told the others anything. The others' writes go on being acknowledged, after a set time at the most. Tests P7.
+
+PE10. **A writer that runs and can't finish.** It goes on telling the others that it is well, with a write it never gets stored. After the set time it no longer counts, and its write can never be stored. Tests P6, P7.
 
 ## Open questions
 
