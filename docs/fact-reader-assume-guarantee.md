@@ -107,6 +107,7 @@ FRE11. **Writes stored out of order.** Writes stamped 5, 6 and 7 are stored in t
 
 ## Non-guarantees
 
+- Whether whoever asked may know the answer. The reader checks nobody's rights, so only Check's own code may reach it.
 - Whether a fact counts. Check judges that.
 - Whether the subjectset's relation is live. A retired one can still have facts stored under it.
 - The order of a list.

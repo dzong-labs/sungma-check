@@ -59,6 +59,10 @@ WA3. **Current reads.** A read that asks for it finds everything stored before t
 
 WA4. **Something keeps running.** The database answers in the end, clocks go on, and there is always a process to find that a writer has stopped. Only P7 rests on it.
 
+WA5. **Nobody else writes.** Only Write can change the facts, the namespaces and what it keeps beside them. P1 to P6 rest on it.
+
+Who may write, and how Write knows them, isn't said here. That is about Write as a service, and this is only about what it owes the readers.
+
 ## What the readers and Check rest on
 
 | Reader or Check statement | Given by |

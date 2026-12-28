@@ -120,6 +120,7 @@ RRE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` l
 
 ## Non-guarantees
 
+- Whether whoever asked may know the answer. The reader checks nobody's rights, so only Check's own code may reach it.
 - Why there is none. The `not_defined` in Check's event comes from looking the name up, which isn't this reader's job.
 - The rewrite as somebody wrote it. Read keeps that.
 - Which subjects a relation's constraints admit. They are judged before a fact is stored.
