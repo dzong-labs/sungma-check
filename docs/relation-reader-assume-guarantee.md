@@ -7,7 +7,7 @@ status: evolving
 
 # RelationReader assume-guarantee
 
-Check opens one snapshot at a revision, and asks its `RelationReader` for one relation at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model, the symbols and P1 to P5 are those of [Check's own document](check-assume-guarantee.md), and [`FactReader`](fact-reader-assume-guarantee.md) is the other half of what Check reads.
+Check creates a `RelationReader` at one revision, and asks it for one relation at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model, the symbols and P1 to P5 are those of [Check's own document](check-assume-guarantee.md), and [`FactReader`](fact-reader-assume-guarantee.md) is the other half of what Check reads.
 
 ## Model
 
@@ -17,7 +17,7 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
 - its *rewrite*, as bytecode.
 
-A *snapshot* at `R` is a fixed set of writes, all at or before `R`. A check opens one and takes both its readers from it, so `R` is the snapshot's and isn't part of any question. The reader is asked for the relation with identifier `i`:
+A reader is created at a revision `R` and answers only at `R`, so `R` isn't part of any question. A check creates both its readers at the same `R`. This one is asked for the relation with identifier `i`:
 
 ```
 relation(i, R) = (i, e, b)   when a relation with identifier i is live at R,
@@ -25,7 +25,7 @@ relation(i, R) = (i, e, b)   when a relation with identifier i is live at R,
                  none        when no such relation is live at R
 ```
 
-What is live at `R` is judged by the writes in the snapshot. Those are every write at or before `R` once `R` is settled, and until then may leave out some still under way (RR6).
+What is live at `R` is judged by the writes the check's readers see. Those are every write at or before `R` once `R` is settled, and until then may leave out some still under way (RR6).
 
 An error can take the place of either. It is a *failed read* or *bad data*, and says which, because only a failed read is worth retrying (G14).
 
@@ -62,7 +62,7 @@ RR3. **The same meaning.** The bytecode means what the rewrite in that namespace
 
 RR4. **Well formed.** The bytecode is well formed. Bytecode that isn't is bad data, and never reaches the evaluator. Rests on nothing.
 
-RR5. **One snapshot.** Every answer comes from the snapshot the reader was taken from, and so do the answers of the `FactReader` taken from it. A write is in the snapshot whole or not at all, so if one answer takes it into account, they all do. In particular, two relations of one namespace come from one version of it (RE5). Rests on P4.
+RR5. **One snapshot.** Every answer the reader gives comes from the same writes, and so does every answer of the `FactReader` created with it. If one answer takes a write into account, they all do. In particular, two relations of one namespace come from one version of it (RE5). Rests on P4.
 
 RR6. **No acknowledged write missed.** The answer takes into account every write at or before `R` that was acknowledged before the check started. When a fact at or before `R` was acknowledged by then, that includes the namespace versions it was checked against. When `R` was settled by then, it includes every write at or before `R`. It may miss any other write still under way. Rests on P4 and P5.
 
@@ -76,9 +76,9 @@ RR9. **Ends.** Every read gives an answer or an error in bounded time. Rests on 
 
 What Check owes the reader:
 
-RP1. **One snapshot for one check.** Every read in one check, the one for the right to ask included, goes through readers taken from one snapshot.
+RP1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for the right to ask included.
 
-RP2. **A reported revision.** A snapshot is opened at a revision the store has reported as its latest, then or earlier, and never at one still to come.
+RP2. **A reported revision.** Readers are created at a revision the store has reported as its latest, then or earlier, and never at one still to come.
 
 What Write owes both readers is P1 to P5.
 
@@ -131,16 +131,16 @@ RE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` le
 
 ## Choices
 
-### One snapshot, or the revision on every read (RR5)
+### A reader created at `R`, or `R` with every read (RP1)
 
-**Chosen:** a check opens one snapshot at `R`, and takes both readers from it.
+**Chosen:** a check creates each reader at its `R`.
 
 | Option | For | Against |
 | --- | --- | --- |
-| Pass `R` with every read | Nothing to open. | Until `R` is settled, two reads at `R` can see different writes, and neither reader can tell. |
-| **Open one snapshot** | A check can't mix revisions, or writes, by mistake. | The store has to be able to hold a snapshot still for as long as a check runs. |
+| Pass `R` with every read | One reader serves every check. | One wrong `R` mixes two revisions in a check, and nothing shows it. |
+| **Create the reader at `R`** | A reader can't answer at another revision. An implementation has somewhere to keep what one check needs. | A reader is made for every check. |
 
-**Reconsider if** a store can't hold one still, and its revisions are always settled when a check starts.
+The same `R` doesn't by itself give RR5. Until `R` is settled, two reads at `R` can see different writes, so an implementation has to show how its two readers see the same ones.
 
 ## Open questions
 
