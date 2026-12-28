@@ -10,6 +10,9 @@ import SungmaCheck.Guarantees
 import SungmaCheck.Model
 import SungmaCheck.Reads
 import SungmaCheck.ReadsCases
+import SungmaCheck.Refusals
+import SungmaCheck.Revision
+import SungmaCheck.RevisionCases
 import SungmaCheck.Service
 import SungmaCheck.ServiceCases
 import SungmaCheck.Timeline

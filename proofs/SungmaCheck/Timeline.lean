@@ -24,12 +24,13 @@ inductive Change where
 /-- Retiring a namespace is a version that declares nothing. -/
 def Change.retireNamespace (ns : String) : Change := .version ns fun _ => none
 
-/-- One write: every change in it is stored at `rev` or none is (P4). -/
+/-- One write: every change in it is in a view or none is (A1). -/
 structure Write where
   rev : Nat
   changes : List Change
 
-/-- A set of writes: those stored, or those a check's reads saw. -/
+/-- A set of writes: those the store ever holds, or those in one view. The order
+they were stored in isn't part of it. -/
 abbrev History := Write → Prop
 
 def Stored (h : History) (r : Nat) (c : Change) : Prop := ∃ w, h w ∧ w.rev = r ∧ c ∈ w.changes
@@ -54,11 +55,11 @@ def Declared (h : History) (R : Nat) (n : Subjectset) : Prop := ∃ e, Declares 
 def Throughout (h : History) (n : Subjectset) (a b : Nat) : Prop :=
   ∀ r, a ≤ r → r ≤ b → Declared h r n
 
-/-- The span of `f` that starts at `w` covers `R`. It ends at a retirement or at
-the next writing. -/
+/-- The span of `f` that starts at `w` covers `R`. It ends at a retirement, one
+at `w` itself included, or at the next writing. -/
 def Spans (h : History) (f : Fact) (w R : Nat) : Prop :=
   Stored h w (.add f) ∧ w ≤ R ∧
-    ∀ r, w < r → r ≤ R → ¬ Stored h r (.retire f) ∧ ¬ Stored h r (.add f)
+    ∀ r, w ≤ r → r ≤ R → ¬ Stored h r (.retire f) ∧ (w < r → ¬ Stored h r (.add f))
 
 /-- `f`, as written at `w`, counts at `R`: what it refers to is the same, still live. -/
 def Counts (h : History) (f : Fact) (w R : Nat) : Prop :=
@@ -82,27 +83,20 @@ noncomputable def snapshot (h : History) (R : Nat) : Snapshot :=
   ⟨fun n => pick (Declares h R n),
     fun n s => ∃ w, Passes h (n, s) w R⟩
 
-/-- The preconditions on stored writes that the proofs use. -/
-structure Accepted (h : History) : Prop where
-  /-- P4: one revision holds at most one version of a namespace. -/
+/-- What the proofs take of the stored writes, beyond their being whole. -/
+structure Consistent (h : History) : Prop where
+  /-- RRG5: one revision holds at most one version of a namespace. -/
   oneVersion : ∀ r ns a b, Stored h r (.version ns a) → Stored h r (.version ns b) → a = b
-  /-- P4: no revision both writes and retires a fact. -/
-  oneChange : ∀ r f, Stored h r (.add f) → ¬ Stored h r (.retire f)
-  /-- P1: each recorded epoch is where the relation's unbroken run starts. -/
+  /-- A1, RRG2: each recorded epoch is where the relation's unbroken run starts. -/
   epochs : ∀ r n p, Recorded h r n p → Epoch h r n p
-  /-- P3: everything a fact refers to was live at the revision it was written at. -/
-  live : ∀ w f n, Stored h w (.add f) → f.RefersTo n → Declared h w n
 
-/-- A1 and P5: what a check's reads at `R` saw is stored, and holds every
-acknowledged write up to `R`. -/
-structure Reads (h acked seen : History) (R : Nat) : Prop where
+/-- A1: `seen`, the view a check at `R` reads, is of stored writes and holds every
+one at or before `R`. `h` is all that is ever stored, so none is added later. -/
+structure View (h seen : History) (R : Nat) : Prop where
   stored : ∀ w, seen w → h w
-  acknowledged : ∀ w, acked w → w.rev ≤ R → seen w
-  /-- P5: and, for each relation its facts refer to, a version it stayed live from. -/
-  declaring : ∀ w, acked w → w.rev ≤ R → ∀ f, .add f ∈ w.changes → ∀ n, f.RefersTo n →
-    ∃ v rels, Stored seen v (.version n.object.ns rels) ∧ v ≤ w.rev ∧ Throughout h n v w.rev
+  all : ∀ w, h w → w.rev ≤ R → seen w
 
-variable {h h' acked seen : History} {R r w e : Nat} {n : Subjectset} {f : Fact}
+variable {h h' seen : History} {R r w e : Nat} {n : Subjectset} {f : Fact}
   {ns : String}
   {rels : String → Option (Rewrite × Nat)}
 
@@ -121,16 +115,6 @@ theorem Holding.throughout {v : Nat} (holds : Holding h n.object.ns R v rels)
     (d : (rels n.relation).isSome) : Throughout h n v R :=
   let ⟨(x, p), gives⟩ := Option.isSome_iff_exists.1 d
   fun _ lo hi => ⟨x, v, rels, p, holds.earlier lo hi, gives⟩
-
-/-- P4 gives P3: a fact at `w` was checked against the version holding among the
-writes stored `before` it, and any other version comes after `w`. So that version
-still holds at `w`, and by `Holding.throughout` it is one P5 can name. -/
-theorem checked_version_holds {before : History} {v : Nat} (sub : ∀ x, before x → h x)
-    (ordered : ∀ v' rels', Stored h v' (.version ns rels') → v' ≤ w →
-      Stored before v' (.version ns rels'))
-    (checked : Holding before ns w v rels) : Holding h ns w v rels :=
-  ⟨checked.1.mono sub, checked.2.1, fun v' rels' s le =>
-    checked.2.2 v' rels' (ordered v' rels' s le) le⟩
 
 /-! ## Epochs -/
 
@@ -157,16 +141,6 @@ theorem epoch_unique {e' : Nat} (a : Epoch h R n e) (b : Epoch h R n e') : e = e
   have := later b a
   omega
 
-/-- The epoch is the revision of a namespace version that declares the relation. -/
-theorem epoch_is_a_version (ep : Epoch h R n e) :
-    ∃ rels, Stored h e (.version n.object.ns rels) ∧ (rels n.relation).isSome := by
-  obtain ⟨_, v, rels, _, ⟨stored, le, last⟩, gives⟩ := ep.2.1 e (Nat.le_refl _) ep.1
-  by_cases same : v = e
-  · exact ⟨rels, same ▸ stored, by simp [gives]⟩
-  · refine (ep.2.2 (e - 1) (by omega) ?_).elim
-    exact ⟨_, v, rels, _,
-      ⟨stored, by omega, fun v' rels' s _ => last v' rels' s (by omega)⟩, gives⟩
-
 /-- The epoch test: live from `w` to `R` is declared at `R` with an epoch at or
 before `w`. -/
 theorem throughout_iff_epoch (le : w ≤ R) :
@@ -181,7 +155,7 @@ theorem throughout_iff_epoch (le : w ≤ R) :
     exact ep.2.1 r (Nat.le_trans early a) b
 
 /-- A relation live at `w` is still that relation at `R` when the two epochs are
-one. P3 gives that it was live at `w`. -/
+one. -/
 theorem throughout_iff_same_epoch (le : w ≤ R) (d : Declared h w n) :
     Throughout h n w R ↔ ∃ e, Epoch h w n e ∧ Epoch h R n e := by
   constructor
@@ -256,7 +230,7 @@ theorem counted_iff {s : Subject} :
 most one counts. -/
 theorem one_writing_counts {w' : Nat} (a : Spans h f w R) (b : Spans h f w' R) : w = w' := by
   have later : ∀ {x y}, Spans h f x R → Spans h f y R → ¬ x < y :=
-    fun a b lt => (a.2.2 _ lt b.2.1).2 b.1
+    fun a b lt => (a.2.2 _ (Nat.le_of_lt lt) b.2.1).2 lt b.1
   have := later a b
   have := later b a
   omega
@@ -275,7 +249,7 @@ theorem throughout_iff_recorded
   · rintro ⟨p, k, early⟩
     exact (throughout_iff_epoch le).2 ⟨p, right _ _ _ k, early⟩
 
-/-- P1 need only be checked at each version's own revision. -/
+/-- The epochs need only be checked at each version's own revision. -/
 theorem epochs_of_versions
     (each : ∀ v (n : Subjectset) rels x p, Stored h v (.version n.object.ns rels) →
       rels n.relation = some (x, p) → Epoch h v n p) :
@@ -287,13 +261,14 @@ theorem epochs_of_versions
   · exact all r' lo early
   · exact ⟨x, v, rels, p, holds.earlier (by omega) hi, gives⟩
 
-/-- Under P1, the test on recorded epochs is exactly "still the same relation". -/
+/-- With the recorded epochs right, the test on them is exactly "still the same
+relation". -/
 theorem counts_iff_epoch_test (right : ∀ r n p, Recorded h r n p → Epoch h r n p) :
     Counts h f w R ↔ Passes h f w R :=
   and_congr_right fun s => forall_congr' fun _ => imp_congr_right fun _ =>
     throughout_iff_recorded right s.2.1
 
-theorem facts_iff_counts (ok : Accepted h) {s : Subject} :
+theorem facts_iff_counts (ok : Consistent h) {s : Subject} :
     (snapshot h R).facts n s ↔ ∃ w, Counts h (n, s) w R :=
   exists_congr fun _ => (counts_iff_epoch_test ok.epochs).symm
 
@@ -322,10 +297,13 @@ theorem snapshot_unchanged (same : ∀ w, w.rev ≤ R → (h w ↔ h' w)) :
   have passes : ∀ f w, Passes h f w R ↔ Passes h' f w R := by
     intro f w
     have spans : Spans h f w R ↔ Spans h' f w R := by
-      have kept : (∀ r, w < r → r ≤ R → ¬ Stored h r (.retire f) ∧ ¬ Stored h r (.add f)) ↔
-          ∀ r, w < r → r ≤ R → ¬ Stored h' r (.retire f) ∧ ¬ Stored h' r (.add f) :=
+      have kept : (∀ r, w ≤ r → r ≤ R →
+            ¬ Stored h r (.retire f) ∧ (w < r → ¬ Stored h r (.add f))) ↔
+          ∀ r, w ≤ r → r ≤ R →
+            ¬ Stored h' r (.retire f) ∧ (w < r → ¬ Stored h' r (.add f)) :=
         forall_congr' fun r => forall_congr' fun _ => forall_congr' fun le =>
-          and_congr (not_congr (stored _ _ le)) (not_congr (stored _ _ le))
+          and_congr (not_congr (stored _ _ le))
+            (imp_congr_right fun _ => not_congr (stored _ _ le))
       exact ⟨fun ⟨s, le, k⟩ => ⟨(stored _ _ le).1 s, le, kept.1 k⟩,
         fun ⟨s, le, k⟩ => ⟨(stored _ _ le).2 s, le, kept.2 k⟩⟩
     exact and_congr spans (forall_congr' fun n => imp_congr_right fun _ =>
@@ -338,10 +316,9 @@ theorem snapshot_unchanged (same : ∀ w, w.rev ≤ R → (h w ↔ h' w)) :
     exact propext (exists_congr fun w => passes _ w)
   exact (congr (congrArg Snapshot.mk rule) facts :)
 
-/-- Once `R` is settled, what a check reads is the snapshot at `R`. -/
-theorem settled_reads (reads : Reads h acked seen R) (all : ∀ w, h w → w.rev ≤ R → seen w) :
-    snapshot seen R = snapshot h R :=
-  snapshot_unchanged fun w le => ⟨reads.stored w, fun k => all w k le⟩
+/-- A1: what a check reads is the snapshot of all the stored writes at `R`. -/
+theorem View.snapshot_eq (view : View h seen R) : snapshot seen R = snapshot h R :=
+  snapshot_unchanged fun w le => ⟨view.stored w, fun k => view.all w k le⟩
 
 /-! ## G13 -/
 
@@ -362,64 +339,29 @@ theorem retired_for_good (refers : f.RefersTo n) (gone : ¬ Declared h r n) (bef
 
 /-- G13 on the snapshot: whatever is written after `r`, short of the fact itself
 again, the fact isn't among `facts R`. -/
-theorem retired_fact_never_returns (ok : Accepted h) (refers : f.RefersTo n)
+theorem retired_fact_never_returns (ok : Consistent h) (refers : f.RefersTo n)
     (gone : ¬ Declared h r n) (later : r ≤ R)
     (again : ∀ w, Stored h w (.add f) → w ≤ R → w ≤ r) : ¬ (snapshot h R).facts f.1 f.2 :=
   fun k =>
     let ⟨_, c⟩ := (facts_iff_counts ok).1 k
     retired_for_good refers gone (again _ c.1.1 c.1.2.1) later c
 
-/-- A fact a check counts, settled or not, refers to a relation live from its write
-to every version of the namespace the check saw. -/
-theorem live_to_version_read {v : Nat} (ok : Accepted h) (sub : ∀ x, seen x → h x)
-    (passes : Passes seen f w R) (refers : f.RefersTo n)
-    (saw : Stored seen v (.version n.object.ns rels)) (le : v ≤ R) : Throughout h n w v := by
-  obtain ⟨p, ⟨v', rels', x, holds, gives⟩, early⟩ := passes.2 n refers
-  have := holds.2.2 v rels saw le
-  have ep := ok.epochs v' n p ⟨v', rels', x, .self (holds.1.mono sub), gives⟩
-  exact fun r lo hi => ep.2.1 r (by omega) (by omega)
+/-! ## A relation retired before the fact's revision -/
 
-/-- G13 for one writing of a fact, on what a check read, settled or not. -/
-theorem retired_writing_not_read {v : Nat} (ok : Accepted h) (sub : ∀ x, seen x → h x)
-    (refers : f.RefersTo n) (gone : ¬ Declared h r n)
-    (saw : Stored seen v (.version n.object.ns rels)) (after : r ≤ v) (le : v ≤ R)
-    (before : w ≤ r) : ¬ Passes seen f w R :=
-  fun passes => gone (live_to_version_read ok sub passes refers saw le r before after)
+/-- A fact written when no relation of that name is live never counts, at any
+revision, whatever is introduced under the name later. -/
+theorem written_while_retired_never_counts (refers : f.RefersTo n) (gone : ¬ Declared h w n) :
+    ¬ Counts h f w R :=
+  fun c => gone (c.2 n refers w (Nat.le_refl _) c.1.2.1)
 
-/-- G13 for what a check read, settled or not: if the reads saw any version of the
-namespace stamped from the retirement on, the fact doesn't count. -/
-theorem retired_fact_not_read {v : Nat} (ok : Accepted h) (sub : ∀ x, seen x → h x)
-    (refers : f.RefersTo n) (gone : ¬ Declared h r n)
-    (saw : Stored seen v (.version n.object.ns rels)) (after : r ≤ v) (le : v ≤ R)
-    (again : ∀ w, Stored seen w (.add f) → w ≤ R → w ≤ r) : ¬ (snapshot seen R).facts f.1 f.2 := by
-  rintro ⟨w, passes⟩
-  exact retired_writing_not_read ok sub refers gone saw after le
-    (again w passes.1.1 passes.1.2.1) passes
-
-/-- G13 and P5: once a fact that refers to a later relation of the name is
-acknowledged, a fact written before the retirement doesn't count. -/
-theorem retired_before_acknowledged_fact {x : Write} {g : Fact} (ok : Accepted h)
-    (reads : Reads h acked seen R) (ack : acked x) (le : x.rev ≤ R) (mem : .add g ∈ x.changes)
-    (refersG : g.RefersTo n) (refers : f.RefersTo n) (gone : ¬ Declared h r n)
-    (later : r ≤ x.rev) (before : w ≤ r) : ¬ Passes seen f w R := by
-  obtain ⟨v, rels, saw, early, live⟩ := reads.declaring x ack le g mem n refersG
-  exact retired_writing_not_read ok reads.stored refers gone saw
-    (Nat.le_of_not_lt fun lt => gone (live r (by omega) later)) (by omega) before
+/-- A fact that counts refers to the relation of the name that was live at its
+revision, whichever was live before that. -/
+theorem counts_for_the_relation_at_its_revision (c : Counts h f w R) (refers : f.RefersTo n) :
+    ∃ e, Epoch h w n e ∧ Epoch h R n e :=
+  (throughout_iff_same_epoch c.1.2.1
+    (c.2 n refers w (Nat.le_refl _) c.1.2.1)).1 (c.2 n refers)
 
 /-! ## G8 -/
-
-theorem declaring_of_holding (ok : Accepted h) {x : Write} (stored : h x)
-    (mem : .add f ∈ x.changes) (refers : f.RefersTo n)
-    (saw : ∀ v rels, Holding h n.object.ns x.rev v rels →
-      Stored seen v (.version n.object.ns rels)) :
-    ∃ v rels, Stored seen v (.version n.object.ns rels) ∧ v ≤ x.rev ∧
-      Throughout h n v x.rev :=
-  let ⟨_, v, rels, _, holds, gives⟩ := ok.live _ f n ⟨x, stored, rfl, mem⟩ refers
-  ⟨v, rels, saw v rels holds, holds.2.1, holds.throughout (Option.isSome_of_eq_some gives)⟩
-
-theorem stored_of_acknowledged {x : Write} {c : Change} (reads : Reads h acked seen R)
-    (ack : acked x) (le : x.rev ≤ R) (mem : c ∈ x.changes) : Stored seen x.rev c :=
-  ⟨x, reads.acknowledged x ack le, rfl, mem⟩
 
 theorem exists_latest {P : Nat → Prop} {a R : Nat} (at_ : P a) (le : a ≤ R) :
     ∃ m, P m ∧ a ≤ m ∧ m ≤ R ∧ ∀ k, P k → k ≤ R → k ≤ m := by
@@ -434,57 +376,39 @@ theorem exists_latest {P : Nat → Prop} {a R : Nat} (at_ : P a) (le : a ≤ R) 
     have : k ≠ R + 1 := fun e => top (e ▸ pk)
     omega
 
-/-- G8: a fact an acknowledged write retired doesn't count, unless a later write
-up to `R` wrote it again. -/
-theorem acknowledged_retirement_holds {x : Write} (ok : Accepted h) (reads : Reads h acked seen R)
-    (ack : acked x) (le : x.rev ≤ R) (mem : .retire f ∈ x.changes)
-    (again : ∀ r, x.rev < r → r ≤ R → ¬ Stored seen r (.add f)) :
-    ¬ (snapshot seen R).facts f.1 f.2 := by
+/-- G8: a fact a write up to `R` retired doesn't count, unless a later write up
+to `R` wrote it again. -/
+theorem retirement_holds {x : Write} (stored : h x) (le : x.rev ≤ R) (mem : .retire f ∈ x.changes)
+    (again : ∀ r, x.rev < r → r ≤ R → ¬ Stored h r (.add f)) :
+    ¬ (snapshot h R).facts f.1 f.2 := by
   rintro ⟨w, ⟨added, early, kept⟩, _⟩
-  have retired := stored_of_acknowledged reads ack le mem
-  rcases Nat.lt_trichotomy w x.rev with lt | eq | gt
-  · exact (kept _ lt le).1 retired
-  · exact ok.oneChange _ _ ((eq ▸ added).mono reads.stored) (retired.mono reads.stored)
+  rcases Nat.lt_or_ge x.rev w with gt | ge
   · exact again w gt early added
+  · exact (kept _ ge le).1 ⟨x, stored, rfl, mem⟩
 
-/-- G8: an acknowledged write's namespace version holds, unless a later write up
-to `R` replaced it. -/
-theorem acknowledged_version_holds {x : Write} (ok : Accepted h) (reads : Reads h acked seen R)
-    (ack : acked x) (le : x.rev ≤ R) (mem : .version n.object.ns rels ∈ x.changes)
-    (again : ∀ r rels', x.rev < r → r ≤ R → ¬ Stored seen r (.version n.object.ns rels')) :
-    (snapshot seen R).rule n = (rels n.relation).map Prod.fst := by
-  refine rule_of_holding (v := x.rev) (fun r ns a b s t => ?_)
-    ⟨stored_of_acknowledged reads ack le mem, le, fun v rels' s lv => ?_⟩
-  · exact ok.oneVersion r ns a b (s.mono reads.stored) (t.mono reads.stored)
-  · exact Nat.le_of_not_lt fun lt => again v rels' lt lv s
+/-- G8: a write's namespace version holds, unless a later write up to `R`
+replaced it. -/
+theorem version_holds {x : Write} (ok : Consistent h) (stored : h x) (le : x.rev ≤ R)
+    (mem : .version n.object.ns rels ∈ x.changes)
+    (again : ∀ r rels', x.rev < r → r ≤ R → ¬ Stored h r (.version n.object.ns rels')) :
+    (snapshot h R).rule n = (rels n.relation).map Prod.fst := by
+  refine rule_of_holding (v := x.rev) ok.oneVersion
+    ⟨⟨x, stored, rfl, mem⟩, le, fun v rels' s lv => ?_⟩
+  exact Nat.le_of_not_lt fun lt => again v rels' lt lv s
 
-/-- G8: a fact an acknowledged write added counts, settled or not, unless a later
-write up to `R` that the check saw retired it, or one it may have missed retired a
-relation it refers to. -/
-theorem acknowledged_fact_counts {x : Write} (ok : Accepted h) (reads : Reads h acked seen R)
-    (ack : acked x) (le : x.rev ≤ R) (mem : .add f ∈ x.changes)
-    (kept : ∀ r, x.rev < r → r ≤ R → ¬ Stored seen r (.retire f))
-    (declared : ∀ n r, f.RefersTo n → x.rev < r → r ≤ R → Declared h r n) :
-    (snapshot seen R).facts f.1 f.2 := by
+/-- G8: a fact a write up to `R` added counts, unless a write from its revision to
+`R` retired it, or a relation it refers to isn't live all that way. -/
+theorem written_fact_counts {x : Write} (ok : Consistent h) (stored : h x) (le : x.rev ≤ R)
+    (mem : .add f ∈ x.changes)
+    (kept : ∀ r, x.rev ≤ r → r ≤ R → ¬ Stored h r (.retire f))
+    (live : ∀ n, f.RefersTo n → Throughout h n x.rev R) :
+    (snapshot h R).facts f.1 f.2 := by
   obtain ⟨w, written, after, early, last⟩ :=
-    exists_latest (P := fun r => Stored seen r (.add f))
-      (stored_of_acknowledged reads ack le mem) le
-  refine ⟨w, ⟨written, early, fun r lo hi => ⟨kept r (by omega) hi, fun s => ?_⟩⟩,
-    fun n refers => ?_⟩
+    exists_latest (P := fun r => Stored h r (.add f)) ⟨x, stored, rfl, mem⟩ le
+  refine ⟨w, (counts_iff_epoch_test ok.epochs).1 ⟨⟨written, early, fun r lo hi =>
+    ⟨kept r (by omega) hi, fun gt s => ?_⟩⟩, fun n refers r lo hi => ?_⟩⟩
   · have := last r s hi
     omega
-  obtain ⟨v₀, rels₀, s₀, le₀, live₀⟩ := reads.declaring x ack le f mem n refers
-  obtain ⟨v, ⟨rels, stored⟩, lo, hi, newest⟩ :=
-    exists_latest (P := fun v => ∃ rels, Stored seen v (.version n.object.ns rels))
-      ⟨rels₀, s₀⟩ (Nat.le_trans le₀ le)
-  have atV := Holding.self (stored.mono reads.stored)
-  have run : Throughout h n v₀ v := fun r a b => by
-    by_cases k : r ≤ x.rev
-    · exact live₀ r a k
-    · exact declared n r refers (by omega) (by omega)
-  obtain ⟨p, ⟨v', rels', z, holds', gives⟩, start⟩ := (throughout_iff_recorded ok.epochs lo).1 run
-  obtain rfl := gives_of_holding ok.oneVersion atV holds'
-  exact ⟨p, ⟨v, rels, z, ⟨stored, hi, fun v' rels' s k => newest v' ⟨rels', s⟩ k⟩, gives⟩,
-    by omega⟩
+  · exact live n refers r (by omega) hi
 
 end SungmaCheck.Timeline

@@ -42,12 +42,12 @@ theorem stored_log {W : List Write} {x : Write} {c : Change} (hx : x ∈ W) (m :
 theorem facts_log {W : List Write} {x : Write} {f : Fact} {R : Nat}
     (right : ∀ r n p, Recorded (log W) r n p → Epoch (log W) r n p) (hx : x ∈ W)
     (m : .add f ∈ x.changes) (le : x.rev ≤ R)
-    (kept : ∀ y ∈ W, .retire f ∈ y.changes → y.rev ≤ x.rev ∨ R < y.rev)
+    (kept : ∀ y ∈ W, .retire f ∈ y.changes → y.rev < x.rev ∨ R < y.rev)
     (again : ∀ y ∈ W, .add f ∈ y.changes → y.rev ≤ x.rev ∨ R < y.rev)
     (live : ∀ n, f.RefersTo n → Throughout (log W) n x.rev R) :
     (snapshot (log W) R).facts f.1 f.2 := by
   refine ⟨x.rev, (counts_iff_epoch_test right).1
-    ⟨⟨stored_log hx m, le, fun r lo hi => ⟨?_, ?_⟩⟩, live⟩⟩
+    ⟨⟨stored_log hx m, le, fun r lo hi => ⟨?_, fun gt => ?_⟩⟩, live⟩⟩
   · rintro ⟨y, hy, e, my⟩
     rcases kept y hy my with k | k <;> omega
   · rintro ⟨y, hy, e, my⟩
@@ -60,11 +60,6 @@ theorem facts_log_never {W : List Write} {x : Write} {f : Fact} {R : Nat}
     (live : ∀ n, f.RefersTo n → Throughout (log W) n x.rev R) :
     (snapshot (log W) R).facts f.1 f.2 :=
   facts_log right hx m le (fun y hy k => (never y hy k).elim) again live
-
-theorem oneChange_log {W : List Write}
-    (apart : ∀ x ∈ W, ∀ y ∈ W, ∀ f, .add f ∈ x.changes → .retire f ∈ y.changes → x.rev ≠ y.rev) :
-    ∀ r f, Stored (log W) r (.add f) → ¬ Stored (log W) r (.retire f) :=
-  fun _ f ⟨x, hx, ex, mx⟩ ⟨y, hy, ey, my⟩ => apart x hx y hy f mx my (ex.trans ey.symm)
 
 theorem holding_log {W : List Write} {x : Write} {ns : String}
     {rels : String → Option (Rewrite × Nat)} {r : Nat} (hx : x ∈ W)
@@ -148,26 +143,7 @@ theorem epochs : ∀ r n p, Recorded (log W) r n p → Epoch (log W) r n p := by
   exact ⟨Nat.zero_le v, fun r' _ _ => u.declared (genesis_rels m ▸ m)
     (Option.isSome_of_eq_some some_) r', fun p k => by omega⟩
 
-theorem accepted
-    (apart : ∀ x ∈ W, ∀ y ∈ W, ∀ f, .add f ∈ x.changes → .retire f ∈ y.changes → x.rev ≠ y.rev)
-    (refs : ∀ x ∈ W, ∀ f, .add f ∈ x.changes → ∀ n, f.RefersTo n →
-      .version n.object.ns (record 0 (nsRules n.object.ns)) ∈ genesis.changes ∧
-        (rules n).isSome) :
-    Accepted (log W) :=
-  ⟨u.oneVersion, oneChange_log apart, u.epochs, fun w f n ⟨x, hx, _, m⟩ refers =>
-    let ⟨v, some_⟩ := refs x hx f m n refers
-    u.declared v some_ w⟩
-
-omit u in
-/-- Timeline.Reads that hold the first write meet P5: no later write declares anything. -/
-theorem reads {V : List Write} {acked : History} {R : Nat} (all : Unchanged V)
-    (ok : Accepted (log V)) (first : genesis ∈ W) (sub : ∀ x ∈ W, x ∈ V)
-    (seen : ∀ x, acked x → x.rev ≤ R → x ∈ W) : Timeline.Reads (log V) acked (log W) R := by
-  refine ⟨sub, seen, fun x ack le f mem n refers =>
-    declaring_of_holding ok (sub x (seen x ack le)) mem refers fun v rels holds => ?_⟩
-  obtain ⟨y, hy, rfl, m⟩ := holds.1
-  obtain rfl := all.only y hy _ _ m
-  exact stored_log first m
+theorem consistent : Consistent (log W) := ⟨u.oneVersion, u.epochs⟩
 
 end Unchanged
 
@@ -240,14 +216,8 @@ def e17 : List Write := [genesis, ⟨10, [.add carolOwns]⟩, ⟨20, [.retire ca
 theorem e17_unchanged : Unchanged e17 := by
   exact unchanged_cons (by simp)
 
-theorem e17_accepted : Accepted (log e17) := by
-  refine e17_unchanged.accepted (by simp [e17, genesis]) fun x hx f m n refers => ?_
-  · simp [e17] at hx
-    rcases hx with rfl | rfl | rfl <;> simp [genesis] at m
-    subst m
-    rcases refers with rfl | k
-    · exact ⟨file_version, rfl⟩
-    · cases k
+theorem e17_consistent : Consistent (log e17) :=
+  e17_unchanged.consistent
 
 /-- E17: a fact written at 10 and retired at 20 counts from 10 through 19. -/
 theorem e17_ends_of_a_span (R : Nat) :
@@ -393,29 +363,7 @@ theorem epochs : ∀ r n p, Recorded (log W) r n p → Epoch (log W) r n p := by
       (Option.isSome_of_eq_some (m.1 ▸ some_)) fun _ => .inr lo,
       fun q k => c.not_declared known m.1 (by omega) (by omega)⟩
 
-theorem accepted
-    (apart : ∀ x ∈ W, ∀ y ∈ W, ∀ f, .add f ∈ x.changes → .retire f ∈ y.changes → x.rev ≠ y.rev)
-    (refs : ∀ x ∈ W, ∀ f, .add f ∈ x.changes → ∀ n, f.RefersTo n →
-      .version n.object.ns (record 0 (nsRules n.object.ns)) ∈ genesis.changes ∧
-        (rules n).isSome ∧ (n.object.ns = ns → x.rev < 20 ∨ 30 ≤ x.rev)) :
-    Accepted (log W) :=
-  ⟨c.oneVersion, oneChange_log apart, c.epochs, fun _ f n ⟨x, hx, e, m⟩ refers =>
-    let ⟨v, some_, live⟩ := refs x hx f m n refers
-    e ▸ c.declared v some_ live⟩
-
-omit c in
-/-- With nothing from 20 on acknowledged, a check may miss either version. -/
-theorem reads {A V : List Write} {R : Nat} (all : Recreated ns W) (ok : Accepted (log W))
-    (first : genesis ∈ V) (sub : ∀ x ∈ V, x ∈ W) (acked : ∀ x ∈ A, x ∈ V ∧ x.rev < 20) :
-    Timeline.Reads (log W) (log A) (log V) R := by
-  refine ⟨sub, fun x hx _ => (acked x hx).1, fun x hx _ f mem n refers =>
-    declaring_of_holding ok (sub x (acked x hx).1) mem refers fun v rels holds => ?_⟩
-  have early := Nat.lt_of_le_of_lt holds.2.1 (acked x hx).2
-  obtain ⟨y, hy, rfl, m⟩ := holds.1
-  rcases all.only y hy _ _ m with rfl | rfl | rfl
-  · exact stored_log first m
-  · exact absurd early (by simp [gone])
-  · exact absurd early (by simp [back])
+theorem consistent : Consistent (log W) := ⟨c.oneVersion, c.epochs⟩
 
 end Recreated
 
@@ -430,16 +378,19 @@ theorem e18_recreated : Recreated "team" e18 := by
   simp [e18] at hx
   rcases hx with rfl | rfl | rfl | rfl <;> simp at m ⊢
 
-theorem e18_accepted : Accepted (log e18) := by
-  refine e18_recreated.accepted (by simp [e18, genesis, gone, back, Change.retireNamespace])
-    fun x hx f m n refers => ?_
-  · simp [e18] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;>
-      simp [genesis, gone, back, Change.retireNamespace] at m
-    subst m
-    rcases refers with rfl | k
-    · exact ⟨team_version, rfl, fun _ => .inl (by decide)⟩
-    · cases k
+theorem e18_consistent : Consistent (log e18) :=
+  e18_recreated.consistent
+
+theorem e18_orphaned (R : Nat) (late : 20 ≤ R) (u : Subject) :
+    ¬ (snapshot (log e18) R).facts (members eng) u := by
+  rintro ⟨w, c⟩
+  obtain ⟨x, hx, rfl, m⟩ := c.1.1
+  simp [log, e18] at hx
+  rcases hx with rfl | rfl | rfl | rfl <;>
+    simp [genesis, gone, back, Change.retireNamespace] at m
+  exact retired_for_good (.inl rfl)
+    (e18_recreated.not_declared team_version rfl (Nat.le_refl 20) (by omega))
+    (by decide) late ((counts_iff_epoch_test e18_recreated.epochs).2 c)
 
 /-- E18: the fact counts at 15, and not at 25 or 35, though the name is back. -/
 theorem e18_refers_to_the_first_relation :
@@ -448,17 +399,8 @@ theorem e18_refers_to_the_first_relation :
       (snapshot (log e18) 35).Out (members eng) alice := by
   have this_ : ∀ R e, (snapshot (log e18) R).rule (members eng) = some e → e = .this :=
     fun R e hr => (Option.some.inj (e18_recreated.rules_of_rule hr)).symm
-  have orphaned : ∀ R, 20 ≤ R → ∀ u, ¬ (snapshot (log e18) R).facts (members eng) u := by
-    rintro R late u ⟨w, c⟩
-    obtain ⟨x, hx, rfl, m⟩ := c.1.1
-    simp [log, e18] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;>
-      simp [genesis, gone, back, Change.retireNamespace] at m
-    exact retired_for_good (.inl rfl)
-      (e18_recreated.not_declared team_version rfl (Nat.le_refl 20) (by omega))
-      (by decide) late ((counts_iff_epoch_test e18_recreated.epochs).2 c)
-  refine ⟨?_, out_unbound (this_ 25) (orphaned 25 (by omega)),
-    out_unbound (this_ 35) (orphaned 35 (by omega))⟩
+  refine ⟨?_, out_unbound (this_ 25) (e18_orphaned 25 (by omega)),
+    out_unbound (this_ 35) (e18_orphaned 35 (by omega))⟩
   refine in_of_holds (e := .this) (e18_recreated.rule team_version 15) (.fact (counted_iff.2
     (facts_log (f := aliceMember) e18_recreated.epochs (x := ⟨12, [.add aliceMember]⟩)
       (by simp [e18]) (.head _) (by decide) (fun y hy m => ?_) (fun y hy m => ?_)
@@ -490,17 +432,8 @@ theorem e29_recreated : Recreated "team" e29 := by
   simp [e29] at hx
   rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> simp at m ⊢
 
-theorem e29_accepted : Accepted (log e29) := by
-  refine e29_recreated.accepted (by simp [e29, genesis, gone, back, Change.retireNamespace])
-    fun x hx f m n refers => ?_
-  · simp [e29] at hx
-    rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;>
-      simp [genesis, gone, back, Change.retireNamespace] at m <;> subst m <;>
-      rcases refers with rfl | k
-    all_goals first
-      | exact ⟨file_version, rfl, fun k => by simp [engViews, viewers, file] at k⟩
-      | exact ⟨team_version, rfl, fun _ => by simp⟩
-      | (cases k <;> exact ⟨team_version, rfl, fun _ => by simp⟩)
+theorem e29_consistent : Consistent (log e29) :=
+  e29_recreated.consistent
 
 theorem e29_member_counts (R : Nat) (late : 31 ≤ R) :
     (snapshot (log e29) R).facts (members eng) mallory := by
@@ -524,14 +457,14 @@ theorem e29_file_throughout (a b : Nat) : Throughout (log e29) (viewers file) a 
 theorem e29_viewer_fact_spans (R : Nat) (late : 12 ≤ R) (before : R < 36) :
     Spans (log e29) engViews 12 R := by
   refine ⟨stored_log (x := ⟨12, [.add engViews]⟩) (by simp [e29]) (.head _), late,
-    fun r lo hi => ⟨?_, ?_⟩⟩
+    fun r lo hi => ⟨?_, fun gt => ?_⟩⟩
   all_goals
-    rintro ⟨x, hx, rfl, m⟩
+    rintro ⟨x, hx, ex, m⟩
     simp [log, e29] at hx
     rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;>
       simp [genesis, gone, back, Change.retireNamespace, engViews, malloryMember, viewers,
-        members, file, eng] at m lo hi
-  omega
+        members, file, eng] at m ex
+  all_goals omega
 
 theorem e29_within_35 : Within (snapshot (log e29) 35) [malloryMember] := by
   refine ⟨fun n e => e29_recreated.rules_of_rule, fun n u ⟨w, c⟩ => ?_⟩
@@ -623,72 +556,37 @@ theorem subjectset_relation_alone_is_not_enough :
   refine in_through_eng (e29_recreated.rule file_version 35) (e29_recreated.rule team_version 35)
     views member (within.nothing_banned (by decide))
 
-/-! ## E39: a retirement still under way -/
+/-! ## E39: a retirement stored late -/
 
-def e39Acknowledged : List Write := [genesis, ⟨12, [.add engViews]⟩]
+/-- E39: a check at 35 doesn't count the first fact. -/
+theorem e39_not_counted {seen : History} (view : View (log e29) seen 35) :
+    ¬ (snapshot seen 35).facts engViews.1 engViews.2 := by
+  rw [view.snapshot_eq]
+  intro h
+  have := e29_within_35.facts _ _ h
+  simp [engViews, malloryMember, viewers, members, file, eng] at this
 
-theorem e39_not_counted {seen : History} {R v : Nat} {rels : String → Option (Rewrite × Nat)}
-    (sub : ∀ x, seen x → log e29 x) (saw : Stored seen v (.version "team" rels)) (lo : 20 ≤ v)
-    (le : v ≤ R) : ¬ Passes seen engViews 12 R :=
-  retired_writing_not_read (n := members eng) e29_accepted sub (.inr rfl)
-    (e29_recreated.not_declared team_version rfl (Nat.le_refl 20) (by omega)) saw lo le (by omega)
+def e39Stored : List Write := [genesis, ⟨12, [.add engViews]⟩]
 
-/-- E39: a check at 35 that missed both versions still counts the first fact. -/
-theorem e39_missed_both_versions :
-    Timeline.Reads (log e29) (log e39Acknowledged) (log e39Acknowledged) 35 ∧
-      (snapshot (log e39Acknowledged) 35).facts engViews.1 engViews.2 := by
-  have u : Unchanged e39Acknowledged := unchanged_cons (by simp)
-  refine ⟨e29_recreated.reads e29_accepted u.first (by simp [e39Acknowledged, e29])
-    (by simp [e39Acknowledged, genesis]), ?_⟩
-  refine facts_log (f := engViews) u.epochs (x := ⟨12, [.add engViews]⟩)
-    (by simp [e39Acknowledged]) (.head _) (by decide) (by simp [e39Acknowledged, genesis])
-    (by simp [e39Acknowledged, genesis]) fun n refers r _ _ => ?_
-  rcases refers with rfl | k
-  · exact u.declared file_version rfl r
-  · cases k
-    exact u.declared team_version rfl r
-
-def e39MissedRetirement : List Write :=
-  [genesis, ⟨12, [.add engViews]⟩, back "team", ⟨31, [.add malloryMember]⟩]
-
-/-- E39: a check at 35 that missed only the version at 20 reads `member`'s epoch
-as 30, and doesn't count the first fact. -/
-theorem e39_missed_retirement :
-    Timeline.Reads (log e29) (log e39Acknowledged) (log e39MissedRetirement) 35 ∧
-      Recorded (log e39MissedRetirement) 35 (members eng) 30 ∧
-      ¬ (snapshot (log e39MissedRetirement) 35).facts engViews.1 engViews.2 := by
-  have reads : Timeline.Reads (log e29) (log e39Acknowledged) (log e39MissedRetirement) 35 :=
-    e29_recreated.reads e29_accepted (.head _) (by simp [e39MissedRetirement, e29])
-      (by simp [e39Acknowledged, e39MissedRetirement, genesis])
-  have saw : back "team" ∈ e39MissedRetirement := by simp [e39MissedRetirement]
-  refine ⟨reads, ⟨30, record 30 (nsRules "team"), .this, holding_log (x := back "team") saw
-    (.head _) (by decide) ?_, rfl⟩, fun ⟨w, passes⟩ => ?_⟩
-  · intro y hy rels' my _
-    simp [e39MissedRetirement] at hy
-    rcases hy with rfl | rfl | rfl | rfl <;> simp [genesis, back] at my ⊢
-  · obtain ⟨x, hx, rfl, m⟩ := passes.1.1
-    simp [log, e39MissedRetirement] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;>
-      simp [genesis, back, engViews, malloryMember, viewers, members, file, eng] at m
-    exact e39_not_counted reads.stored (stored_log saw (.head _)) (by decide) (by decide) passes
-
-/-- E39: once either version is acknowledged, no check at its revision or after
-counts the fact as written at 12. -/
-theorem e39_acknowledged_retirement {acked seen : History} {R : Nat} {x : Write}
-    (reads : Timeline.Reads (log e29) acked seen R) (which : x = gone "team" ∨ x = back "team")
-    (ack : acked x) (le : x.rev ≤ R) : ¬ Passes seen engViews 12 R := by
-  rcases which with rfl | rfl <;>
-    exact e39_not_counted reads.stored (stored_of_acknowledged reads ack le (.head _))
-      (by decide) le
-
-/-- E39: nor once mallory's fact is, since P5 has the check see the version at 30. -/
-theorem e39_acknowledged_member {acked seen : History} {R : Nat}
-    (reads : Timeline.Reads (log e29) acked seen R) (ack : acked ⟨31, [.add malloryMember]⟩)
-    (le : 31 ≤ R) : ¬ Passes seen engViews 12 R :=
-  retired_before_acknowledged_fact (n := members eng) (r := 20) e29_accepted reads ack le
-    (.head _) (.inl rfl) (.inr rfl)
-    (e29_recreated.not_declared team_version rfl (Nat.le_refl 20) (by omega)) (by decide)
-    (by omega)
+/-- E39 without A1: before the writes at 20, 30 and 31 are stored, a check at 35
+would count the first fact. -/
+theorem e39_without_A1 :
+    (∀ w, log e39Stored w → log e29 w) ∧ ¬ View (log e29) (log e39Stored) 35 ∧
+      (snapshot (log e39Stored) 35).facts engViews.1 engViews.2 := by
+  have u : Unchanged e39Stored := unchanged_cons (by simp)
+  have sub : ∀ w, log e39Stored w → log e29 w := by
+    intro w hw
+    simp [log, e39Stored] at hw
+    rcases hw with rfl | rfl <;> simp [log, e29]
+  have counted : (snapshot (log e39Stored) 35).facts engViews.1 engViews.2 := by
+    refine facts_log (f := engViews) u.epochs (x := ⟨12, [.add engViews]⟩)
+      (by simp [e39Stored]) (.head _) (by decide) (by simp [e39Stored, genesis])
+      (by simp [e39Stored, genesis]) fun n refers r _ _ => ?_
+    rcases refers with rfl | k
+    · exact u.declared file_version rfl r
+    · cases k
+      exact u.declared team_version rfl r
+  exact ⟨sub, fun view => e39_not_counted view counted, counted⟩
 
 /-! ### A fact that counts for an earlier relation -/
 
@@ -703,32 +601,24 @@ theorem earlierRelation_recreated : Recreated "team" earlierRelation := by
   simp [earlierRelation] at hx
   rcases hx with rfl | rfl | rfl | rfl | rfl <;> simp at m ⊢
 
-theorem earlierRelation_accepted : Accepted (log earlierRelation) := by
-  refine earlierRelation_recreated.accepted
-    (by simp [earlierRelation, genesis, gone, back, Change.retireNamespace])
-    fun x hx f m n refers => ?_
-  simp [earlierRelation] at hx
-  rcases hx with rfl | rfl | rfl | rfl | rfl <;>
-    simp [genesis, gone, back, Change.retireNamespace] at m <;> subst m <;>
-    rcases refers with rfl | k
-  all_goals first
-    | exact ⟨file_version, rfl, fun k => by simp [engViews, viewers, file] at k⟩
-    | exact ⟨team_version, rfl, fun _ => by simp⟩
-    | (cases k <;> exact ⟨team_version, rfl, fun _ => by simp⟩)
+theorem earlierRelation_consistent : Consistent (log earlierRelation) :=
+  earlierRelation_recreated.consistent
 
-/-- A check at 36 that sees the unacknowledged fact, but neither version of `team`
-under it, counts it for the first `member`, so bob is in `viewer`. The two facts
-count together at no revision. -/
+/-- Without A1: a view that holds the fact written at 36, but neither version of
+`team` under it, counts it for the first `member`, so bob is in `viewer`. The two
+facts count together at no revision. -/
 theorem counts_for_an_earlier_relation :
-    ∃ acked seen, Timeline.Reads (log earlierRelation) acked seen 36 ∧
+    ∃ seen : History, (∀ w, seen w → log earlierRelation w) ∧
       (snapshot seen 36).In (viewers file) bob ∧
       ∀ R, ¬ ((snapshot (log earlierRelation) R).facts engViews.1 engViews.2 ∧
         (snapshot (log earlierRelation) R).facts bobMember.1 bobMember.2) := by
-  let A : List Write := [genesis, ⟨10, [.add bobMember]⟩]
   let W : List Write := [genesis, ⟨10, [.add bobMember]⟩, ⟨36, [.add engViews]⟩]
   have u : Unchanged W := unchanged_cons (by simp)
-  refine ⟨log A, log W, earlierRelation_recreated.reads earlierRelation_accepted u.first
-    (by simp [W, earlierRelation]) (by simp [A, W, genesis]), ?_, ?_⟩
+  have sub : ∀ w, log W w → log earlierRelation w := by
+    intro w hw
+    simp [log, W] at hw
+    rcases hw with rfl | rfl | rfl <;> simp [log, earlierRelation]
+  refine ⟨log W, sub, ?_, ?_⟩
   · have within : Within (snapshot (log W) 36) [bobMember, engViews] := by
       refine ⟨fun n e => u.rules_of_rule fun _ k => k, fun n a ⟨w, c⟩ => ?_⟩
       obtain ⟨x, hx, rfl, m⟩ := c.1.1
@@ -756,7 +646,7 @@ theorem counts_for_an_earlier_relation :
     rcases hx with rfl | rfl | rfl | rfl | rfl <;>
       simp [genesis, gone, back, Change.retireNamespace, engViews, bobMember, viewers,
         members] at m le
-    refine retired_fact_never_returns (n := members eng) (r := 20) earlierRelation_accepted
+    refine retired_fact_never_returns (n := members eng) (r := 20) earlierRelation_consistent
       (.inl rfl) (earlierRelation_recreated.not_declared team_version rfl (Nat.le_refl 20)
         (by omega)) (by omega) (fun w ⟨y, hy, e, my⟩ _ => ?_) k
     simp [log, earlierRelation] at hy
@@ -779,20 +669,8 @@ theorem e29Excluded_recreated : Recreated "team" e29Excluded := by
   simp [e29Excluded] at hx
   rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;> simp at m ⊢
 
-theorem e29Excluded_accepted : Accepted (log e29Excluded) := by
-  refine e29Excluded_recreated.accepted
-      (by simp [e29Excluded, genesis, gone, back, Change.retireNamespace])
-      fun x hx f m n refers => ?_
-  · simp [e29Excluded] at hx
-    rcases hx with rfl | rfl | rfl | rfl | rfl | rfl <;>
-      simp [genesis, gone, back, Change.retireNamespace] at m
-    all_goals first | (rcases m with rfl | rfl) | subst m
-    all_goals rcases refers with rfl | k
-    all_goals first
-      | exact ⟨file_version, rfl, fun k => by
-          simp [bobViews, engBanned, viewers, banned, file] at k⟩
-      | exact ⟨team_version, rfl, fun _ => by simp⟩
-      | (cases k <;> exact ⟨team_version, rfl, fun _ => by simp⟩)
+theorem e29Excluded_consistent : Consistent (log e29Excluded) :=
+  e29Excluded_recreated.consistent
 
 /-- E29 on the excluded side: the orphaned ban stops excluding bob, so he is
 added. -/
@@ -943,25 +821,13 @@ theorem oneNamespace_epochs : ∀ r n p, Recorded (log oneNamespace) r n p →
       rcases hy with rfl | rfl | rfl | rfl <;> simp at my le ⊢
     next => cases gives
 
-theorem oneNamespace_accepted : Accepted (log oneNamespace) := by
-  refine ⟨oneNamespace_oneVersion, oneChange_log fun x hx y hy f a r => ?_, oneNamespace_epochs,
-    ?_⟩
-  · simp [oneNamespace] at hx hy
-    rcases hx with rfl | rfl | rfl | rfl <;> rcases hy with rfl | rfl | rfl | rfl <;>
-      simp at a r
-  · rintro w f n ⟨x, hx, rfl, m⟩ refers
-    simp [log, oneNamespace] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;> simp at m
-    subst m
-    rcases refers with rfl | k
-    · exact oneNamespace_declared 12 _ _ (.inl rfl)
-    · cases k
-      exact oneNamespace_declared 12 _ _ (.inr ⟨rfl, .inl (by decide)⟩)
+theorem oneNamespace_consistent : Consistent (log oneNamespace) :=
+  ⟨oneNamespace_oneVersion, oneNamespace_epochs⟩
 
 /-- E29 in one namespace: `note` retires `group`, keeps `reader`, and brings
 `group` back. -/
 theorem e29_one_namespace : ¬ (snapshot (log oneNamespace) 35).facts groupReads.1 groupReads.2 := by
-  refine retired_fact_never_returns (n := ⟨note, "group"⟩) (r := 20) oneNamespace_accepted
+  refine retired_fact_never_returns (n := ⟨note, "group"⟩) (r := 20) oneNamespace_consistent
     (.inr rfl) ?_ (by omega) fun w ⟨x, hx, e, m⟩ _ => ?_
   · exact not_declared_of_holding oneNamespace_oneVersion (rels := record 0 readerOnly)
       (.self (stored_log (x := ⟨20, [.version "note" (record 0 readerOnly)]⟩)
@@ -986,18 +852,8 @@ theorem e30_recreated : Recreated "folder" e30 := by
   simp [e30] at hx
   rcases hx with rfl | rfl | rfl | rfl | rfl <;> simp at m ⊢
 
-theorem e30_accepted : Accepted (log e30) := by
-  refine e30_recreated.accepted (by simp [e30, genesis, gone, back, Change.retireNamespace])
-    fun x hx f m n refers => ?_
-  · simp [e30] at hx
-    rcases hx with rfl | rfl | rfl | rfl | rfl <;>
-      simp [genesis, gone, back, Change.retireNamespace] at m
-    all_goals first | (rcases m with rfl | rfl) | subst m
-    all_goals rcases refers with rfl | k
-    all_goals first
-      | exact ⟨file_version, rfl, fun k => by simp [parentOfFile, parents, file] at k⟩
-      | exact ⟨folder_version, rfl, fun _ => by simp⟩
-      | cases k
+theorem e30_consistent : Consistent (log e30) :=
+  e30_recreated.consistent
 
 /-- E30: a resource member refers to no relation, so the `parent` fact counts
 throughout. -/
@@ -1202,18 +1058,7 @@ theorem e32_epochs : ∀ r n p, Recorded (log e32) r n p → Epoch (log e32) r n
   rw [e32_rule]
   rcases which with rfl | rfl <;> rfl
 
-theorem e32_accepted : Accepted (log e32) := by
-  refine ⟨e32_oneVersion, oneChange_log fun x hx y hy f a r => ?_, e32_epochs, ?_⟩
-  · simp [e32] at hx hy
-    rcases hx with rfl | rfl | rfl | rfl <;> rcases hy with rfl | rfl | rfl | rfl <;>
-      simp at a r
-  · rintro w f n ⟨x, hx, rfl, m⟩ refers
-    simp [log, e32] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;> simp at m
-    subst m
-    rcases refers with rfl | k
-    · exact rule_isSome_iff.1 ((e32_rule 12 "x" "viewer").symm ▸ rfl)
-    · cases k
+theorem e32_consistent : Consistent (log e32) := ⟨e32_oneVersion, e32_epochs⟩
 
 /-- E32: mallory is in at 15, out at 25, and in again at 35. -/
 theorem e32_this_removed_and_brought_back :
@@ -1252,16 +1097,8 @@ def e19 : List Write := [genesis, ⟨1, [.add aliceMember]⟩, aliceRemoved, eng
 theorem e19_unchanged : Unchanged e19 := by
   exact unchanged_cons (by simp [aliceRemoved, engViewsLate])
 
-theorem e19_accepted : Accepted (log e19) := by
-  refine e19_unchanged.accepted (by simp [e19, genesis, aliceRemoved, engViewsLate])
-    fun x hx f m n refers => ?_
-  · simp [e19] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;>
-      simp [genesis, aliceRemoved, engViewsLate] at m <;> subst m <;> rcases refers with rfl | k
-    all_goals first
-      | exact ⟨file_version, rfl⟩
-      | exact ⟨team_version, rfl⟩
-      | (cases k <;> exact ⟨team_version, rfl⟩)
+theorem e19_consistent : Consistent (log e19) :=
+  e19_unchanged.consistent
 
 /-- With the fact binding `team:eng#member` as the only one, or none, alice isn't
 in `viewer`. -/
@@ -1374,34 +1211,14 @@ theorem e19_mixed_snapshot_is_true_at_no_revision :
   exact in_through_eng (e19_unchanged.rule file_version 11) (e19_unchanged.rule team_version 11)
     views member (none_ _)
 
-/-- E19: A1 rules the mixed snapshot out. Whatever a check at 11 reads, once the
-removal is acknowledged alice isn't in. -/
-theorem e19_exact_reads_rule_it_out {acked seen : History}
-    (reads : Timeline.Reads (log e19) acked seen 11) (ack : acked aliceRemoved) :
-    (snapshot seen 11).Out (viewers file) alice := by
-  have gone_ : ¬ (snapshot seen 11).facts aliceMember.1 aliceMember.2 := by
-    refine acknowledged_retirement_holds e19_accepted reads ack (by decide) (.head _)
-      fun r later _ s => ?_
-    obtain ⟨x, hx, rfl, m⟩ := s.mono reads.stored
-    simp [log, e19] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;>
-      simp [genesis, aliceRemoved, engViewsLate, aliceMember, engViews, members, viewers]
-        at m later
-  refine out_without_alice ⟨fun n e => e19_unchanged.rules_of_rule reads.stored, fun n u h => ?_⟩
-  have h' := h
-  obtain ⟨w, c⟩ := h
-  obtain ⟨x, hx, _, m⟩ := c.1.1.mono reads.stored
-  simp [log, e19] at hx
-  rcases hx with rfl | rfl | rfl | rfl <;>
-    simp [genesis, aliceRemoved, engViewsLate] at m
-  · obtain ⟨rfl, rfl⟩ := Prod.mk.inj m
-    exact (gone_ h').elim
-  · simp [m]
+/-- E19: A1 rules the mixed snapshot out: a check at 11 reads alice out. -/
+theorem e19_view_rules_it_out {seen : History} (view : View (log e19) seen 11) :
+    (snapshot seen 11).Out (viewers file) alice :=
+  view.snapshot_eq ▸ e19_never_a_member 11
 
-/-- E19: had the two writes overlapped, a check could miss the removal, see the
-new fact, and answer member. -/
-theorem e19_overlapping_writes :
-    ∃ acked seen, Timeline.Reads (log e19) acked seen 11 ∧ ¬ acked aliceRemoved ∧
+/-- Without A1: a view at 11 that lacks the removal answers member. -/
+theorem e19_missed_removal :
+    ∃ seen : History, (∀ w, seen w → log e19 w) ∧ ¬ View (log e19) seen 11 ∧
       (snapshot seen 11).In (viewers file) alice := by
   let W : List Write := [genesis, ⟨1, [.add aliceMember]⟩, engViewsLate]
   have u : Unchanged W := by
@@ -1410,9 +1227,6 @@ theorem e19_overlapping_writes :
     intro x hx
     simp [W] at hx
     rcases hx with rfl | rfl | rfl <;> simp [e19]
-  have missed : aliceRemoved ∉ W := by
-    simp [W, aliceRemoved, genesis, engViewsLate]
-  refine ⟨log W, log W, e19_unchanged.reads e19_accepted u.first sub fun _ k _ => k, missed, ?_⟩
   have none_ : ∀ y ∈ W, ∀ f, .retire f ∉ y.changes := by
     intro y hy f m
     simp [W] at hy
@@ -1434,8 +1248,10 @@ theorem e19_overlapping_writes :
     obtain ⟨x, hx, rfl, m⟩ := c.1.1
     simp [log, W] at hx
     rcases hx with rfl | rfl | rfl <;> simp [genesis, engViewsLate] at m <;> simp [m]
-  refine in_through_eng (u.rule file_version 11) (u.rule team_version 11) views member
-    (within.nothing_banned (by decide))
+  have isIn : (snapshot (log W) 11).In (viewers file) alice :=
+    in_through_eng (u.rule file_version 11) (u.rule team_version 11) views member
+      (within.nothing_banned (by decide))
+  exact ⟨log W, sub, fun view => e19_view_rules_it_out view (Snapshot.in_upper _ isIn), isIn⟩
 
 /-! ## E22: a write during a check -/
 
@@ -1450,19 +1266,8 @@ def e22 : List Write := [genesis, ⟨1, [.add bobOwns]⟩, handOver]
 theorem e22_unchanged : Unchanged e22 := by
   exact unchanged_cons (by simp [handOver])
 
-theorem e22_accepted : Accepted (log e22) := by
-  refine e22_unchanged.accepted (fun x hx y hy f a r => ?_) fun x hx f m n refers => ?_
-  · simp [e22] at hx hy
-    rcases hx with rfl | rfl | rfl <;> rcases hy with rfl | rfl | rfl <;>
-      simp [genesis, handOver] at a r ⊢
-    subst a
-    simp [aliceOwns, bobOwns, alice, bob] at r
-  · simp [e22] at hx
-    rcases hx with rfl | rfl | rfl <;> simp [genesis, handOver] at m <;> subst m <;>
-      rcases refers with rfl | k
-    all_goals first
-      | exact ⟨file_version, rfl⟩
-      | cases k
+theorem e22_consistent : Consistent (log e22) :=
+  e22_unchanged.consistent
 
 /-- E22: a check sees all of a write or none of it. Whichever of the writes a
 check at 5 or later saw, exactly one of the two owns the file. -/
@@ -1485,20 +1290,21 @@ theorem e22_all_or_none {seen : History} {R : Nat} (stored : ∀ w, seen w → l
     fun x k => by simpa [log, e22] using stored x k
   by_cases saw : seen handOver
   · refine iff_of_true ⟨5, ⟨⟨handOver, saw, rfl, .tail _ (.head _)⟩, late,
-        fun r lo _ => ⟨fun s => ?_, fun s => ?_⟩⟩,
+        fun r lo _ => ⟨fun s => ?_, ?_⟩⟩,
       refs _ (fun _ => by simp [alice]) _⟩ fun ⟨w, ⟨⟨x, hx, e, m⟩, _, kept⟩, _⟩ => ?_
     · obtain ⟨x, hx, rfl, m⟩ := s
       rcases writes x hx with rfl | rfl | rfl <;>
         simp [genesis, handOver, aliceOwns, bobOwns, alice, bob] at m lo
-    · obtain ⟨x, hx, rfl, m⟩ := s
+    · intro gt s
+      obtain ⟨x, hx, rfl, m⟩ := s
       rcases writes x hx with rfl | rfl | rfl <;>
-        simp [genesis, handOver, aliceOwns, bobOwns, alice, bob] at m lo
+        simp [genesis, handOver, aliceOwns, bobOwns, alice, bob] at m gt
     · rcases writes x hx with rfl | rfl | rfl <;>
         simp [genesis, handOver, aliceOwns, bobOwns, alice, bob] at m
       exact (kept 5 (by simp at e; omega) late).1 ⟨handOver, saw, rfl, .head _⟩
   · have bobCounts : (snapshot seen R).facts (owners file) bob := by
       refine ⟨1, ⟨⟨_, early, rfl, .head _⟩, by omega,
-        fun r lo _ => ⟨fun ⟨x, hx, _, m⟩ => ?_, fun ⟨x, hx, e, m⟩ => ?_⟩⟩,
+        fun r lo _ => ⟨fun ⟨x, hx, _, m⟩ => ?_, fun _ ⟨x, hx, e, m⟩ => ?_⟩⟩,
         refs _ (fun _ => by simp [bob]) _⟩
       · rcases writes x hx with rfl | rfl | rfl
         · simp [genesis] at m
@@ -1516,6 +1322,17 @@ theorem e22_all_or_none {seen : History} {R : Nat} (stored : ∀ w, seen w → l
     · simp [bobOwns, alice, bob] at m
     · exact saw hx
 
+/-- E22: a write stamped after `R` doesn't show at `R`. -/
+theorem e22_later_write_unseen :
+    snapshot (log e22) 4 = snapshot (log [genesis, ⟨1, [.add bobOwns]⟩]) 4 := by
+  refine snapshot_unchanged fun w le => ?_
+  simp only [log, e22, List.mem_cons, List.not_mem_nil, or_false]
+  refine ⟨fun h => ?_, fun h => h.imp_right .inl⟩
+  rcases h with h | h | rfl
+  · exact .inl h
+  · exact .inr h
+  · simp [handOver] at le
+
 /-! ## E33: a write that is stored late -/
 
 def bobRemoved : Write := ⟨5, [.retire bobMember]⟩
@@ -1526,20 +1343,38 @@ def e33 : List Write :=
 theorem e33_unchanged : Unchanged e33 := by
   exact unchanged_cons (by simp [bobRemoved])
 
-theorem e33_accepted : Accepted (log e33) := by
-  refine e33_unchanged.accepted (by simp [e33, genesis, bobRemoved]) fun x hx f m n refers => ?_
-  · simp [e33] at hx
-    rcases hx with rfl | rfl | rfl | rfl <;> simp [genesis, bobRemoved] at m <;> subst m <;>
-      rcases refers with rfl | k
-    all_goals first
-      | exact ⟨team_version, rfl⟩
-      | cases k
+theorem e33_consistent : Consistent (log e33) :=
+  e33_unchanged.consistent
 
-/-- E33: two checks at 7, neither missing an acknowledged write, answer
-differently, since 7 wasn't settled. -/
-theorem e33_two_checks_at_one_revision :
-    ∃ acked early late, Timeline.Reads (log e33) acked early 7 ∧ Timeline.Reads (log e33) acked late 7 ∧
-      (snapshot early 7).In (members eng) bob ∧ (snapshot late 7).Out (members eng) bob := by
+theorem e33_out : (snapshot (log e33) 7).Out (members eng) bob := by
+  have within : Within (snapshot (log e33) 7) [aliceMember] := by
+    refine ⟨fun n e => e33_unchanged.rules_of_rule fun _ k => k,
+      fun n a ⟨w, ⟨⟨x, hx, ex, m⟩, le, kept⟩, _⟩ => ?_⟩
+    simp [log, e33] at hx
+    rcases hx with rfl | rfl | rfl | rfl <;> simp [genesis, bobRemoved] at m ex
+    · exact ((kept 5 (by omega) (by omega)).1
+        (m ▸ stored_log (x := bobRemoved) (by simp [e33]) (.head _))).elim
+    · simp [m]
+  refine within.out (T := fun _ => False) (Cases.closed ?_ ?_) id
+  · intro n a h _ ha
+    simp [aliceMember] at h
+    obtain ⟨_, rfl⟩ := h
+    simp [alice, bob] at ha
+  · rintro o (⟨a, h, _⟩ | h | ⟨a, p, h, _⟩) _
+    · simp [aliceMember, viewers, members] at h
+    · exact h
+    · simp [aliceMember, parents, members] at h
+
+/-- E33: every check at 7 finds bob out. -/
+theorem e33_checks_at_7 {seen : History} (view : View (log e33) seen 7) :
+    (snapshot seen 7).Out (members eng) bob :=
+  view.snapshot_eq ▸ e33_out
+
+/-- E33 without A1: a check at 7 before the write at 5 is stored would find bob a
+member, and one after it wouldn't. -/
+theorem e33_without_A1 :
+    ∃ early : History, (∀ w, early w → log e33 w) ∧ ¬ View (log e33) early 7 ∧
+      (snapshot early 7).In (members eng) bob ∧ (snapshot (log e33) 7).Out (members eng) bob := by
   let W : List Write := [genesis, ⟨1, [.add bobMember]⟩, ⟨7, [.add aliceMember]⟩]
   have u : Unchanged W := by
     exact unchanged_cons (by simp)
@@ -1547,32 +1382,15 @@ theorem e33_two_checks_at_one_revision :
     intro x hx
     simp [W] at hx
     rcases hx with rfl | rfl | rfl <;> simp [e33]
-  refine ⟨log W, log W, log e33, e33_unchanged.reads e33_accepted u.first sub fun _ k _ => k,
-    e33_unchanged.reads e33_accepted e33_unchanged.first (fun _ k => k) fun w k _ => sub w k, ?_, ?_⟩
-  · refine in_of_holds (e := .this) (u.rule team_version 7) (.fact (counted_iff.2 ?_))
+  have isIn : (snapshot (log W) 7).In (members eng) bob := by
+    refine in_of_holds (e := .this) (u.rule team_version 7) (.fact (counted_iff.2 ?_))
     refine facts_log (f := bobMember) u.epochs (x := ⟨1, [.add bobMember]⟩) (by simp [W])
       (.head _) (by decide) (by simp [W, genesis])
-          (by simp [W, genesis, aliceMember, bobMember, alice, bob]) fun n refers r _ _ => ?_
-    · rcases refers with rfl | k
-      · exact u.declared team_version rfl r
-      · cases k
-  · have within : Within (snapshot (log e33) 7) [aliceMember] := by
-      refine ⟨fun n e => e33_unchanged.rules_of_rule fun _ k => k,
-        fun n a ⟨w, ⟨⟨x, hx, ex, m⟩, le, kept⟩, _⟩ => ?_⟩
-      simp [log, e33] at hx
-      rcases hx with rfl | rfl | rfl | rfl <;> simp [genesis, bobRemoved] at m ex
-      · exact ((kept 5 (by omega) (by omega)).1
-          (m ▸ stored_log (x := bobRemoved) (by simp [e33]) (.head _))).elim
-      · simp [m]
-    refine within.out (T := fun _ => False) (Cases.closed ?_ ?_) id
-    · intro n a h _ ha
-      simp [aliceMember] at h
-      obtain ⟨_, rfl⟩ := h
-      simp [alice, bob] at ha
-    · rintro o (⟨a, h, _⟩ | h | ⟨a, p, h, _⟩) _
-      · simp [aliceMember, viewers, members] at h
-      · exact h
-      · simp [aliceMember, parents, members] at h
+      (by simp [W, genesis, aliceMember, bobMember, alice, bob]) fun n refers r _ _ => ?_
+    rcases refers with rfl | k
+    · exact u.declared team_version rfl r
+    · cases k
+  exact ⟨log W, sub, fun view => e33_checks_at_7 view (Snapshot.in_upper _ isIn), isIn, e33_out⟩
 
 /-! ## E34: two writes at one revision -/
 
@@ -1581,20 +1399,13 @@ def e34 : List Write := [genesis, ⟨7, [.add aliceMember]⟩, ⟨7, [.add bobMe
 theorem e34_unchanged : Unchanged e34 := by
   exact unchanged_cons (by simp)
 
-theorem e34_accepted : Accepted (log e34) := by
-  refine e34_unchanged.accepted (by simp [e34, genesis]) fun x hx f m n refers => ?_
-  · simp [e34] at hx
-    rcases hx with rfl | rfl | rfl <;> simp [genesis] at m <;> subst m <;>
-      rcases refers with rfl | k
-    all_goals first
-      | exact ⟨team_version, rfl⟩
-      | cases k
+theorem e34_consistent : Consistent (log e34) :=
+  e34_unchanged.consistent
 
-/-- E34: once 7 is settled, both writes stamped 7 hold there. -/
-theorem e34_both_hold {acked seen : History} (reads : Timeline.Reads (log e34) acked seen 7)
-    (all : ∀ w, log e34 w → w.rev ≤ 7 → seen w) :
+/-- E34: both writes stamped 7 hold in the view at 7. -/
+theorem e34_both_hold {seen : History} (view : View (log e34) seen 7) :
     (snapshot seen 7).In (members eng) alice ∧ (snapshot seen 7).In (members eng) bob := by
-  rw [settled_reads reads all]
+  rw [view.snapshot_eq]
   have holds : ∀ s, (∀ m, s ≠ .set m) → (⟨7, [.add (members eng, s)]⟩ : Write) ∈ e34 →
       (snapshot (log e34) 7).In (members eng) s := by
     intro s plain mem
@@ -1612,7 +1423,7 @@ theorem e34_both_hold {acked seen : History} (reads : Timeline.Reads (log e34) a
   exact ⟨holds alice (by simp [alice]) (by simp [e34, aliceMember]),
     holds bob (by simp [bob]) (by simp [e34, bobMember])⟩
 
-/-! ## E37: a fact that relies on a write still under way -/
+/-! ## E37: a fact stored before its relation -/
 
 def teamVersion : Write := ⟨5, [.version "team" (record 5 (nsRules "team"))]⟩
 
@@ -1634,60 +1445,46 @@ theorem e37_declared (r : Nat) (late : 5 ≤ r) : Declared (log e37) r (members 
   simp [e37] at hy
   rcases hy with rfl | rfl <;> simp [teamVersion, aliceAdded] at my ⊢
 
-theorem e37_accepted : Accepted (log e37) := by
-  refine ⟨e37_oneVersion, oneChange_log fun x hx y hy f a r => ?_, ?_, ?_⟩
-  · simp [e37] at hx hy
-    rcases hx with rfl | rfl <;> rcases hy with rfl | rfl <;>
-      simp [teamVersion, aliceAdded] at a r
-  · refine epochs_of_versions fun v ⟨⟨ns, id⟩, q⟩ rels x p ⟨y, hy, hv, m⟩ gives => ?_
-    subst hv
-    simp [log, e37] at hy
-    rcases hy with rfl | rfl <;> simp [teamVersion, aliceAdded] at m
-    obtain ⟨rfl, rfl⟩ := m
-    obtain ⟨k, rfl⟩ := record_eq gives
-    obtain rfl : q = "member" := by
-      simp only [nsRules, rules] at k
-      split at k <;> simp_all
-    refine ⟨Nat.le_refl _, fun r' lo _ => e37_declared r' lo, fun j j' => ?_⟩
-    rintro ⟨_, v, rels, _, ⟨⟨z, hz, rfl, mz⟩, early, _⟩, _⟩
-    simp [log, e37] at hz
-    rcases hz with rfl | rfl <;> simp [teamVersion, aliceAdded] at mz early
-    omega
-  · rintro w f n ⟨x, hx, rfl, m⟩ refers
-    simp [log, e37] at hx
-    rcases hx with rfl | rfl <;> simp [teamVersion, aliceAdded] at m
-    subst m
-    rcases refers with rfl | k
-    · exact e37_declared 7 (by omega)
-    · cases k
+theorem e37_consistent : Consistent (log e37) := by
+  refine ⟨e37_oneVersion, ?_⟩
+  refine epochs_of_versions fun v ⟨⟨ns, id⟩, q⟩ rels x p ⟨y, hy, hv, m⟩ gives => ?_
+  subst hv
+  simp [log, e37] at hy
+  rcases hy with rfl | rfl <;> simp [teamVersion, aliceAdded] at m
+  obtain ⟨rfl, rfl⟩ := m
+  obtain ⟨k, rfl⟩ := record_eq gives
+  obtain rfl : q = "member" := by
+    simp only [nsRules, rules] at k
+    split at k <;> simp_all
+  refine ⟨Nat.le_refl _, fun r' lo _ => e37_declared r' lo, fun j j' => ?_⟩
+  rintro ⟨_, v, rels, _, ⟨⟨z, hz, rfl, mz⟩, early, _⟩, _⟩
+  simp [log, e37] at hz
+  rcases hz with rfl | rfl <;> simp [teamVersion, aliceAdded] at mz early
+  omega
 
-/-- E37: a check at 7 finds alice a member, though the version at 5 wasn't
-acknowledged before the fact was written. -/
-theorem e37_acknowledged_fact_is_found {acked seen : History} (reads : Timeline.Reads (log e37) acked seen 7)
-    (ack : acked aliceAdded) : (snapshot seen 7).In (members eng) alice := by
-  have found : (snapshot seen 7).facts (members eng) alice := by
-    refine acknowledged_fact_counts (f := aliceMember) e37_accepted reads ack (by decide)
-      (.head _) (fun r lo hi => ?_) fun _ r _ lo hi => ?_
-    · change 7 < r at lo
-      omega
-    · change 7 < r at lo
-      omega
-  obtain ⟨w, passes⟩ := found
-  have counted : (snapshot seen 7).Counted (members eng) alice := counted_iff.2 ⟨w, passes⟩
-  obtain ⟨e, hr⟩ := Option.isSome_iff_exists.1 counted.1
-  obtain ⟨_, rels, _, ⟨⟨x, hx, _, m⟩, _⟩, gives⟩ := declares_of_rule hr
-  have k := reads.stored x hx
-  simp [log, e37] at k
-  rcases k with rfl | rfl <;> simp [teamVersion, aliceAdded] at m
-  rw [m.2] at gives
-  obtain ⟨rfl, _⟩ : Rewrite.this = e ∧ _ := by
-    obtain ⟨k, p⟩ := record_eq gives
-    exact ⟨Option.some.inj k, p⟩
-  exact in_of_holds hr (.fact counted)
+/-- E37: a check at 7 finds alice a member. -/
+theorem e37_fact_is_found {seen : History} (view : View (log e37) seen 7) :
+    (snapshot seen 7).In (members eng) alice := by
+  rw [view.snapshot_eq]
+  have found : (snapshot (log e37) 7).facts (members eng) alice := by
+    refine written_fact_counts (f := aliceMember) (x := aliceAdded) e37_consistent
+      (by simp [log, e37]) (by decide) (.head _) (fun r lo _ ⟨x, hx, _, m⟩ => ?_)
+      fun n refers r lo _ => ?_
+    · simp [log, e37] at hx
+      rcases hx with rfl | rfl <;> simp [teamVersion, aliceAdded] at m
+    · rcases refers with rfl | k
+      · exact e37_declared r (Nat.le_trans (by decide) lo)
+      · cases k
+  have rule : (snapshot (log e37) 7).rule (members eng) = some .this := by
+    refine (rule_of_holding (v := 5) (rels := record 5 (nsRules "team")) e37_oneVersion
+      (holding_log (x := teamVersion) (by simp [e37]) (.head _) (by decide)
+        fun y hy rels' my _ => ?_)).trans (record_fst _ _ _)
+    simp [e37] at hy
+    rcases hy with rfl | rfl <;> simp [teamVersion, aliceAdded] at my ⊢
+  exact in_of_holds rule (.fact (counted_iff.2 found))
 
-/-- Without P5's clause on versions, a check could read the acknowledged fact,
-miss the version, and leave alice out. -/
-theorem e37_without_the_clause_she_is_missed :
+/-- Without A1: a view at 7 that lacks the version at 5 leaves alice out. -/
+theorem e37_without_A1 :
     ∃ seen : History, (∀ w, seen w → log e37 w) ∧ seen aliceAdded ∧
       (snapshot seen 7).Out (members eng) alice := by
   refine ⟨log [aliceAdded], fun w k => ?_, by simp [log], fun ⟨e, hr, _⟩ => ?_⟩
@@ -1697,5 +1494,123 @@ theorem e37_without_the_clause_she_is_missed :
     simp [log] at hx
     subst hx
     simp [aliceAdded] at m
+
+/-! ## Writes that overlap -/
+
+def addedAndRetired : List Write :=
+  [genesis, ⟨7, [.add aliceMember]⟩, ⟨7, [.retire aliceMember]⟩]
+
+theorem addedAndRetired_unchanged : Unchanged addedAndRetired := unchanged_cons (by simp)
+
+/-- One write adds a fact and another at the same revision retires it: the fact is
+retired, at that revision and after. -/
+theorem retired_at_its_revision_never_counts (R : Nat) :
+    (snapshot (log addedAndRetired) R).Out (members eng) alice := by
+  refine out_unbound (fun e hr => ?_) fun u ⟨w, ⟨⟨x, hx, ex, m⟩, le, kept⟩, _⟩ => ?_
+  · exact (Option.some.inj (addedAndRetired_unchanged.rules_of_rule (fun _ k => k) hr)).symm
+  · simp [log, addedAndRetired] at hx
+    rcases hx with rfl | rfl | rfl <;> simp [genesis] at m ex
+    subst ex
+    exact (kept 7 (Nat.le_refl _) le).1
+      (m ▸ stored_log (x := ⟨7, [.retire aliceMember]⟩) (by simp [addedAndRetired]) (.head _))
+
+/-- The order writes are stored in changes nothing. -/
+theorem stored_order_changes_nothing {W V : List Write} (order : W.Perm V) (R : Nat) :
+    snapshot (log W) R = snapshot (log V) R := by
+  have : log W = log V := funext fun _ => propext order.mem_iff
+  rw [this]
+
+def olderStoredLater : List Write :=
+  [genesis, ⟨50, [.add bobMember]⟩, ⟨100, [.add bobMember]⟩, ⟨95, [.retire bobMember]⟩]
+
+theorem olderStoredLater_unchanged : Unchanged olderStoredLater := unchanged_cons (by simp)
+
+/-- A write stamped 100 adds bob again, and is stored before one stamped 95 that
+retires him. He isn't a member at 95, and is at 100. -/
+theorem older_write_stored_later :
+    (snapshot (log olderStoredLater) 95).Out (members eng) bob ∧
+      (snapshot (log olderStoredLater) 100).In (members eng) bob := by
+  have this_ : ∀ R e, (snapshot (log olderStoredLater) R).rule (members eng) = some e → e = .this :=
+    fun R e hr =>
+      (Option.some.inj (olderStoredLater_unchanged.rules_of_rule (fun _ k => k) hr)).symm
+  constructor
+  · refine out_unbound (this_ 95) fun u ⟨w, ⟨⟨x, hx, ex, m⟩, le, kept⟩, _⟩ => ?_
+    simp [log, olderStoredLater] at hx
+    rcases hx with rfl | rfl | rfl | rfl <;> simp [genesis] at m ex
+    all_goals subst ex
+    all_goals first | omega | skip
+    exact (kept 95 (by omega) (Nat.le_refl _)).1
+      (m ▸ stored_log (x := ⟨95, [.retire bobMember]⟩) (by simp [olderStoredLater]) (.head _))
+  · refine in_of_holds (e := .this)
+      (olderStoredLater_unchanged.rule (n := members eng) team_version 100)
+      (.fact (counted_iff.2 ?_))
+    refine facts_log (f := bobMember) olderStoredLater_unchanged.epochs
+      (x := ⟨100, [.add bobMember]⟩) (by simp [olderStoredLater]) (.head _) (Nat.le_refl _)
+      (fun y hy m => ?_) (fun y hy m => ?_) fun n refers r _ _ => ?_
+    · simp [olderStoredLater] at hy
+      rcases hy with rfl | rfl | rfl | rfl <;> simp [genesis] at m ⊢
+    · simp [olderStoredLater] at hy
+      rcases hy with rfl | rfl | rfl | rfl <;> simp [genesis] at m ⊢
+    · rcases refers with rfl | k
+      · exact olderStoredLater_unchanged.declared team_version rfl r
+      · cases k
+
+/-! ## A relation retired before the fact's revision -/
+
+/-- `team:eng#member@alice` is stamped 25, after `member` was retired at 20 by a
+write that overlapped. -/
+def writtenWhileRetired : List Write :=
+  [genesis, ⟨25, [.add aliceMember]⟩, gone "team", back "team"]
+
+theorem writtenWhileRetired_recreated : Recreated "team" writtenWhileRetired := by
+  refine ⟨team_version, by simp [writtenWhileRetired], by simp [writtenWhileRetired],
+    by simp [writtenWhileRetired], fun x hx ns rels m => ?_⟩
+  simp [writtenWhileRetired] at hx
+  rcases hx with rfl | rfl | rfl | rfl <;> simp at m ⊢
+
+/-- Such a fact counts at no revision, the later `member`'s included. -/
+theorem retired_before_written_never_counts (R : Nat) :
+    (snapshot (log writtenWhileRetired) R).Out (members eng) alice := by
+  refine out_unbound (fun e hr => ?_) fun u ⟨w, c⟩ => ?_
+  · exact (Option.some.inj (writtenWhileRetired_recreated.rules_of_rule hr)).symm
+  obtain ⟨x, hx, rfl, m⟩ := c.1.1
+  simp [log, writtenWhileRetired] at hx
+  rcases hx with rfl | rfl | rfl | rfl <;>
+    simp [genesis, gone, back, Change.retireNamespace] at m
+  exact written_while_retired_never_counts (.inl rfl)
+    (writtenWhileRetired_recreated.not_declared team_version rfl (by decide) (by decide))
+    ((counts_iff_epoch_test writtenWhileRetired_recreated.epochs).2 c)
+
+/-- `team:eng#member@alice` is stamped 31, after another `member` was introduced
+at 30. What Write judged it by is not part of the view. -/
+def writtenAfterReplaced : List Write :=
+  [genesis, gone "team", back "team", ⟨31, [.add aliceMember]⟩]
+
+theorem writtenAfterReplaced_recreated : Recreated "team" writtenAfterReplaced := by
+  refine ⟨team_version, by simp [writtenAfterReplaced], by simp [writtenAfterReplaced],
+    by simp [writtenAfterReplaced], fun x hx ns rels m => ?_⟩
+  simp [writtenAfterReplaced] at hx
+  rcases hx with rfl | rfl | rfl | rfl <;> simp at m ⊢
+
+/-- Such a fact refers to the later `member`, and counts. -/
+theorem replaced_before_written_counts_for_the_later :
+    (snapshot (log writtenAfterReplaced) 35).In (members eng) alice ∧
+      Epoch (log writtenAfterReplaced) 31 (members eng) 30 := by
+  refine ⟨in_of_holds (e := .this) (writtenAfterReplaced_recreated.rule team_version 35)
+    (.fact (counted_iff.2 ?_)), writtenAfterReplaced_recreated.epochs _ _ _
+      ⟨30, _, .this, writtenAfterReplaced_recreated.holding_back (by omega), rfl⟩⟩
+  refine facts_log (f := aliceMember) writtenAfterReplaced_recreated.epochs
+    (x := ⟨31, [.add aliceMember]⟩) (by simp [writtenAfterReplaced]) (.head _) (by decide)
+    (fun y hy m => ?_) (fun y hy m => ?_) fun n refers r lo _ => ?_
+  · simp [writtenAfterReplaced] at hy
+    rcases hy with rfl | rfl | rfl | rfl <;>
+      simp [genesis, gone, back, Change.retireNamespace] at m
+  · simp [writtenAfterReplaced] at hy
+    rcases hy with rfl | rfl | rfl | rfl <;>
+      simp [genesis, gone, back, Change.retireNamespace] at m ⊢
+  · rcases refers with rfl | k
+    · exact writtenAfterReplaced_recreated.declared team_version rfl
+        fun _ => .inr (Nat.le_trans (by decide) lo)
+    · cases k
 
 end SungmaCheck.TimelineCases

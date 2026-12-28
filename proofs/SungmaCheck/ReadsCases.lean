@@ -79,21 +79,22 @@ theorem e23_failed_read_that_does_not_matter :
 
 /-- E23: so Check answers. -/
 theorem e23_answered {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
-    (accepts : c.question.Accepts c.latest) (limit : ¬ c.limited) (recorded : c.recorded)
+    {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded)
     (set : c.question.set = viewers file) :
     (c.got = failing editorOrOwner "editor" e23 → c.question.subject = alice →
-      c.result = .member c.latest) ∧
+      c.result = .member R) ∧
     (c.got = failing editorAndOwner "editor" e23 → c.question.subject = bob →
-      c.result = .notMember c.latest) ∧
+      c.result = .notMember R) ∧
     (c.got = failing editorNotBanned "editor" e23 → c.question.subject = alice →
-      c.result = .notMember c.latest) := by
+      c.result = .notMember R) := by
   obtain ⟨union, inter, excl⟩ := e23_failed_read_that_does_not_matter
   refine ⟨fun got subject =>
-      decided_in_answers_member meets.complete meets.decides hc accepts limit recorded ?_,
+      decided_in_answers_member meets.complete meets.decides hc at_ accepts limit recorded ?_,
     fun got subject =>
-      decided_out_answers_not_member meets.sound meets.decides hc accepts limit recorded ?_,
+      decided_out_answers_not_member meets.sound meets.decides hc at_ accepts limit recorded ?_,
     fun got subject =>
-      decided_out_answers_not_member meets.sound meets.decides hc accepts limit recorded ?_⟩ <;>
+      decided_out_answers_not_member meets.sound meets.decides hc at_ accepts limit recorded ?_⟩ <;>
   rw [got, set, subject] <;> assumption
 
 def ownerNotBanned : Rewrite := .excl (.computed "owner") right
@@ -191,11 +192,12 @@ theorem e35_in_every_completion_but_undecided :
 give an error that says to retry, and nothing else. -/
 theorem e35_member_or_retry {c : Call} (failed : c.failedRead) (got : c.got = noSuchParent)
     (set : c.question.set = viewers file) (subject : c.question.subject = alice)
-    (accepts : c.question.Accepts c.latest) (limit : ¬ c.limited) (recorded : c.recorded) :
-    Meets (· = c) ↔ c.result = .member c.latest ∧ c.Cites ∨ c.result = .error true := by
+    {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded) :
+    Meets (· = c) ↔ c.result = .member R ∧ c.Cites ∨ c.result = .error true := by
   obtain ⟨isIn, undecided⟩ := e35_in_every_completion_but_undecided
   rw [← got, ← set, ← subject] at isIn undecided
-  exact member_or_retry isIn undecided failed accepts limit recorded
+  exact member_or_retry isIn undecided failed at_ accepts limit recorded
 
 def editorOrOwnerNotEditor : Rewrite :=
   .union (.computed "editor") (.excl (.computed "owner") (.computed "editor"))
@@ -339,19 +341,19 @@ theorem e38_gets_error {calls : Call → Prop} (g2 : Complete calls) (g3 : Groun
 theorem e15_undecided : ¬ (Reads.of (doc e15)).Decides (viewers file) alice :=
   fun h => ((doc e15).decides_of _ _).1 h e15_contradictory.1
 
-/-- E20: a token ahead of the latest revision gets an error that says to
-retry. -/
+/-- E20: a floor ahead of the latest the store reports gets an error that says to
+retry, never a verdict at an older revision. -/
 theorem e20_says_retry {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
-    {z : Nat} (token : c.question.token = some z) (ahead : c.latest < z) :
+    {z : Nat} (floor : c.question.floor = some z) (ahead : ∀ R, c.revision = some R → R < z) :
     c.result = .error true :=
   token_ahead_says_retry meets.latest meets.saysWhenToRetry hc
-    fun accepts => Nat.not_le_of_lt ahead (accepts z token)
+    fun ⟨R, at_, accepts⟩ => Nat.not_le_of_lt (ahead R at_) (accepts z floor)
 
 /-- E25: a limit passed gets an error, and with no failed read one that says not
 to retry. -/
 theorem e25_limit_passed {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
     (limited : c.limited) : ∃ retry, c.result = .error retry ∧
-      (¬ c.failedRead → c.question.Accepts c.latest → c.recorded → retry = false) := by
+      (¬ c.failedRead → c.Accepts → c.recorded → retry = false) := by
   obtain ⟨retry, h⟩ := limit_gets_error meets.noGuesses hc limited
   exact ⟨retry, h, fun reads accepts recorded =>
     lasting_error_says_no_retry meets.saysWhenToRetry hc reads accepts recorded h⟩
@@ -361,9 +363,15 @@ whatever order each was evaluated, the verdict is the same one. -/
 theorem e25_same_verdict {calls : Call → Prop} (meets : Meets calls) {c₁ c₂ : Call}
     (h₁ : calls c₁) (h₂ : calls c₂) (question : c₁.question = c₂.question)
     (reads : c₁.reads = c₂.reads) {R : Nat} (a₁ : c₁.result.AnswersAt R)
-    (a₂ : c₂.result.AnswersAt R) : c₁.result = c₂.result :=
-  repeatable (S := fun _ => c₂.reads) meets.sound meets.complete h₁ h₂ (by rw [question])
-    (by rw [question]) reads rfl a₁ a₂
+    (a₂ : c₂.result.AnswersAt R) : c₁.result = c₂.result := by
+  have one : OneView (fun c => c = c₁ ∨ c = c₂) fun _ => c₂.reads := by
+    rintro c (rfl | rfl) _ _
+    · exact reads
+    · rfl
+  refine repeatable one (fun c h => meets.sound c ?_) (fun c h => meets.complete c ?_)
+    (fun c h => meets.latest c ?_) (.inl rfl) (.inr rfl) (by rw [question]) (by rw [question])
+    a₁ a₂
+  all_goals rcases h with rfl | rfl <;> assumption
 
 /-- E27: with the event store down, the caller gets an error that says to
 retry. -/
