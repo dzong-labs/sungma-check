@@ -193,7 +193,7 @@ What Check doesn't stop:
 - **A stolen token,** until it expires.
 - **A caller that ignores the answer,** or takes an error for a yes. The caller guards its own resource.
 - **A right given to the wrong caller.** Check goes by the facts, and Write decides who may write them.
-- **Many requests at once.** G17 bounds each one. Limiting how many a caller sends is the deployment's part.
+- **Many requests at once.** G17 bounds each one. How many a caller may send is for the endpoint to limit, and is an open question.
 - **Learning from how long an answer takes.**
 
 ## Proofs and tests
@@ -394,3 +394,4 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Asking about somebody who isn't there.** A job that runs at night has no token of bob's, so it can't ask about him (G16). It may need a separate operation, with a right of its own.
 - **Several questions at once.** A check of many questions at one `R` would let a caller guard one piece of work with answers that agree.
 - **How long `Δ` is.** Shorter means that a removal counts sooner, and that the store is asked more often.
+- **How many requests a caller may send.** A limit is a guarantee of the endpoint, and depends on the protocol it speaks: how a caller is told to slow down, and what counts as one caller before its token is known.
