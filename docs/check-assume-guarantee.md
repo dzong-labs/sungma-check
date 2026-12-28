@@ -64,7 +64,7 @@ G3. **Grounded.** Check reaches a member verdict from at least one fact, its gro
 G4. **Never before the floor.** A verdict is at an `R` the store has reported as its latest, and names it.
 - With a floor `z`, `R` is at or after `z`, and takes in every write acknowledged more than `Δ` before the check started. `Δ` is a length of time that the deployment sets. A caller who needs a newer write taken into account sends that write's token. Rests on A5 and A9.
 - With no floor, `R` is at or after the latest the store reports when asked once the check has started, so the verdict takes in every write acknowledged before that. Rests on A5.
-- When `z` is ahead of the latest the store reports, Check gives an error, before it evaluates anything, the right to ask included (G12).
+- When `z` is ahead of the latest the store reports, Check gives an error, before it evaluates anything, whether the caller may ask included (G12).
 
 So Check asks the store for its latest only when there is no floor, when the floor is ahead of the newest revision it knows of, or when it last asked more than `Δ` ago or never has. The age counts from before the store was asked, not from when the answer came. Hearing of a revision in any other way doesn't make the age start again. If the store can't be asked, Check gives an error that says to retry, before it evaluates anything. So when the store is down, Check is down: it never answers from what it remembers.
 
@@ -84,13 +84,13 @@ Rests on A4.
 
 G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Only a caller who may ask about it gets that far (G12). Rests on no assumption.
 
-G12. **Asks first.** The endpoint evaluates a question only for a caller who may ask it. Whether they may is a question of its own, evaluated without asking again: for a question about `N:o#r`, whether the caller is in the closure of `sungma.relation:N/r#reader`. So the right is given for one relation at a time, and there is none to ask about everything by calling Check at all.
-- `R` is chosen first, by the floor (G4). Both are then evaluated at it, from one view, so nobody gets a verdict at or after the revision that retired their right to ask. A right whose loss was acknowledged more than `Δ` before the check started is gone, whatever floor the caller sends (G4).
-- A right to ask is a right to ask about one relation, not about a name. It doesn't pass from a retired relation to a later one of the same name, so `N/r` stands for the relation of that name live at `R`, told apart by its epoch. When none is live, nobody has the right.
+G12. **Asks first.** The endpoint evaluates a question only for a caller who may ask it. Whether they may is a question of its own, evaluated without asking again: for a question about `N:o#r`, whether the caller is in the closure of `sungma.relation:N/r#reader`. So a caller is made a reader of one relation at a time, and no membership lets it ask about everything.
+- `R` is chosen first, by the floor (G4). Both are then evaluated at it, from one view, so nobody gets a verdict at or after the revision that ended their membership in `reader`. When the write that ended it was acknowledged more than `Δ` before the check started, the caller is refused, whatever floor it sends (G4).
+- A reader is a reader of one relation, not of a name. The membership doesn't pass from a retired relation to a later one of the same name, so `N/r` stands for the relation of that name live at `R`, told apart by its epoch. When none is live, it has no readers.
 - Only member lets the caller through. Not member and an error both refuse, and the refusal is the same for both and whether or not the names exist.
 - A question that breaks the grammar or a length limit is refused before that, and the caller may be told why. A name with no live relation isn't a fault of that kind.
 
-Rests on A1, on A5 and A9 for how soon a lost right is gone, and on A6 for who the caller is.
+Rests on A1, on A5 and A9 for how soon a former reader is refused, and on A6 for who the caller is.
 
 G14. **Says when to retry.** An error says to retry exactly when a read failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
@@ -172,8 +172,8 @@ What somebody might try against Check, and which statement stops it. When in dou
 | --- | --- |
 | Call Check without being known to it | G15 |
 | Claim to be another service, or use a token held for somebody else as one's own | G15, A6 |
-| Ask about a relation one has no right to | G12 |
-| Keep asking after losing the right | G12: the right is evaluated for every question, and its loss counts within `Δ` |
+| Ask about a relation without being one of its readers | G12 |
+| Keep asking after being taken out of `reader` | G12: membership is evaluated for every question, and its end counts within `Δ` |
 | Ask about somebody who never came to the caller | G16 |
 | Reach a set one may not ask about, by pointing a fact of one's own at it | G16: only for somebody whose token one holds |
 | Learn which names exist, or why somebody isn't a member | G11, and the one refusal of G12 |
@@ -192,7 +192,7 @@ What Check doesn't stop:
 
 - **A stolen token,** until it expires.
 - **A caller that ignores the answer,** or takes an error for a yes. The caller guards its own resource.
-- **A right given to the wrong caller.** Check goes by the facts, and Write decides who may write them.
+- **The wrong caller made a reader.** Check goes by the facts, and Write decides who may write them.
 - **Many requests at once.** G17 bounds each one. How many a caller may send is for the endpoint to limit, and is an open question.
 - **A token put where a name or an id belongs.** When it fits the grammar, it is recorded as part of the question.
 - **Learning from how long an answer takes.**
@@ -272,7 +272,7 @@ E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and
 
 E41. **No caller token.** The request is refused, and nothing is evaluated. The same for one that has expired, one meant for another service, and one signed by another issuer. A header that names a caller changes nothing. Each has an event with its address and what was wrong. The expired one names the identity in it, since the issuer signed it, and the one signed by another issuer doesn't. A million at once are partly counted, and verdicts go on being recorded. Tests G15, G10.
 
-E42. **A right for one relation.** The billing service is in `sungma.relation:invoice/viewer#reader` and in no other. It gets answers about `invoice:7#viewer`, and is refused on `invoice:7#payer` and `file:x#viewer`. Tests G12.
+E42. **A reader of one relation.** The billing service is in `sungma.relation:invoice/viewer#reader` and in no other. It gets answers about `invoice:7#viewer`, and is refused on `invoice:7#payer` and `file:x#viewer`. Tests G12.
 
 E45. **Somebody else's token as one's own.** The billing service holds bob's token, and sends it both as the caller token and as the subject token. It is refused: the token shows that it was issued to billing for bob, so it isn't bob who is calling. The event names both, bob and billing, or it would look as if bob had tried. Tests G15, G10.
 
@@ -282,11 +282,11 @@ E47. **A refused request.** The billing service asks about one relation after an
 
 E43. **A name instead of a token.** A caller that may ask about `file:x#viewer` names bob and sends no token of his. It is refused, whether or not bob is a member. Tests G16.
 
-E44. **A way round the right.** The billing service may not ask about `team:payroll#member`. It writes `file:mine#viewer@team:payroll#member`, and asks about `file:mine#viewer`, which it may. It can ask only about people whose tokens it holds, so it can't go through a list of names. Tests G16.
+E44. **A way round `reader`.** The billing service may not ask about `team:payroll#member`. It writes `file:mine#viewer@team:payroll#member`, and asks about `file:mine#viewer`, which it may. It can ask only about people whose tokens it holds, so it can't go through a list of names. Tests G16.
 
 E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
-E31. **A right to ask, lost.** Mallory's service may ask about `file:x#viewer` until 101, when that right is retired. At 102 bob is added. If its right were evaluated at 100 and the question at 102, it would learn something written after it lost the right. Both are evaluated at one `R` from one view, so it is answered at 100 or refused. Tests G12.
+E31. **No longer a reader.** Mallory's service is in `sungma.relation:file/viewer#reader` until 101, when that fact is retired. At 102 bob is added. If its membership were evaluated at 100 and the question at 102, it would learn something written after it stopped being a reader. Both are evaluated at one `R` from one view, so it is answered at 100 or refused. Tests G12.
 
 E33. **A write that is stored late.** One write removes bob from `team:eng#member`. It is stamped 5 and stalls on its way to the store. Another, stamped 7, is stored first. No check reads at 7 until the first write is stored too. One that did would answer that bob is a member, and a second check at 7, after the first write was stored, that he isn't. Tests G1, G2, G5, A1.
 
@@ -387,12 +387,12 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Facts under a relation that stops reading `this` (E32).** A namespace edit can hide them and a later one bring them back, without anyone writing a fact. A relation that starts to read `this` again could count as another relation.
 - **How other services evaluate.** Write, Read and the endpoint itself guard their work with questions on Sungma's own relations, which no caller may ask about through the endpoint. They need a way to evaluate without it, such as a library or a private route.
 - **Guarding a read of the past.** Sungma's authorization spec authorizes a read at the snapshot it reads. The proposal is to authorize at the latest, so someone who has lost access can't read history.
-- **An event for the right to ask.** Whether evaluating it leaves an event of its own, apart from the one for the question or the refusal.
+- **An event for whether the caller may ask.** Whether evaluating that leaves an event of its own, apart from the one for the question or the refusal.
 - **How a token shows whether it is the caller's own.** In the standard form of a JWT access token (RFC 9068), `client_id` names the client a token was issued to, and `sub` names the client itself when nobody else is involved. A caller token would then be one where both name the same client. That depends on what the issuer puts in them.
-- **When the right to ask can't be settled.** A failed read while evaluating the right refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. The same happens to a right granted after `R`. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same.
+- **When it can't be settled whether the caller may ask.** A failed read while evaluating it refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. The same happens to a caller made a reader after `R`. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same.
 - **Looking up names for `not_defined`.** Finding out whether Sungma has a record of a name can take a read that the verdict didn't need. What the event says when that read fails, and whether a record made after `R` counts, aren't settled.
 - **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation Check evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
-- **Asking about somebody who isn't there.** A job that runs at night has no token of bob's, so it can't ask about him (G16). It may need a separate operation, with a right of its own.
+- **Asking about somebody who isn't there.** A job that runs at night has no token of bob's, so it can't ask about him (G16). It may need a separate operation, with readers of its own.
 - **Several questions at once.** A check of many questions at one `R` would let a caller guard one piece of work with answers that agree.
 - **How long `Δ` is.** Shorter means that a removal counts sooner, and that the store is asked more often.
 - **How many requests a caller may send.** A limit is a guarantee of the endpoint, and depends on the protocol it speaks: how a caller is told to slow down, and what counts as one caller before its token is known.
