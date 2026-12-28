@@ -66,7 +66,7 @@ FRA1. **One revision for one check.** A check creates both readers at the same `
 
 FRA2. **A reported revision.** The reader is created at a revision the store has reported as its latest, then or earlier, and never at one still to come. The same as RRA2.
 
-FRA3. **`R` is closed.** Before a reader is created at `R`, every write stamped at or before `R` is stored, in whatever order, or never will be. So the view at `R` is complete and never changes. A reader can't check this: a write that hasn't been stored looks the same as one nobody made. Trusted. It is what lets FRG1, FRG7, FRG8 and FRG9 hold for every write at or before `R`, and not only for those stored so far.
+FRA3. **`R` is closed.** Before a reader is created at `R`, every write at or before `R` that ever will be stored has been, in whatever order. None is stored later, whether it was already under way or not yet made. So the view at `R` is complete and never changes. A reader can't check this: a write that hasn't been stored looks the same as one nobody made. Trusted. It is what lets FRG1, FRG7, FRG8 and FRG9 hold for every write at or before `R`, and not only for those stored so far.
 
 What an implementation assumes about its own store belongs with the implementation, along with how that gives FRG1 to FRG11. One that keeps a cache or a copy has to show that it has every write at or before `R` that the store holds, retirements included, before it answers at `R` (FRG8).
 

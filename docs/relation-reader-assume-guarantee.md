@@ -80,7 +80,7 @@ RRA1. **One revision for one check.** A check creates both readers at the same `
 
 RRA2. **A reported revision.** Readers are created at a revision the store has reported as its latest, then or earlier, and never at one still to come.
 
-RRA3. **`R` is closed.** Before a reader is created at `R`, every write stamped at or before `R` is stored, in whatever order, or never will be. So the view at `R` is complete and never changes. A reader can't check this: a write that hasn't been stored looks the same as one nobody made. Trusted. It is what lets RRG1, RRG5, RRG6 and RRG7 hold for every write at or before `R`, and not only for those stored so far.
+RRA3. **`R` is closed.** Before a reader is created at `R`, every write at or before `R` that ever will be stored has been, in whatever order. None is stored later, whether it was already under way or not yet made. So the view at `R` is complete and never changes. A reader can't check this: a write that hasn't been stored looks the same as one nobody made. Trusted. It is what lets RRG1, RRG5, RRG6 and RRG7 hold for every write at or before `R`, and not only for those stored so far.
 
 What an implementation assumes about its own store belongs with the implementation, along with how that gives RRG1 to RRG9. One that keeps a cache or a copy has two things to show: that an entry is never used at a revision it doesn't hold at (RRE3), and that it has every write at or before `R` that the store holds before it answers at `R` (RRG6).
 
