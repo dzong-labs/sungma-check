@@ -83,7 +83,7 @@ Check can't see FRG1 to FRG5, FRG7, FRG8 or FRA3 fail. If one does, a verdict ca
 
 ## Edge cases
 
-FRE1. **The ends of a span.** A fact written at 10 and retired at 20 is stored at 10 and at 19, and not at 9 or 20. Tests FRG1.
+FRE1. **The ends of a span.** A fact written at 10 and retired at 20 is stored at 10 and at 19, and not at 9 or 20. One added and retired at 10 isn't stored at 10. Tests FRG1.
 
 FRE2. **Retired and written again.** The fact in FRE1 is written again at 30. At 35 it is given once, as written at 30. Say its relation was retired and another of the same name introduced at 25. Given as written at 10, the fact would seem to refer to the first one, and wouldn't count. Tests FRG1, FRG3.
 
