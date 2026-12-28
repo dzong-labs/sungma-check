@@ -72,7 +72,7 @@ WA4. **Something keeps running.** The database answers in the end, clocks go on,
 | RRG9, finitely many relations | P1 |
 | FRA3 and RRA3, `R` is closed | P6 |
 | FRG7 and RRG5, one view | P4, P6 |
-| A5 of Check, the latest catches up | P7 |
+| A5 of Check, the latest covers what is acknowledged | P5, P7, WA3 |
 
 The rest of each reader's contract is the reader's own work.
 

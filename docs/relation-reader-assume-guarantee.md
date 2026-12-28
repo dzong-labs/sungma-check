@@ -76,9 +76,9 @@ RRG9. **Ends.** Every read gives an answer or an error in bounded time. Only fin
 
 ## Assumptions
 
-RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for the right to ask included.
+RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for the right to ask included. An audit's right to ask is a check of its own, with its own readers.
 
-RRA2. **A reported revision.** Readers are created at a revision the store has reported as its latest, then or earlier, and never at one still to come.
+RRA2. **A reported revision.** Readers are created at or before a revision the store has reported as its latest, and never at one still to come.
 
 RRA3. **`R` is closed.** Before a reader is created at `R`, every write at or before `R` that ever will be stored has been, in whatever order. None is stored later, whether it was already under way or not yet made. So the view at `R` is complete and never changes. A reader can't check this: a write that hasn't been stored looks the same as one nobody made. Trusted. It is what lets RRG1, RRG5, RRG6 and RRG7 hold for every write at or before `R`, and not only for those stored so far.
 
