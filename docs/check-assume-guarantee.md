@@ -46,7 +46,7 @@ These symbols carry over to the Lean statements.
   A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
 - A read that fails leaves what it would have returned unknown, and so does one that returns *bad data*, an item Check can't read as what it should be. To allow for that, take the same bounds, and count an unknown answer as putting nobody in a lower bound and everybody in an upper one. The check's reads *decide* `s` when it ends up in the last lower bound, and so in, or outside the last upper bound, and so out. When every read succeeds, they decide every subject that isn't contradictory.
 - A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. Check picks the revision `R`, never before `z` (G4), reads at `R`, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
-- A *caller* is whoever sends the question to the endpoint, usually a service. It needn't be the subject.
+- A *caller* is the service that sends the question to the endpoint. A person asks through a service, and is then the subject and not the caller.
 - A *result* is a *verdict*, member or not member with the revision token of `R`, or an *error*, which says only whether to retry. An error is not a verdict, and a caller must never take one for not member.
 - An *event* holds who asked, the question, the result, `R` when one was read, the grounds of a member verdict, and the *reasons*. For an error they are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. For a verdict there is at most one, `not_defined`, when the question holds a namespace or relation name Sungma has no record of. Sungma keeps no record of resource ids and identities, so it can't say that of them. Each event has an id, the id of the Check process that made it, and that process's next number.
 - *Evaluating* a question is what most of this document is about. The endpoint comes first, and can end a request before there is a result (G12).
@@ -66,15 +66,20 @@ G4. **Never before the floor.** A verdict is at an `R` the store has reported as
 - With no floor, `R` is at or after the latest the store reports when asked once the check has started, so the verdict takes in every write acknowledged before that. Rests on A5.
 - When `z` is ahead of the latest the store reports, Check gives an error.
 
-So Check asks the store for its latest only when there is no floor, when the floor is ahead of the newest revision it knows of, or when it asked for that one more than `Δ` ago. The age counts from before the store was asked, not from when the answer came. If the store can't be asked, Check gives an error.
+So Check asks the store for its latest only when there is no floor, when the floor is ahead of the newest revision it knows of, or when it asked for that one more than `Δ` ago. The age counts from before the store was asked, not from when the answer came. If the store can't be asked, Check gives an error that says to retry, before it evaluates anything.
 
 G6. **No guesses.** Check answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of an assumption, or when its event can't be recorded. Rests on no assumption.
 
 G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A1 and A3.
 
-G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, and the event is recorded. A failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on A1.
+G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, the event is recorded, and the store told it the latest revision if it had to ask (G4). Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on A1.
 
-G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. A refused request has an event as well, which says why it was refused and who the caller was, or that the caller isn't known. What the request only claims is recorded as a claim, and cut to the size limits. If that event can't be recorded, the request is refused all the same. Rests on A4.
+G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Refusals are recorded too:
+- **From a known caller,** each has an event that says who the caller was, what it asked and why it was refused. When the question broke the grammar or a size limit, or the subject token wasn't valid, the event says only that, and holds nothing of what was sent.
+- **Without a valid caller token,** refusals are counted by cause, and an event gives the counts every so often. It holds nothing of what was sent. So nobody can fill the event store without being known, which would stop verdicts as well, since each has to be recorded.
+- If a refusal can't be recorded, the request is refused all the same.
+
+Rests on A4.
 
 G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Only a caller who may ask about it gets that far (G12). Rests on no assumption.
 
@@ -86,7 +91,7 @@ G12. **Asks first.** The endpoint evaluates a question only for a caller who may
 
 Rests on A1, on A5 and A9 for how soon a lost right is gone, and on A6 for who the caller is.
 
-G14. **Says when to retry.** An error says to retry exactly when a read failed, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
+G14. **Says when to retry.** An error says to retry exactly when a read failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
 G15. **Knows the caller.** The caller is the identity its token names, never one that the request states. A request without a valid caller token is refused before anything else in it is looked at. A caller token is one that was issued to the caller itself. One that it holds for somebody else is good only as a subject token, and is refused as a caller token. Otherwise a service could act as any person who came to it, with that person's rights, and the event would name the wrong caller. Rests on A6.
 
@@ -94,7 +99,7 @@ G16. **Knows the subject.** At the endpoint, the subject is the identity that a 
 
 G17. **Bounded work.** A request past a size limit is refused before it is evaluated, and an evaluation stops at a limit that the deployment sets and no caller can raise. Rests on no assumption.
 
-G18. **Keeps tokens to itself.** No token or key appears in a result, a refusal, an event or a log. An event names the caller and the subject by identity. Rests on no assumption.
+G18. **Keeps tokens to itself.** No key, and no token that a request presents as one, appears in a result, a refusal, an event or a log. An event names the caller and the subject by identity. Rests on no assumption.
 
 ### Derived
 
@@ -133,7 +138,7 @@ A7. **Only Write writes the facts.** Nobody else can change what the store holds
 
 A8. **Private connections.** What passes between a caller, Check and its stores can't be read or changed on the way, and each side knows it has reached the right one. Trusted.
 
-A9. **Check can measure a length of time.** Its timer doesn't run slow or stop, so it knows when `Δ` has passed. It needn't know what time it is. Trusted.
+A9. **Check can measure a length of time.** Its timer doesn't run slow, and goes on counting while the machine sleeps, so it knows when `Δ` has passed. It needn't know what time it is. Trusted.
 
 A cycle through an exclusion is not assumed away. Check gives an error when the verdict hangs on one, so G1 and G2 hold whatever the facts are.
 
@@ -175,7 +180,8 @@ What somebody might try against Check, and which statement stops it. When in dou
 | Make up a revision token | G4: ahead of the latest it gives an error, and otherwise it is only a floor. A token isn't a secret and proves nothing. |
 | Wear Check out with a costly question | G17, G7 |
 | Get member out of a failure | G6 |
-| Act without leaving a trace, or try one relation after another | G10: refused requests are recorded too |
+| Act without leaving a trace, or try one relation after another | G10: refusals are recorded too |
+| Fill the event store without a token, so that no verdict can be recorded | G10: those refusals are only counted |
 | Collect tokens from logs or events | G18 |
 | Change facts or events behind Check's back | A7 |
 | Listen in, or change an answer on the way | A8 |
@@ -261,7 +267,7 @@ E21. **No floor.** The verdict is at the latest revision the store reports once 
 
 E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and an application keeps that token with the file. He is removed at 20. A check with floor 10, by a Check process that has heard of 30, is at 30 and answers not member. Taken as exact, the token would answer member for good. Tests G4.
 
-E41. **No caller token.** The request is refused, and nothing is evaluated. The same for one that has expired, one meant for another service, and one signed by another issuer. A header that names a caller changes nothing. Tests G15.
+E41. **No caller token.** The request is refused, and nothing is evaluated. The same for one that has expired, one meant for another service, and one signed by another issuer. A header that names a caller changes nothing. A thousand such requests raise a count, and leave no event each. Tests G15, G10.
 
 E42. **A right for one relation.** The billing service is in `sungma.relation:invoice/viewer#reader` and in no other. It gets answers about `invoice:7#viewer`, and is refused on `invoice:7#payer` and `file:x#viewer`. Tests G12.
 
@@ -269,15 +275,15 @@ E45. **Somebody else's token as one's own.** The billing service holds bob's tok
 
 E46. **A Check process that stopped hearing.** It last asked the store at noon, and got 10. Bob is removed at 20. An hour later it gets a check with floor 10. More than `Δ` has passed, so it asks the store first, and answers at 20 or later: not member. If the store can't be asked, it gives an error. Tests G4, G12.
 
-E47. **A refused request.** Mallory asks about one relation after another and is refused on each. Each refusal has an event that names her and what she asked about. Tests G10.
+E47. **A refused request.** The billing service asks about one relation after another and is refused on each. Each refusal has an event that names the service and what it asked about. Tests G10.
 
 E43. **A name instead of a token.** A caller that may ask about `file:x#viewer` names bob and sends no token of his. It is refused, whether or not bob is a member. Tests G16.
 
-E44. **A way round the right.** Alice may not ask about `team:payroll#member`. She writes `file:mine#viewer@team:payroll#member`, and asks about `file:mine#viewer`, which she may. She can ask only about people whose tokens she holds, so she can't go through a list of names. Tests G16.
+E44. **A way round the right.** The billing service may not ask about `team:payroll#member`. It writes `file:mine#viewer@team:payroll#member`, and asks about `file:mine#viewer`, which it may. It can ask only about people whose tokens it holds, so it can't go through a list of names. Tests G16.
 
 E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
-E31. **A right to ask, lost.** Mallory may ask about `file:x#viewer` until 101, when that right is retired. At 102 bob is added. If her right were evaluated at 100 and the question at 102, she would learn something written after she lost the right. Both are evaluated at one `R` from one view, so she is answered at 100 or refused. Tests G12.
+E31. **A right to ask, lost.** Mallory's service may ask about `file:x#viewer` until 101, when that right is retired. At 102 bob is added. If its right were evaluated at 100 and the question at 102, it would learn something written after it lost the right. Both are evaluated at one `R` from one view, so it is answered at 100 or refused. Tests G12.
 
 E33. **A write that is stored late.** One write removes bob from `team:eng#member`. It is stamped 5 and stalls on its way to the store. Another, stamped 7, is stored first. No check reads at 7 until the first write is stored too. One that did would answer that bob is a member, and a second check at 7, after the first write was stored, that he isn't. Tests G1, G2, G5, A1.
 
@@ -379,9 +385,8 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **How other services evaluate.** Write, Read and the endpoint itself guard their work with questions on Sungma's own relations, which no caller may ask about through the endpoint. They need a way to evaluate without it, such as a library or a private route.
 - **Guarding a read of the past.** Sungma's authorization spec authorizes a read at the snapshot it reads. The proposal is to authorize at the latest, so someone who has lost access can't read history.
 - **An event for the right to ask.** Whether evaluating it leaves an event of its own, apart from the one for the question or the refusal.
-- **A flood of refused requests.** Each leaves an event, so somebody without any token can fill the event store. Those without a valid caller token could be counted together instead of one by one.
-- **How a token shows whether it is the caller's own.** Sungma's note on the two tokens doesn't tell people and services apart by their tokens, and G15 needs to know whether the caller holds a token for itself or for somebody else.
-- **When the right to ask can't be settled.** A failed read while evaluating the right refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. The same happens to a right granted after the latest revision the store reports, even if the caller's token is newer, since the right is evaluated before the token is looked at. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same. Nor is it settled what the caller gets when the latest revision itself can't be read.
+- **How a token shows whether it is the caller's own.** In the standard form of a JWT access token (RFC 9068), `client_id` names the client a token was issued to, and `sub` names the client itself when nobody else is involved. A caller token would then be one where both name the same client. That depends on what the issuer puts in them.
+- **When the right to ask can't be settled.** A failed read while evaluating the right refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. The same happens to a right granted after the latest revision the store reports, even if the caller's token is newer, since the right is evaluated before the token is looked at. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same.
 - **Looking up names for `not_defined`.** Finding out whether Sungma has a record of a name can take a read that the verdict didn't need. What the event says when that read fails, and whether a record made after `R` counts, aren't settled.
 - **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation Check evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
 - **Asking about somebody who isn't there.** A job that runs at night has no token of bob's, so it can't ask about him (G16). It may need a separate operation, with a right of its own.
