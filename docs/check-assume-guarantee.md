@@ -99,7 +99,7 @@ A1, A3 and A5 are about the store Check reads from, and A3 and A4 about the stor
 A1. **One complete view.** Every read in one check, those for G12 included, is answered from the view at that check's `R`. A read that succeeds returns exactly what the view holds:
 - **All of it.** Every write at or before `R` is in the view before a check reads at `R`, whatever order the writes were stored in, and no write is added to it later. So every check at `R` reads the same view.
 - **Whole writes.** The view holds all of a write or none of it.
-- **What a write recorded is right.** A relation's epoch is the revision that introduced it, and a fact comes with the revision its span opened at. Every relation the fact refers to was live then.
+- **What a write recorded is right.** A relation's epoch is the revision that introduced it, and a fact comes with the revision its span opened at. A fact whose relation had already been retired by then, and wasn't live again, never counts.
 - **Finite.** Only finitely many facts and live relations are in it.
 - **Names too.** Looking up a name is a read. When it finds no id, no namespace version at or before `R` uses the name.
 

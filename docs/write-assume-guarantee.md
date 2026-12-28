@@ -32,17 +32,32 @@ P1. **Valid namespaces.** Every stored namespace version is one Write accepted: 
 
 P2. **Stable names.** Where Write stores names as ids, each name has one id and each id one name, and neither is ever reassigned.
 
-P3. **Valid facts.** Every stored fact is one Write accepted. Everything it refers to was live at the revision it was written at, and its relation's constraints admitted the subject. The store has the revision it was written at, which with the epochs tells which relation of a name it refers to, and has that right. Its spans don't overlap.
+P3. **Valid facts.** Every stored fact is one Write accepted. Write judged it by the newest namespace versions it could read: everything the fact refers to was live in them, and its relation's constraints admitted the subject. A write that overlaps may have replaced one of those versions at or before the revision the fact was written at. If that retired a relation the fact names, and none of that name is live at the fact's revision, the fact never counts, since a later relation of the same name has a later epoch. The store has the revision the fact was written at, and has that right. The spans of one fact don't overlap.
 
-P4. **Whole writes.** A write takes one revision, and is stored whole at that revision or not at all. A write that starts after another was acknowledged takes a later revision. A write that touches the same fact or namespace as one already stored at its revision or later is refused, or takes a revision after it, so a write that lands late never undoes a newer one. The same goes for a fact and a version of a namespace whose relation it refers to, whichever is written second, so a retirement that lands late can't leave behind a fact checked against what it retired. One write doesn't both add and retire the same fact, or hold two versions of one namespace. Other writes that overlap may take the same revision, and the view there holds them all.
+P4. **Whole writes, ordered by revision.** A write takes one revision, and is stored whole at that revision or not at all. A write that starts after another was acknowledged takes a later revision.
+- What holds at a revision depends on the revisions of the writes, and never on the order they were stored in. So a write that is stored late never undoes one with a later revision.
+- Writes that overlap may take the same revision, and the view there holds them all. If one adds a fact and another retires it, the fact is retired. One write never does both to the same fact.
+- A version of a namespace is stored only if the one it was based on is still the newest, and only at a later revision than that one.
 
 P5. **Acknowledged means readable.** A write is acknowledged only once the latest revision the store reports has reached its own, which is then closed (P6). A check that carries its token, and reads the latest from the store, never finds the token ahead. One that keeps a copy of the latest may, until the copy catches up (E20). The waiting is done by the write, so that reads can be fast. Commit-wait gives the order in P4, and doesn't by itself give this: it waits for clocks, not for other writes to be stored.
 
-P6. **The latest is closed.** The latest revision the store reports is closed, and so is every earlier one. So the store refuses a write at or before a revision it has reported, however long ago that write was stamped, and a new write is stamped after it. Readers are created only at revisions the store has reported, or earlier ones (FRA2, RRA2). This is what they assume in FRA3 and RRA3.
+P6. **The latest is closed.** The latest revision the store reports is closed, and so is every earlier one. So Write never stores a write at or before a revision that has been reported, however long ago that write was stamped, and stamps new ones after it. Whether a write is still in time has to be a condition of the transaction that stores it: a check made any earlier can be out of date by the time the write is stored. Readers are created only at revisions the store has reported, or earlier ones (FRA2, RRA2). This is what they assume in FRA3 and RRA3.
 
 P7. **Every revision closes.** Every revision is closed in the end, a write whose writer stopped halfway included, and the latest the store reports reaches or passes that of every stored write.
 
-Writes needn't be stored in the order of their revisions. Only those that touch the same fact or namespace, or a fact and a relation it refers to, are ordered (P4).
+Writes needn't be stored in the order of their revisions. Only the versions of one namespace are, each after the one it's based on (P4).
+
+## Assumptions
+
+WA stands for Write assumption. None names a product.
+
+WA1. **The clock bounds actual time.** Actual time is between the earliest and the latest bound of every reading, on every machine that stamps writes. P4, P5 and P6 rest on it.
+
+WA2. **Conditional transactions.** The database stores all of a transaction's items or none, and only if the transaction's conditions hold at that moment, those on items kept elsewhere in it included. P4 and P6 rest on it.
+
+WA3. **Current reads.** A read that asks for it finds everything stored before the read began. P3 to P6 rest on it.
+
+WA4. **Something keeps running.** The database answers in the end, clocks go on, and there is always a process to find that a writer has stopped. Only P7 rests on it.
 
 ## What the readers and Check rest on
 
@@ -74,11 +89,15 @@ PE1. **A write that stalls.** One write is stamped 5 and stalls. Another, stampe
 
 PE2. **A writer that stops halfway.** It stamps a write 5 and crashes before storing it. 5 closes once nothing can store that write any more. Tests P6, P7.
 
-PE3. **A write given up on that is stored after all.** The write in PE2 was only slow, and reaches the store after 5 closed. The store must refuse it, or a check at 5 before and one after could differ. Tests P6.
+PE3. **A write given up on that is stored after all.** The write in PE2 was only slow, and reaches the store after 5 closed. It must not be stored, or a check at 5 before and one after could differ. The writer can't tell that it is late, so the condition in its transaction has to fail (WA2). Tests P6.
 
-PE4. **A stamp taken late.** The latest is reported as 7. A write that is stamped after that must get 8 or later. One stamped 6 before it, and not stored, is refused. Tests P6.
+PE4. **A stamp taken late.** The latest is reported as 7. A write that is stamped after that must get 8 or later. One stamped 6 before it, and not stored by then, never is. Tests P6.
 
 PE5. **A copy that is behind.** A write stamped 5 is stored, and 5 is closed. A reader at 5 reads a copy that doesn't have the write. P6 holds, and the reader must wait or give a failed read. Tests FRG8, RRG6.
+
+PE6. **A relation retired while a fact is written.** `team:eng#member@alice` is stamped 7 and judged by a version that declares `member`. Another write, stamped 6, retires `member`, and is stored first. The fact is stored at 7, where no `member` is live, and never counts. If `team` introduces `member` again at 9, the fact is still older than the new epoch. Tests P3.
+
+PE7. **An older write stored later.** Bob has been a member since 50. A write stamped 100 adds him again, and is stored before one stamped 95 that retires him. At 95 he isn't a member, and at 100 he is, the same as if they had been stored in the other order. Tests P4.
 
 ## Open questions
 
