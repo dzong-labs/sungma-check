@@ -7,7 +7,7 @@ status: evolving
 
 # FactReader assume-guarantee
 
-Check asks `FactReader` which facts are stored under one subjectset at one revision. This says what every implementation must give back, whether it reads a table, a file or a cache. The model, the symbols and P1 to P5 are those of [Check's own document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
+Check opens one snapshot at a revision, and asks its `FactReader` which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model, the symbols and P1 to P5 are those of [Check's own document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
 
 ## Model
 
@@ -17,7 +17,7 @@ A fact binds a subject to a subjectset. The facts *stored under* `n` at `R` are 
 stored(n, R)      = { (s, w) | a fact binding s to n was written at w, and its span covers R }
 ```
 
-The reader is asked three questions about one subjectset `n` at one revision `R`:
+The reader is taken from a snapshot at `R`, so `R` isn't part of any question. It is asked three, each about one subjectset `n`:
 
 ```
 subjects(n, R)    = stored(n, R)
@@ -28,7 +28,7 @@ written(n, s, R)  = w      when (s, w) ∈ stored(n, R)
 
 `written` finds one subject without listing the rest, `subjectsets` says where to look next, and `subjects` serves `(t, q)`. Spans of one fact don't overlap (P3), so a subject has at most one `w`.
 
-`stored(n, R)` is taken from the writes in the check's snapshot (FR7). Those are every write at or before `R` once `R` is settled, and until then may leave out some still under way (FR8).
+`stored(n, R)` is taken from the writes in the snapshot. Those are every write at or before `R` once `R` is settled, and until then may leave out some still under way (FR8).
 
 An error can take the place of any answer. It is a *failed read* or *bad data*, and says which.
 
@@ -48,7 +48,7 @@ FR5. **The right kind.** Each subject is given as what it is: an identity, a sub
 
 FR6. **All of it or an error.** A list is whole. If any part of it couldn't be read, or any item in it is bad data, the answer is an error and not the rest of the list. An empty list means nothing is stored. Rests on nothing.
 
-FR7. **One snapshot.** Every answer given to one check comes from the same writes, and so do `RelationReader`'s answers to it. If one answer takes a write into account, they all do. Rests on P4.
+FR7. **One snapshot.** Every answer comes from the snapshot the reader was taken from, and so do the answers of the `RelationReader` taken from it. A write is in the snapshot whole or not at all, so if one answer takes it into account, they all do. Rests on P4.
 
 FR8. **No acknowledged write missed.** The answer takes into account every write at or before `R` that was acknowledged before the check started. When `R` was settled by then, it includes every write at or before `R`. It may miss any other write still under way. Rests on P4 and P5.
 
@@ -60,7 +60,7 @@ FR11. **Ends.** Every read gives an answer or an error in bounded time. Every li
 
 ## Preconditions
 
-What Check owes the reader is the same as for `RelationReader`: RP1, one revision for one check, and RP2, a revision the store has reported. What Write owes both readers is P1 to P5.
+What Check owes the reader is the same as for `RelationReader`: RP1, one snapshot for one check, and RP2, a revision the store has reported. What Write owes both readers is P1 to P5.
 
 ## Assumptions
 
@@ -124,5 +124,4 @@ FE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20,
 
 ## Open questions
 
-- **How the two readers share a snapshot (FR7).** The same question as in `RelationReader`'s document.
 - **Very long lists.** `subjects` gives a whole list at once. If one grows too large for that, Check would need it in parts, and FR6 would have to say when a part may be used.
