@@ -7,7 +7,7 @@ status: evolving
 
 # FactReader assume-guarantee
 
-Check creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model, the symbols and P1 to P5 are those of [Check's own document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
+Check creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [Check's own document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
 
 ## Model
 
@@ -26,9 +26,9 @@ written(n, s, R)  = w      when (s, w) ∈ stored(n, R)
                     none   when there is no such w
 ```
 
-`written` finds one subject without listing the rest, `subjectsets` says where to look next, and `subjects` serves `(t, q)`. Spans of one fact don't overlap (P3), so a subject has at most one `w`.
+`written` finds one subject without listing the rest, `subjectsets` says where to look next, and `subjects` serves `(t, q)`. Spans of one fact don't overlap, so a subject has at most one `w`.
 
-`stored(n, R)` is taken from the writes the check's readers see. Those are every write at or before `R` once `R` is settled, and until then may leave out some still under way (FR8).
+`stored(n, R)` is part of the *view at `R`*: every write at or before `R`, each of them whole, and none after.
 
 An error can take the place of any answer. It is a *failed read* or *bad data*, and says which.
 
@@ -36,69 +36,72 @@ Stored isn't the same as counting. A fact in `stored(n, R)` counts when every re
 
 ## Guarantees
 
-FR1. **Exactly what is stored.** `subjects` gives `stored(n, R)`, each fact once, and no other. Rests on P2, P3 and P4.
+FRG stands for fact reader guarantee, FRA for fact reader assumption and FRE for fact reader edge case.
 
-FR2. **Three views of one set.** `subjectsets` and `written` answer from the same `stored(n, R)` as `subjects`, so they never disagree with it. Rests on nothing.
+FRG1. **Exactly what is stored.** `subjects` gives `stored(n, R)`, each fact once, and no other.
 
-FR3. **When it was written.** `w` is where the span that covers `R` opened, never later than `R`. Not when the fact was first written, if it was retired in between. Rests on P3.
+FRG2. **Three views of one set.** `subjectsets` and `written` answer from the same `stored(n, R)` as `subjects`, so they never disagree with it.
 
-FR4. **Orphaned facts too.** A fact that refers to a retired relation is given like any other. The reader leaves nothing out on the grounds that it won't count. Rests on nothing.
+FRG3. **When it was written.** `w` is where the span that covers `R` opened, never later than `R`. Not when the fact was first written, if it was retired in between.
 
-FR5. **The right kind.** Each subject is given as what it is: an identity, a subjectset or a resource member. An identity spelled `team:eng#member` is an identity. Two subjects are equal only when they are the same subject. Rests on P2 and P3.
+FRG4. **Orphaned facts too.** A fact that refers to a retired relation is given like any other. The reader leaves nothing out on the grounds that it won't count.
 
-FR6. **All of it or an error.** A list is whole. If any part of it couldn't be read, or any item in it is bad data, the answer is an error and not the rest of the list. An empty list means nothing is stored. Rests on nothing.
+FRG5. **The right kind.** Each subject is given as what it is: an identity, a subjectset or a resource member. An identity spelled `team:eng#member` is an identity. Two subjects are equal only when they are the same subject.
 
-FR7. **One snapshot.** Every answer the reader gives comes from the same writes, and so does every answer of the `RelationReader` created with it. If one answer takes a write into account, they all do. Rests on P4.
+FRG6. **All of it or an error.** A list is whole. If any part of it couldn't be read, or any item in it is bad data, the answer is an error and not the rest of the list. An empty list means nothing is stored.
 
-FR8. **No acknowledged write missed.** The answer takes into account every write at or before `R` that was acknowledged before the check started. When `R` was settled by then, it includes every write at or before `R`. It may miss any other write still under way. Rests on P4 and P5.
+FRG7. **One view.** Every answer the reader gives comes from the view at `R`, and so does every answer of the `RelationReader` created with it.
 
-FR9. **Settled answers don't change.** Checks that start once `R` is settled all get the same answer to the same question at `R`, or an error. Lists may come in another order. Follows from FR1, FR3 and FR8.
+FRG8. **Complete.** The view holds every write at or before `R`, whatever order they were stored in, and nothing is added to it later. A reader that can't tell that its view is complete gives a failed read.
 
-FR10. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a fact is bad data, and so is one that doesn't say when it was written, or says a revision later than `R`. Rests on nothing.
+FRG9. **The same every time.** The same question at the same `R` always gets the same answer, or an error, whichever reader gives it and whenever. Lists may come in another order. Follows from FRG1, FRG3 and FRG8.
 
-FR11. **Ends.** Every read gives an answer or an error in bounded time. Every list is finite. Rests on the store the implementation reads.
+FRG10. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a fact is bad data, and so is one that doesn't say when it was written, or says a revision later than `R`.
 
-## Preconditions
-
-What Check owes the reader is the same as for `RelationReader`: RP1, one revision for one check, and RP2, a revision the store has reported. What Write owes both readers is P1 to P5.
+FRG11. **Ends.** Every read gives an answer or an error in bounded time. Every list is finite.
 
 ## Assumptions
 
-What an implementation assumes about its own store belongs with the implementation, along with how that gives FR1 to FR11. One that keeps a cache or a copy has to show that it never lags behind an acknowledged write (FR8), retirements included.
+FRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for the right to ask included. The same as RRA1.
+
+FRA2. **A reported revision.** The reader is created at a revision the store has reported as its latest, then or earlier, and never at one still to come. The same as RRA2.
+
+What an implementation assumes about its own store belongs with the implementation, along with how that gives FRG1 to FRG11. One that keeps a cache or a copy has to show that it holds every write at or before `R`, retirements included, before it answers at `R` (FRG8).
 
 ## What Check rests on this
 
 | Check assumes | Given by |
 | --- | --- |
-| A1, exact reads | FR1 to FR8 |
-| A2, revisions settle | FR9, and that every write is stored in the end |
-| A3, reads end | FR11 |
-| Bad data is noticed, where P3 says it can be | FR6, FR10 |
-| G3, every ground was read | FR1, since the event cites these facts |
+| A1, one complete view | FRG1 to FRG9, and FRG11 for finite lists |
+| A3, reads end | FRG11 |
+| Bad data is noticed | FRG6, FRG10 |
+| G3, every ground was read | FRG1, since the event cites these facts |
 
-Check can't see FR1 to FR5, FR7 or FR8 fail. If one does, a verdict can be wrong with nothing to show it.
+Check can't see FRG1 to FRG5, FRG7 or FRG8 fail. If one does, a verdict can be wrong with nothing to show it.
 
 ## Edge cases
 
-FE1. **The ends of a span.** A fact written at 10 and retired at 20 is stored at 10 and at 19, and not at 9 or 20. Tests FR1.
+FRE1. **The ends of a span.** A fact written at 10 and retired at 20 is stored at 10 and at 19, and not at 9 or 20. Tests FRG1.
 
-FE2. **Retired and written again.** The fact in FE1 is written again at 30. At 35 it is given once, as written at 30. Say its relation was retired and another of the same name introduced at 25. Given as written at 10, the fact would seem to refer to the first one, and wouldn't count. Tests FR1, FR3.
+FRE2. **Retired and written again.** The fact in FRE1 is written again at 30. At 35 it is given once, as written at 30. Say its relation was retired and another of the same name introduced at 25. Given as written at 10, the fact would seem to refer to the first one, and wouldn't count. Tests FRG1, FRG3.
 
-FE3. **An orphaned fact.** `file:x#viewer@team:eng#member` is written at 12, and `team` retires `member` at 20. At 25 the fact is given, as written at 12. Check finds no live `member`, and doesn't count it. Tests FR4.
+FRE3. **An orphaned fact.** `file:x#viewer@team:eng#member` is written at 12, and `team` retires `member` at 20. At 25 the fact is given, as written at 12. Check finds no live `member`, and doesn't count it. Tests FRG4.
 
-FE4. **An orphaned fact and a later relation.** `team` introduces another `member` at 30. At 35 the fact is still given as written at 12, which is before the new epoch, so it doesn't count. The reader's part is the 12. Tests FR3, FR4.
+FRE4. **An orphaned fact and a later relation.** `team` introduces another `member` at 30. At 35 the fact is still given as written at 12, which is before the new epoch, so it doesn't count. The reader's part is the 12. Tests FRG3, FRG4.
 
-FE5. **An identity that looks like a subjectset.** `file:x#viewer` holds the identity `team:eng#member`. `subjectsets` doesn't give it, and `written` for the subjectset `team:eng#member` is none. Tests FR2, FR5.
+FRE5. **An identity that looks like a subjectset.** `file:x#viewer` holds the identity `team:eng#member`. `subjectsets` doesn't give it, and `written` for the subjectset `team:eng#member` is none. Tests FRG2, FRG5.
 
-FE6. **A long list read in pages.** Three pages are read, and the fourth fails. A failed read, not three pages. On the excluded side of a `!`, the missing page could hold the subject who is excluded. Tests FR6.
+FRE6. **A long list read in pages.** Three pages are read, and the fourth fails. A failed read, not three pages. On the excluded side of a `!`, the missing page could hold the subject who is excluded. Tests FRG6.
 
-FE7. **One bad item in a long list.** Bad data, for the whole list. Tests FR6, FR10.
+FRE7. **One bad item in a long list.** Bad data, for the whole list. Tests FRG6, FRG10.
 
-FE8. **Nothing stored.** An empty list and none, not an error. The same for a resource Sungma has never seen, and for a relation that isn't live and never had a fact. Tests FR1, FR6.
+FRE8. **Nothing stored.** An empty list and none, not an error. The same for a resource Sungma has never seen, and for a relation that isn't live and never had a fact. Tests FRG1, FRG6.
 
-FE9. **Two writes that overlap a check.** One write retires `file:x#banned@bob` and adds `file:x#viewer@bob`. A check that sees the added fact also sees the retirement. Tests FR7.
+FRE9. **One write, two facts.** One write retires `file:x#banned@bob` and adds `file:x#viewer@bob`. A check that sees the added fact also sees the retirement. Tests FRG7.
 
-FE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20, and the write is acknowledged. A check at 20 that reads a copy from before the retirement would find bob a member. Tests FR8.
+FRE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20. A check at 20 that reads a copy from before the retirement would find bob a member, so a reader over that copy gives a failed read, or waits for it to catch up. Tests FRG8.
+
+FRE11. **Writes stored out of order.** Writes stamped 5, 6 and 7 are stored in the order 7, 5, 6. After 7 and 5, a reader can answer at 5, and not yet at 6 or 7. Once 6 is stored it can answer at all three. Tests FRG8.
 
 ## Non-guarantees
 
@@ -110,7 +113,7 @@ FE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20,
 
 ## Choices
 
-### One bad item spoils its list (FR6)
+### One bad item spoils its list (FRG6)
 
 **Chosen:** the whole list is bad data.
 
@@ -124,4 +127,4 @@ FE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20,
 
 ## Open questions
 
-- **Very long lists.** `subjects` gives a whole list at once. If one grows too large for that, Check would need it in parts, and FR6 would have to say when a part may be used.
+- **Very long lists.** `subjects` gives a whole list at once. If one grows too large for that, Check would need it in parts, and FRG6 would have to say when a part may be used.

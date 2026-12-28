@@ -1,7 +1,7 @@
 ---
 title: Check assume-guarantee
 type: note
-summary: The guarantees Check owes its callers, the preconditions and assumptions each rests on, and the edge cases that test each statement.
+summary: The guarantees Check owes its callers, the assumptions each rests on, and the edge cases that test each statement.
 status: evolving
 ---
 
@@ -16,15 +16,15 @@ This says what Check must do. [The proofs](../proofs/README.md) model it in Lean
 These symbols carry over to the Lean statements.
 
 - A *revision* `R` is a position on the revision clock. Revisions are totally ordered, and writes that overlap may share one. A caller never holds a bare revision: it holds a *revision token*, which names one. The *latest* revision is the newest one the store reports, or zero before the first write. It may lag behind the newest write.
-- A revision is *settled* once every write stamped at or before it is stored where Check reads. What holds at a settled revision never changes. Below, a guarantee about a settled `R` means one that was settled before the check read anything.
-- *What a check read* is one snapshot: that of the writes at or before `R` its reads saw. It includes what a read that failed, or that Check skipped, would have returned. Each relation's epoch is the one recorded in the version the check read, so missing an earlier version doesn't change it.
+- The *view at `R`* is what the store holds at `R`: every write at or before `R`, each of them whole, and none after. It is complete before a check reads at `R`, and nothing is added to it later (A1).
+- A check reads one view, the one at its `R`. The view includes what a read that failed, or that Check skipped, would have returned.
 - A *resource* `o` is `namespace:id`, such as `file:x`. A *subjectset* `n` is a resource and a relation, `o#r`, such as `file:x#viewer`. It is a name, not a set.
 - A *subject* `s` is an identity, a subjectset, or a resource member such as `folder:specs#...`. Its kind is given, never guessed from its text: an identity may contain `:` or `#`, so `team:eng#member` could be the name of either.
 - A *namespace version* declares relations, each a name with a *rewrite*. It holds over a *span* of revisions: from the one that wrote it up to, but not including, the one that replaced it or retired the namespace.
 - A *relation* is live from the version that introduces it until a version leaves it out or its namespace is retired. Either retires the relation. A relation introduced later under the same name is another relation. Its *epoch*, the revision of the version that introduced it, tells the two apart. Every version records the epoch of each relation it declares. Retiring a namespace retires its relations, so a namespace of the same name created later has new relations. A namespace itself is only part of a resource's name.
 - A *fact* binds a subject to a subjectset. It refers to relations, not to their names: to the subjectset's relation and, when the subject is a subjectset, to that one's relation too, as they were live when it was written. An identity or a resource member refers to no relation. It holds over a span, from its write to its retirement, or to the next time it is written. A fact retired and written again holds over two spans, and so does an orphaned fact written again.
 - `rule R n` is the rewrite that the version of `n`'s namespace holding at `R` gives `n`'s relation. There is none when that relation isn't live at `R`.
-- `facts R n` is the set of subjects bound to `n` by a fact that *counts* at `R`: its span covers `R`, and every relation it refers to is live at `R`. That's so exactly when each is declared at `R` with an epoch at or before the revision the fact was written at. A fact that refers to a retired relation is an *orphaned fact*. It never counts for a later one of the same name. A check that missed the retirement, still under way, may count it for the retired one, as G13 says.
+- `facts R n` is the set of subjects bound to `n` by a fact that *counts* at `R`: its span covers `R`, and every relation it refers to is live at `R`. That's so exactly when each is declared at `R` with an epoch at or before the revision the fact was written at. A fact that refers to a retired relation is an *orphaned fact*. It never counts for a later one of the same name.
 - `C R n` is the *closure* of `n` at `R`, a set of subjects. It is empty when `n` has no rule at `R`. Otherwise it is the meaning of its rewrite at `n = o#r`:
 
   | Rewrite | Meaning |
@@ -54,31 +54,31 @@ These symbols carry over to the Lean statements.
 
 These are the same for every implementation. G1 and G2 are what Check exists for. The rest say when a verdict can be relied on and what comes back when there is none.
 
-G1. **Sound.** If Check answers member at `R`, then `s` is in the closure of `n` that follows from what the check read. When `R` is settled, that is the closure of `n` at `R`. Before then, the check may have missed a write that overlapped it (A1). Rests on P1–P4, A1 and A2.
+G1. **Sound.** If Check answers member at `R`, then `s` is in the closure of `n` at `R`. Rests on A1.
 
-G2. **Complete.** If Check answers not member at `R`, then `s` is out of the closure of `n` that follows from what the check read, which is the closure at `R` when `R` is settled, as in G1. Rests on P1–P4, A1 and A2. When `s` is contradictory, G1 and G2 allow neither verdict, so Check gives an error.
+G2. **Complete.** If Check answers not member at `R`, then `s` is out of the closure of `n` at `R`. Rests on A1. When `s` is contradictory, G1 and G2 allow neither verdict, so Check gives an error.
 
-G3. **Grounded.** Check reaches a member verdict from at least one fact, its grounds. The caller isn't given them (G11). Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so in what the check read, and so at `R` when `R` is settled, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The event cites the grounds. They needn't be the fewest facts that would. Rests on P1–P4, A1 and A2.
+G3. **Grounded.** Check reaches a member verdict from at least one fact, its grounds. The caller isn't given them (G11). Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so at `R`, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The event cites the grounds. They needn't be the fewest facts that would. Rests on A1.
 
 G4. **Latest.** A verdict is given at `R`, the latest revision the store reported when the check started, whatever `n` and `s` are, and names it. When `z` is ahead of `R`, Check gives an error. A caller that needs a verdict to take a write into account sends that write's token. Without one, `R` may be a little older than the newest write. Rests on no assumption.
 
-G6. **No guesses.** Check answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of a precondition or an assumption, or when its event can't be recorded. Rests on no assumption.
+G6. **No guesses.** Check answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of an assumption, or when its event can't be recorded. Rests on no assumption.
 
-G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A3.
+G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A1 and A3.
 
-G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of `R`, it passes no limit, and the event is recorded. A failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on P1–P4, A1 and A2.
+G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of `R`, it passes no limit, and the event is recorded. A failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on A1.
 
 G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Rests on A4.
 
 G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Only a caller who may ask about it gets that far (G12). Rests on no assumption.
 
 G12. **Asks first.** The endpoint evaluates a question only for a caller who may ask it. Whether they may is a question of its own, on Sungma's own relations, evaluated without asking again.
-- Both are evaluated at the same `R`, from one snapshot, so nobody gets a verdict once the write that retired their right to ask has been acknowledged and `R` takes it in. A retirement that overlaps the check may be missed, as in E33.
+- Both are evaluated at the same `R`, from one view, so nobody gets a verdict at or after the revision that retired their right to ask.
 - A right to ask is a right to ask about one relation, not about a name. It doesn't pass from a retired relation to a later one of the same name.
 - Only member lets the caller through. Not member and an error both refuse, and the refusal is the same for both and whether or not the names exist.
 - A question that breaks the grammar or a length limit is refused before that, and the caller may be told why. A name with no live relation isn't a fault of that kind.
 
-Rests on P1–P4, A1 and A2.
+Rests on A1.
 
 G14. **Says when to retry.** An error says to retry exactly when a read failed, `z` was ahead of `R`, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
@@ -86,33 +86,24 @@ G14. **Says when to retry.** An error says to retry exactly when a read failed, 
 
 These follow from the guarantees above, so they are proved once, and no implementation proves them again.
 
-G5. **Repeatable.** Any two verdicts on the same `n` and `s` at the same settled `R` are equal, whichever Check answers, and in whatever order or however concurrently it evaluates. One of them may be an error instead. Before `R` is settled they can differ (E33). Follows from G1 and G2 for both verdicts, since no subject is both in and out, and from A2, which keeps the closure at `R` the same for both.
+G5. **Repeatable.** Any two verdicts on the same `n` and `s` at the same `R` are equal, whichever Check answers, whenever it does, and in whatever order or however concurrently it evaluates. One of them may be an error instead. Follows from G1 and G2 for both verdicts, since no subject is both in and out, and from A1, which keeps the view at `R` the same for both.
 
-G8. **Takes a write into account.** Suppose a write at `w` has been acknowledged, and a question carries its revision token. A verdict is then given at some `R ≥ w`, from reads that saw the write: the facts the write added count, those it retired don't, and its namespace versions hold, unless a later write, up to `R`, changed them. Follows from G1, G2 and G4, and from P5. This is what a caller uses Check for after a change.
+G8. **Takes a write into account.** Suppose a question carries the revision token of a write at `w`. A verdict is then given at some `R ≥ w`, from a view that holds the write: the facts the write added count, those it retired don't, and its namespace versions hold, unless another write, up to `R`, changed them. Follows from G1, G2 and G4, and from A1. This is what a caller uses Check for after a change.
 
-G13. **Retired for good.** At a settled `R`, a fact never counts for a relation other than the ones it refers to. Once one of them is retired, nothing written under the same name later makes the fact count again, on either side of an exclusion, short of writing the fact itself again. Before `R` is settled, that holds for every check that read a version of the relation's namespace from its retirement on. A check that missed all of those, which it can only while they are unacknowledged, may still count the fact (E39). Likewise, a check that sees a fact still under way, but not the versions that retired an earlier relation of the same name and introduced the one the fact refers to, may count it for the earlier one. The stored data holds this: the revision a fact was written at, against each relation's epoch, says which relation it refers to and not only its name (P3). Follows from G1 and G2 and from when a fact counts.
-
-## Preconditions
-
-These are about what Write stores and when it acknowledges, whichever evaluator or store Check uses. They are stated once, like the guarantees. Each is *trusted* or *detectable*, as the assumptions are.
-
-P1. **Valid namespaces.** Every stored namespace version is one Write accepted: its rewrites are finite, every relation a rewrite uses on its own resource is declared, and its epochs are right. Write also refuses a cycle made only of computed relations, such as `"viewer": "owner ! viewer"`, so a cycle through an exclusion always passes through a fact. Detectable in part: a version Check can't read as a namespace is bad data, and so is one where a declared relation has no epoch or an undeclared one has one, or where an epoch is later than the version. Any other wrong epoch is trusted.
-
-P2. **Stable names.** Where Write stores names as ids, each name has one id and each id one name, and neither is ever reassigned. Trusted.
-
-P3. **Valid facts.** Every stored fact is one Write accepted. Everything it refers to was live at the revision it was written at, and its relation's constraints admitted the subject. The store has the revision it was written at, which with the epochs tells which relation of a name it refers to, and has that right. Its spans don't overlap. Detectable in part: an item Check can't read as a fact is bad data, and so is a fact that doesn't say when it was written. The rest is trusted.
-
-P4. **Whole writes.** A write takes one revision, and is stored whole at that revision or not at all. A write that starts after another was acknowledged takes a later revision. A write that touches the same fact or namespace as one already stored at its revision or later is refused, or takes a revision after it, so a write that lands late never undoes a newer one. The same goes for a fact and a version of a namespace whose relation it refers to, whichever is written second, so a retirement that lands late can't leave behind a fact checked against what it retired. One write doesn't both add and retire the same fact, or hold two versions of one namespace. Other writes that overlap may take the same revision, and a snapshot there holds them all. Trusted.
-
-P5. **Acknowledged means readable.** Write acknowledges a write only once every read at its revision or later sees it, along with the namespace versions its facts were checked against. Without those, a reader could see an acknowledged fact and not the relation it's about (E37). The waiting is done by the write, so that reads can be fast. Trusted. Commit-wait gives the order in P4, and doesn't by itself give this: it waits for clocks, not for copies of the data to catch up.
+G13. **Retired for good.** A fact never counts for a relation other than the ones it refers to. Once one of them is retired, nothing written under the same name later makes the fact count again, on either side of an exclusion, short of writing the fact itself again. The view holds what this takes: the revision a fact was written at, against each relation's epoch, says which relation it refers to and not only its name. Follows from G1, G2 and A1, and from when a fact counts.
 
 ## Assumptions
 
-A1, A2, A3 and A5 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it. Check reads through two readers, and what each must do for A1 to A3 to hold is in a document of its own: [`RelationReader`](relation-reader-assume-guarantee.md) and [`FactReader`](fact-reader-assume-guarantee.md).
+A1, A3 and A5 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product, or says how data gets into the store. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it. Check reads through two readers, and what each must do for A1 and A3 to hold is in a document of its own: [`RelationReader`](relation-reader-assume-guarantee.md) and [`FactReader`](fact-reader-assume-guarantee.md).
 
-A1. **Exact reads.** Every read in one check is made at that check's `R`, and a read that succeeds returns exactly the facts and the namespace version whose spans cover `R`. It may miss a write that hadn't been acknowledged when the check started, unless `R` was settled by then, or a fact written at or before `R` and acknowledged before the check started was checked against it (P5). It never misses an acknowledged one. All the reads of one check, those for G12 included, see a write whole or not at all: if one read misses it, they all do. Looking up a name is a read too: when it finds no id, no namespace version at or before `R` uses the name, with the same exception. Trusted.
+A1. **One complete view.** Every read in one check, those for G12 included, is answered from the view at that check's `R`. A read that succeeds returns exactly what the view holds:
+- **All of it.** Every write at or before `R` is in the view before a check reads at `R`, whatever order the writes were stored in, and no write is added to it later. So every check at `R` reads the same view.
+- **Whole writes.** The view holds all of a write or none of it.
+- **What a write recorded is right.** A relation's epoch is the revision that introduced it, and a fact comes with the revision its span opened at. Every relation the fact refers to was live then.
+- **Finite.** Only finitely many facts and live relations are in it.
+- **Names too.** Looking up a name is a read. When it finds no id, no namespace version at or before `R` uses the name.
 
-A2. **Revisions settle.** Every revision is settled in the end, and from then on what holds at it is fixed. Trusted.
+A read that can't do this fails. Trusted, except that an item Check can't read as what it should be is bad data.
 
 A3. **Reads and recording end.** Every read, and every attempt to record an event, succeeds or fails in bounded time. Trusted. Used only for G7.
 
@@ -124,27 +115,27 @@ A cycle through an exclusion is not assumed away. Check gives an error when the 
 
 | Guarantee | Rests on |
 | --- | --- |
-| G1 | P1–P4, A1, A2 |
-| G2 | P1–P4, A1, A2 |
-| G3 | P1–P4, A1, A2 |
+| G1 | A1 |
+| G2 | A1 |
+| G3 | A1 |
 | G4 | none |
-| G5 | P1–P4, A1, A2 |
+| G5 | A1 |
 | G6 | none |
-| G7 | A3 |
-| G8 | P1–P5, A1, A2 |
-| G9 | P1–P4, A1, A2 |
+| G7 | A1, A3 |
+| G8 | A1 |
+| G9 | A1 |
 | G10 | A4 |
 | G11 | none |
-| G12 | P1–P4, A1, A2 |
-| G13 | P1–P4, A1, A2 |
+| G12 | A1 |
+| G13 | A1 |
 | G14 | none |
 
 ## Proofs and tests
 
-- **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result and an event. It is proved to meet G1–G3, G6, G7, G9, G11 and its part of G14 over any store that meets A1–A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
+- **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result and an event. It is proved to meet G1–G3, G6, G7, G9, G11 and its part of G14 over any store that meets A1 and A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
 - **The rest is a small piece around the evaluator.** It takes the latest revision (G4), asks whether the caller may ask (G12), and records the event before it returns the result, or returns an error when it can't (G6, G10, G14).
-- **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed snapshots can give a verdict true at no revision.
-- **Replay** evaluates a recorded question again at its recorded `R`. If `R` wasn't settled when the check ran, replay can give another verdict (E33). It isn't a check, since a check is always at the latest revision.
+- **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed views can give a verdict true at no revision.
+- **Replay** evaluates a recorded question again at its recorded `R`. It gives the same verdict, or an error (G5). It isn't a check, since a check is always at the latest revision.
 - **Property tests** compare Check with a slow reference evaluator that follows the model step by step, on random facts and rewrites, cycles included.
 - **Kani** checks the logic that combines member, not member and error across `|`, `&` and `!`, which is small enough to cover in full.
 
@@ -198,27 +189,27 @@ E17. **The ends of a span.** A fact written at 10 and retired at 20 counts at 10
 
 E18. **A retired relation and a later one of the same name.** A fact is written at 12. Its relation is retired at 20, and another of the same name is introduced at 30. The fact counts at 15, and not at 25 or 35: it refers to the first relation. Tests G13.
 
-E29. **A subject whose relation is retired.** `file:x#viewer@team:eng#member` is written at 12. `team` retires `member` at 20 and introduces another `member` at 30, and `team:eng#member@mallory` is written at 31. At 35 the first fact is orphaned, so neither mallory nor `team:eng#member` is in `file:x#viewer`. `file:x#viewer@team:eng#member` written again at 36 closes the first span and opens another. That one refers to the second `member`, and counts. The same holds when both relations are in one namespace, and on the excluded side of a `!`, where an orphaned fact can add members. Tests G13, P3.
+E29. **A subject whose relation is retired.** `file:x#viewer@team:eng#member` is written at 12. `team` retires `member` at 20 and introduces another `member` at 30, and `team:eng#member@mallory` is written at 31. At 35 the first fact is orphaned, so neither mallory nor `team:eng#member` is in `file:x#viewer`. `file:x#viewer@team:eng#member` written again at 36 closes the first span and opens another. That one refers to the second `member`, and counts. The same holds when both relations are in one namespace, and on the excluded side of a `!`, where an orphaned fact can add members. Tests G13.
 
-E39. **A retirement still under way.** In E29, say the writes at 20, 30 and 31 are stamped but not yet acknowledged. A check at 35 may miss them all, and then it still counts the first fact, as if `member` had never been retired. If it misses only the one at 20, the version at 30 records `member`'s epoch as 30, and the fact doesn't count. Once the write at 20 or the one at 30 is acknowledged, no later check at its revision or after counts the fact as written at 12. Tests G13, A1.
+E39. **A retirement stored late.** In E29, say the writes at 20, 30 and 31 are stamped, and not yet stored. No check reads at 35 until they are. One that did would count the first fact, as if `member` had never been retired. Tests G13, A1.
 
-E30. **A parent's namespace is retired.** `file:x#parent@folder:specs#...` is written at 12, `folder` is retired at 20, and `folder` is created again at 30 with a new `viewer`. The fact counts throughout: a resource member is a resource, and refers to no relation of its namespace. At 25 it leads nowhere, because `folder` has no `viewer`. At 35 it leads to the new `viewer`, as it would to any `viewer` live then. Tests P3.
+E30. **A parent's namespace is retired.** `file:x#parent@folder:specs#...` is written at 12, `folder` is retired at 20, and `folder` is created again at 30 with a new `viewer`. The fact counts throughout: a resource member is a resource, and refers to no relation of its namespace. At 25 it leads nowhere, because `folder` has no `viewer`. At 35 it leads to the new `viewer`, as it would to any `viewer` live then. Tests G1, G2.
 
-E19. **Two moments in one check.** At 10 alice is removed from `team:eng#member`, and the write is acknowledged. At 11 `file:x#viewer@team:eng#member` is written. A check at 11 that reads the new fact but `team:eng#member` as it was at 9 answers member, and alice was never one at any revision. A1 rules it out. Had the two writes overlapped, a check could miss the first and see the second, as in E33. Tests A1.
+E19. **Two moments in one check.** At 10 alice is removed from `team:eng#member`. At 11 `file:x#viewer@team:eng#member` is written. A check at 11 that reads the new fact but `team:eng#member` as it was at 9 answers member, and alice was never one at any revision. A1 rules it out. Tests A1.
 
 E20. **A revision token ahead of the latest.** An error, never a verdict at an older revision. It can happen to a good token while the latest the store reports is behind, and then a retry clears it, so the error says to retry. Tests G4, G8, G14, A5.
 
 E21. **No revision token.** The verdict is at the latest revision the store reports, as it is with one. A token never makes Check read an older revision. Tests G4.
 
-E22. **A write during a check.** A write stamped after `R` doesn't show in the verdict. One stamped at or before `R` that is stored during the check may or may not, but all of it does or none. Tests A1, G1, G4.
+E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
-E31. **A right to ask, lost.** Mallory may ask about `file:x#viewer` until 101, when that right is retired. At 102 bob is added. If her right were evaluated at 100 and the question at 102, she would learn something written after she lost the right. Both are evaluated at one `R` from one snapshot, so she is answered at 100 or refused. If the two writes overlapped, a check could miss the first, as in E33. Tests G12.
+E31. **A right to ask, lost.** Mallory may ask about `file:x#viewer` until 101, when that right is retired. At 102 bob is added. If her right were evaluated at 100 and the question at 102, she would learn something written after she lost the right. Both are evaluated at one `R` from one view, so she is answered at 100 or refused. Tests G12.
 
-E33. **A write that is stored late.** One write removes bob from `team:eng#member`. It is stamped 5 and stalls on its way to the store. Another, stamped 7, is stored and acknowledged. A check at 7 answers that bob is a member. The first write is then stored, and a second check at 7 answers that he isn't. The two writes overlapped, so neither verdict missed an acknowledged write. [Sungma's clock spec](https://github.com/dzong-labs/Sungma/blob/main/docs/specs/clock.md#overlapping-writes) accepts this. Tests G1, G2, G5, A1, A2.
+E33. **A write that is stored late.** One write removes bob from `team:eng#member`. It is stamped 5 and stalls on its way to the store. Another, stamped 7, is stored first. No check reads at 7 until the first write is stored too. One that did would answer that bob is a member, and a second check at 7, after the first write was stored, that he isn't. Tests G1, G2, G5, A1.
 
-E37. **A fact that relies on a write still under way.** `team`'s first version, which declares `member`, is stamped 5 and stored, but not yet acknowledged. `team:eng#member@alice` is checked against it, stamped 7 and acknowledged. A check at 7 with that token must find alice a member. If it could miss the version at 5, as it may miss other writes under way, `member` would have no rule and she would be out. P5 rules that out: the fact isn't acknowledged until the version can be read too. Tests G8, P5.
+E37. **A fact stored before its relation.** `team`'s first version, which declares `member`, is stamped 5. `team:eng#member@alice` is stamped 7. A check at 7 finds alice a member. If the view at 7 could lack the version at 5, `member` would have no rule and she would be out. Tests G8, A1.
 
-E34. **Two writes at one revision.** Two writes that overlap are both stamped 7. Once 7 is settled, both hold there. Tests P4.
+E34. **Two writes at one revision.** Two writes that overlap are both stamped 7. The view at 7 holds both. Tests A1.
 
 E32. **`this`, removed and brought back.** `viewer` is `this`, and `file:x#viewer@mallory` is written at 12. A version at 20 makes it `owner`, and she is out. One at 30 makes it `this | owner`, and she is in again, because `viewer` was live throughout. Tests G1, G2. Whether it should is an open question.
 
@@ -244,13 +235,12 @@ E28. **Recorded, not returned.** Check stops after the event is recorded and bef
 
 - Nothing about what membership means. That is the caller's.
 - Not how old `R` is when a question carries no token.
-- Not that a verdict is current. It is true of what the check read, and later writes may already have changed it.
+- Not that a verdict is current. It is true at `R`, and later writes may already have changed it.
 - Not that the subject is who the caller says. Check answers about the subject it is given.
 - Not that a resource id still means what it did. Sungma doesn't know when a resource outside it is deleted and its id used again, and facts about the old one count for the new.
 - Not that a caller learns nothing from a revision token. It moves with every write, so it shows that something was written somewhere.
-- Not that two checks are at the same revision. A caller that needs its checks, or a check and the work it guards, to agree compares the revision tokens, which is enough once that revision is settled.
-- Not that a verdict's token covers everything that verdict saw. A check may see a write that isn't acknowledged yet, and a later check with its token may miss it.
-- Not that the facts are right. Check derives from what was written.
+- Not that two checks are at the same revision. A caller that needs its checks, or a check and the work it guards, to agree compares the revision tokens.
+- Not that the facts are right. Check derives from what the store holds.
 - Which grounds Check reaches a member verdict from when several would do.
 - Why a subject is not a member. Not member has no grounds.
 - What happens to an event after the event store acknowledges it. A consumer, such as an audit tool or a UEBA processor, answers for its own copy, and can check it by the ids and numbers.
@@ -308,13 +298,5 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Looking up names for `not_defined`.** Finding out whether Sungma has a record of a name can take a read that the verdict didn't need. What the event says when that read fails, and whether a record made after `R` counts, aren't settled.
 - **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation Check evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
 - **Who the subject can be at the endpoint.** Whether a caller may name any subject, or must present the subject's own token. If any, a caller can get round G12: she points a fact of her own at a set she may not ask about, `file:mine#viewer@team:payroll#member`, and asks whether bob is in `file:mine#viewer`. With a token, she can ask only about people who gave her theirs.
-- **Whether a check runs only at a closed revision.** A revision is *closed* once every write stamped at or before it has landed or never will. At a closed `R` a check misses nothing and sees nothing arrive, so both readers see the same writes, and every "until `R` is settled" exception in these documents goes away. Writes may still overlap, land in any order and share a revision. It takes one more promise from Write: a write is acknowledged only once its revision is closed. The latest revision then means the newest closed one, not the newest write. An acknowledgement can be held up by a slower write with an earlier stamp. There are three ways to know what is closed:
-
-  | Way | How | Cost |
-  | --- | --- | --- |
-  | An in-flight table | Each write registers before it is stamped and is removed once it lands. The closed revision is just below the oldest entry. | A writer that crashes leaves its entry behind. Entries have to expire, and an expired write has to be kept from landing. |
-  | A floor | One number, raised every so often. Each write's transaction checks that its stamp is above it, so nothing at or before the floor can land. | A write waits for the next raise before it is acknowledged. Many transactions checking one row may contend for it. |
-  | A head row | Every write moves one row, on condition that nobody moved it first. | Writes line up for that row. |
-
-- **What the caller's revision means.** G4 takes it as a minimum and answers at the latest. The alternative is to answer at exactly the caller's `R`, and at the latest only when the caller gives none. An `R` past the latest bound of the clock's reading is then invalid, since every acknowledged write is before it. An exact `R` can be checked again with the same answer. But an old one gives an old answer: a caller who saves a revision with a file, and always checks at it, never sees a later retirement. G4, G8, G12, E20, E21 and E31 would change.
+- **What the caller's revision means.** G4 takes it as a minimum and answers at the latest. The alternative is to answer at exactly the caller's `R`, and at the latest only when the caller gives none. An `R` past the latest bound of the clock's reading is then invalid, since every acknowledged write is before it. One within bounds, but whose view isn't complete, is waited for or gives an error that says to retry. An exact `R` can be checked again with the same answer. But an old one gives an old answer: a caller who saves a revision with a file, and always checks at it, never sees a later retirement. G4, G8, G12, E20, E21 and E31 would change.
 - **Which revision the right to ask is evaluated at.** If the caller's `R` is exact, someone who has lost the right could send an `R` from before they lost it. Evaluating the right at the latest revision, and the question at the caller's `R`, prevents that. It takes a read of the latest revision even when the caller gives one.
