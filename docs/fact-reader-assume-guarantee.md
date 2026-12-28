@@ -17,7 +17,7 @@ A fact binds a subject to a subjectset. The facts *stored under* `n` at `R` are 
 
 There are three questions, each about one subjectset at one revision `R`:
 
-- `written`: when was this subject's fact written? The answer is a revision, or `None` when it isn't stored. It finds one subject without listing the rest.
+- `written`: when was this subject's fact written? The answer is a revision, or none when it isn't stored. It finds one subject without listing the rest.
 - `subjectsets`: which of the subjects are themselves subjectsets? The answer is a list of them, each with the revision its fact was written at. It says where to look next.
 - `subjects`: what are all the subjects? The answer is a list like the last. It serves `(t, q)`.
 
@@ -79,13 +79,13 @@ FE3. **An orphaned fact.** `file:x#viewer@team:eng#member` is written at 12, and
 
 FE4. **An orphaned fact and a later relation.** `team` introduces another `member` at 30. At 35 the fact is still given as written at 12, which is before the new epoch, so it doesn't count. The reader's part is the 12. Tests FR3, FR4.
 
-FE5. **An identity that looks like a subjectset.** `file:x#viewer` holds the identity `team:eng#member`. `subjectsets` doesn't give it, and `written` for the subjectset `team:eng#member` is `None`. Tests FR2, FR5.
+FE5. **An identity that looks like a subjectset.** `file:x#viewer` holds the identity `team:eng#member`. `subjectsets` doesn't give it, and `written` for the subjectset `team:eng#member` is none. Tests FR2, FR5.
 
 FE6. **A long list read in pages.** Three pages are read, and the fourth fails. A failed read, not three pages. On the excluded side of a `!`, the missing page could hold the subject who is excluded. Tests FR6.
 
 FE7. **One bad item in a long list.** Bad data, for the whole list. Tests FR6, FR10.
 
-FE8. **Nothing stored.** An empty list and `None`, not an error. The same for a resource Sungma has never seen, and for a relation that isn't live and never had a fact. Tests FR1, FR6.
+FE8. **Nothing stored.** An empty list and none, not an error. The same for a resource Sungma has never seen, and for a relation that isn't live and never had a fact. Tests FR1, FR6.
 
 FE9. **Two writes that overlap a check.** One write retires `file:x#banned@bob` and adds `file:x#viewer@bob`. A check that sees the added fact also sees the retirement. Tests FR7.
 

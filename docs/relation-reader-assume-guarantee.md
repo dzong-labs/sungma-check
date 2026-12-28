@@ -19,7 +19,7 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
 - its *rewrite*, as bytecode.
 
-A question is an identifier and a revision `R`. An answer is a relation, `None`, or an error. `None` means that no relation of that name is live at `R`. An error is either a *failed read* or *bad data*. Check has to know which, because only a failed read is worth retrying (G14).
+A question is an identifier and a revision `R`. An answer is a relation, none, or an error. none means that no relation of that name is live at `R`. An error is either a *failed read* or *bad data*. Check has to know which, because only a failed read is worth retrying (G14).
 
 ### Bytecode
 
@@ -42,7 +42,7 @@ Bytecode is *well formed* when every operator is one of these, every operand is 
 
 ## Guarantees
 
-RR1. **Live or `None`.** The answer is the relation called `id` that is live at `R`, or `None` when there isn't one. It never answers `None` because it couldn't tell: that is an error. Rests on P1, P2 and P4.
+RR1. **Live or none.** The answer is the relation called `id` that is live at `R`, or none when there isn't one. It never answers none because it couldn't tell: that is an error. Rests on P1, P2 and P4.
 
 RR2. **Its own identifier and epoch.** The relation carries the `id` that was asked for, and the epoch recorded for it in the namespace version that holds at `R`. The epoch is never later than `R`. Rests on P1.
 
@@ -89,11 +89,11 @@ Check can't see RR1, RR2, RR3, RR5 or RR6 fail. If one does, a verdict can be wr
 
 Take `viewer` in namespace `file`.
 
-RE1. **Never introduced, retired, or no namespace.** All three are `None`. The reader doesn't say which. Tests RR1.
+RE1. **Never introduced, retired, or no namespace.** All three are none. The reader doesn't say which. Tests RR1.
 
-RE2. **Before it was introduced.** `viewer` is introduced at 10. At 9 it is `None`, and at 10 it is live. Tests RR1.
+RE2. **Before it was introduced.** `viewer` is introduced at 10. At 9 it is none, and at 10 it is live. Tests RR1.
 
-RE3. **Retired, then another of the same name.** `viewer` is introduced at 10 and retired at 20, and another is introduced at 30. At 15 the epoch is 10, at 25 there is `None`, and at 35 the epoch is 30. The identifier is the same throughout, so a cache keyed by the identifier alone would give the first `viewer` at 35. Tests RR1, RR2.
+RE3. **Retired, then another of the same name.** `viewer` is introduced at 10 and retired at 20, and another is introduced at 30. At 15 the epoch is 10, at 25 there is none, and at 35 the epoch is 30. The identifier is the same throughout, so a cache keyed by the identifier alone would give the first `viewer` at 35. Tests RR1, RR2.
 
 RE4. **A new rewrite for the same relation.** `viewer` is introduced at 10 as `this`, and a version at 20 makes it `this | owner`. At 25 the rewrite is the new one, and the epoch is still 10. If the epoch moved to 20, facts written between 10 and 20 would stop counting. Tests RR2, RR3.
 
@@ -101,17 +101,17 @@ RE5. **Two relations of one namespace, read apart.** Until 20, `viewer` is `this
 
 RE6. **A fact seen, and not its relation.** `team`'s first version is stamped 5, and `team:eng#member@alice` is stamped 7 and acknowledged. At 7 the reader must find `member`, or alice would be out. This is E37 of Check's document. Tests RR6.
 
-RE7. **A store that is down.** An error, never `None`. A relation read as `None` on the excluded side of a `!` would let in everybody it excludes. Tests RR1, RR8.
+RE7. **A store that is down.** An error, never none. A relation read as none on the excluded side of a `!` would let in everybody it excludes. Tests RR1, RR8.
 
 RE8. **Bytecode cut short.** `4, 3, 1, 2, 5` says a union of three and holds two. Bad data. Tests RR4, RR8.
 
 RE9. **Bytecode with something left over.** `1, 2, 5` is `this`, and then more. Bad data, since reading only the first part could give a wrong rewrite that looks right. Tests RR4.
 
-RE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` leads to a namespace with no `viewer`. The reader answers `None` for that one when asked, and nothing is wrong with the relation that named it. Tests RR1.
+RE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` leads to a namespace with no `viewer`. The reader answers none for that one when asked, and nothing is wrong with the relation that named it. Tests RR1.
 
 ## Non-guarantees
 
-- Why there is `None`. The `not_defined` in Check's event comes from looking the name up, which isn't this reader's job.
+- Why there is none. The `not_defined` in Check's event comes from looking the name up, which isn't this reader's job.
 - The rewrite as somebody wrote it. Read keeps that.
 - Which subjects a relation's constraints admit. Write has judged them by the time a fact is stored (P3).
 - That the rewrite's cycles are harmless. Check deals with those.
