@@ -30,6 +30,8 @@ written(n, s, R)  = w      when (s, w) ∈ stored(n, R)
 
 `written` finds one subject without listing the rest, `subjectsets` says where to look next, and `subjects` serves `(t, q)`. Spans of one fact don't overlap (P3), so a subject has at most one `w`.
 
+`stored(n, R)` is taken from the writes in the check's snapshot (FR7). Those are every write at or before `R` once `R` is settled, and until then may leave out some still under way (FR8).
+
 An error can take the place of any answer. It is a *failed read* or *bad data*, and says which.
 
 Stored isn't the same as counting. A fact in `stored(n, R)` counts when every relation it refers to is live at `R`, with an epoch at or before `w`. **The reader says what is stored, and Check judges what counts.** The reader needs no relations to do its part.

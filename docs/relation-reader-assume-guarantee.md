@@ -27,6 +27,8 @@ relation(i, R) = (i, e, b)   when a relation with identifier i is live at R,
                  none        when no such relation is live at R
 ```
 
+What is live at `R` is judged by the writes in the check's snapshot (RR5). Those are every write at or before `R` once `R` is settled, and until then may leave out some still under way (RR6).
+
 An error can take the place of either. It is a *failed read* or *bad data*, and says which, because only a failed read is worth retrying (G14).
 
 ### Bytecode
