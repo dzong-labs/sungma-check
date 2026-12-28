@@ -4,9 +4,8 @@ import SungmaCheck.Grounds
 # Guarantees
 
 The guarantees of `docs/check-assume-guarantee.md`, stated over calls with no
-evaluator in sight. A call is judged against what it read. That is the snapshot
-at its revision once the revision is settled. A guarantee about a settled revision
-takes that as given, as `c.reads = S R`.
+evaluator in sight. A call is judged against what it read, which by A1 is the view
+at its revision, `OneView`.
 -/
 
 namespace SungmaCheck.Guarantees
@@ -14,10 +13,11 @@ namespace SungmaCheck.Guarantees
 structure Question where
   set : Subjectset
   subject : Subject
-  token : Option Nat
+  /-- The oldest revision the caller accepts. -/
+  floor : Option Nat
 
-/-- The token, if there is one, isn't ahead of `R`. -/
-def Question.Accepts (q : Question) (R : Nat) : Prop := ∀ z, q.token = some z → z ≤ R
+/-- The floor, if there is one, isn't ahead of `R`. -/
+def Question.Accepts (q : Question) (R : Nat) : Prop := ∀ z, q.floor = some z → z ≤ R
 
 inductive Result where
   | member (R : Nat)
@@ -35,16 +35,18 @@ theorem Result.error_of_unanswered {r : Result} (never : ∀ R, ¬ r.AnswersAt R
 
 structure Call where
   question : Question
-  /-- The latest revision the store reported when the check started. -/
-  latest : Nat
-  /-- The snapshot of the writes the check's reads saw. A write that overlaps
-  the check may be missing from it. A read that failed or was skipped counts as
-  what it would have returned, so an empty `reads` says the store was empty. -/
+  /-- `R`, as `Revision.choose` picks it. None when the store had to be asked and
+  couldn't be, or the floor is ahead of what it reports. -/
+  revision : Option Nat
+  /-- The snapshot the check's reads are of. A read that failed or was skipped
+  counts as what it would have returned, so an empty `reads` says the view was
+  empty. -/
   reads : Snapshot
   /-- What each read gave, or would have given if it was skipped. An answer is
   unknown when its read failed or returned bad data. -/
   got : Reads
   completes : reads.Completes got
+  /-- A read failed, the one for the latest revision included. -/
   failedRead : Prop
   badData : Prop
   /-- Only a failed read or bad data leaves an answer unknown. -/
@@ -59,6 +61,9 @@ structure Call where
 /-- Nothing failed: no read fails, Check detects no bad data, it passes no
 limit, and the event is recorded. -/
 def Call.clear (c : Call) : Prop := ¬ c.failedRead ∧ ¬ c.badData ∧ ¬ c.limited ∧ c.recorded
+
+/-- There is an `R` to read at, at or after the floor. -/
+def Call.Accepts (c : Call) : Prop := ∃ R, c.revision = some R ∧ c.question.Accepts R
 
 /-- What the check read completes `got`, so the event's grounds are grounds in it
 too. -/
@@ -78,9 +83,10 @@ def Complete : Prop :=
 /-- G3. That the caller isn't given the grounds is G11. -/
 def Grounded : Prop := ∀ c, calls c → ∀ R, c.result = .member R → c.Cites
 
-/-- G4. -/
+/-- G4: a verdict is at the chosen `R`, never before the floor. What `R` takes in
+is a property of choosing it, in `Revision.lean`. -/
 def Latest : Prop :=
-  ∀ c, calls c → ∀ R, c.result.AnswersAt R → R = c.latest ∧ c.question.Accepts R
+  ∀ c, calls c → ∀ R, c.result.AnswersAt R → c.revision = some R ∧ c.question.Accepts R
 
 /-- G6: a verdict is the one the check would give whatever the unknown answers
 are, and there is none after a limit or without a recorded event. -/
@@ -94,16 +100,16 @@ def NoGuesses : Prop :=
 
 /-- G9. -/
 def Decides : Prop :=
-  ∀ c, calls c → c.got.Decides c.question.set c.question.subject →
-    c.question.Accepts c.latest → ¬ c.limited → c.recorded → c.result.AnswersAt c.latest
+  ∀ c, calls c → ∀ R, c.got.Decides c.question.set c.question.subject →
+    c.revision = some R → c.question.Accepts R → ¬ c.limited → c.recorded → c.result.AnswersAt R
 
 /-- G14. -/
 def SaysWhenToRetry : Prop :=
   ∀ c, calls c → ∀ retry, c.result = .error retry →
-    (retry = true ↔ c.failedRead ∨ ¬ c.question.Accepts c.latest ∨ ¬ c.recorded)
+    (retry = true ↔ c.failedRead ∨ ¬ c.Accepts ∨ ¬ c.recorded)
 
-/-- The guarantees modelled so far. An evaluator also owes G7, G10 and G11,
-which aren't stated here. -/
+/-- The guarantees stated on calls. G5, G8 and what gets an error follow from
+them. G10 and G11 are in `Service.lean`. -/
 structure Meets : Prop where
   sound : Sound calls
   complete : Complete calls
@@ -130,37 +136,38 @@ theorem contradictory_gets_error (g1 : Sound calls) (g2 : Complete calls) {c : C
     ∃ retry, c.result = .error retry :=
   Result.error_of_unanswered fun _ => contradictory_not_answered g1 g2 hc h
 
-/-- From G4: a token ahead of the latest revision gets an error. -/
+/-- From G4: with no `R` at or after the floor, the check gets an error. -/
 theorem token_ahead_gets_error (g4 : Latest calls) {c : Call} (hc : calls c)
-    (ahead : ¬ c.question.Accepts c.latest) : ∃ retry, c.result = .error retry := by
-  refine Result.error_of_unanswered fun R a => ?_
-  obtain ⟨rfl, accepts⟩ := g4 c hc R a
-  exact ahead accepts
+    (ahead : ¬ c.Accepts) : ∃ retry, c.result = .error retry :=
+  Result.error_of_unanswered fun R a => ahead ⟨R, g4 c hc R a⟩
 
-/-- From G1 and G2: at a settled revision, a verdict is about the closure at
-that revision. -/
-theorem settled_verdict {S : Nat → Snapshot} (g1 : Sound calls) (g2 : Complete calls)
-    {c : Call} (hc : calls c) {R : Nat} (settled : c.reads = S R) :
+/-- A1: every check at `R` reads the one view `S R`. -/
+def OneView (calls : Call → Prop) (S : Nat → Snapshot) : Prop :=
+  ∀ c, calls c → ∀ R, c.revision = some R → c.reads = S R
+
+/-- From G1, G2, G4 and A1: a verdict is about the closure at its revision. -/
+theorem view_verdict {S : Nat → Snapshot} (a1 : OneView calls S) (g1 : Sound calls)
+    (g2 : Complete calls) (g4 : Latest calls) {c : Call} (hc : calls c) {R : Nat} :
     (c.result = .member R → (S R).In c.question.set c.question.subject) ∧
       (c.result = .notMember R → (S R).Out c.question.set c.question.subject) :=
-  settled ▸ ⟨g1 c hc R, g2 c hc R⟩
+  ⟨fun h => a1 c hc R (g4 c hc R (.inl h)).1 ▸ g1 c hc R h,
+    fun h => a1 c hc R (g4 c hc R (.inr h)).1 ▸ g2 c hc R h⟩
 
-/-- From G3: at a settled revision, the grounds are grounds at that revision. -/
-theorem settled_grounds {S : Nat → Snapshot} (g3 : Grounded calls) {c : Call} (hc : calls c)
-    {R : Nat} (settled : c.reads = S R) (member : c.result = .member R) :
+/-- From G3, G4 and A1: the grounds are grounds at the verdict's revision. -/
+theorem view_grounds {S : Nat → Snapshot} (a1 : OneView calls S) (g3 : Grounded calls)
+    (g4 : Latest calls) {c : Call} (hc : calls c) {R : Nat} (member : c.result = .member R) :
     (S R).Grounds c.question.set c.question.subject c.grounds :=
-  settled ▸ (g3 c hc R member).2 _ c.completes
+  a1 c hc R (g4 c hc R (.inl member)).1 ▸ (g3 c hc R member).2 _ c.completes
 
-/-- G5: two verdicts on one subjectset and subject at one settled revision are
-equal. -/
-theorem repeatable {S : Nat → Snapshot} (g1 : Sound calls) (g2 : Complete calls)
+/-- G5: two verdicts on one subjectset and subject at one revision are equal. -/
+theorem repeatable {S : Nat → Snapshot} (a1 : OneView calls S) (g1 : Sound calls)
+    (g2 : Complete calls) (g4 : Latest calls)
     {c₁ c₂ : Call} (h₁ : calls c₁) (h₂ : calls c₂)
     (set : c₁.question.set = c₂.question.set)
     (subject : c₁.question.subject = c₂.question.subject) {R : Nat}
-    (settled₁ : c₁.reads = S R) (settled₂ : c₂.reads = S R)
     (a₁ : c₁.result.AnswersAt R) (a₂ : c₂.result.AnswersAt R) : c₁.result = c₂.result := by
-  have v₁ := settled_verdict g1 g2 h₁ settled₁
-  have v₂ := settled_verdict g1 g2 h₂ settled₂
+  have v₁ := view_verdict a1 g1 g2 g4 h₁ (R := R)
+  have v₂ := view_verdict a1 g1 g2 g4 h₂ (R := R)
   rw [set, subject] at v₁
   rcases a₁ with a₁ | a₁ <;> rcases a₂ with a₂ | a₂
   · rw [a₁, a₂]
@@ -168,12 +175,11 @@ theorem repeatable {S : Nat → Snapshot} (g1 : Sound calls) (g2 : Complete call
   · exact ((S R).not_in_and_out _ _ ⟨v₂.1 a₂, v₁.2 a₁⟩).elim
   · rw [a₁, a₂]
 
-/-- G8: a verdict on a question carrying a write's revision `w` as its token is
-given at some revision from `w` on, and is true of what the check read. That
-what it read includes the write is A1 and P5, which `Timeline.lean` models
-apart from calls. -/
+/-- G8: a verdict on a question whose floor is a write's revision `w` is given at
+some revision from `w` on, and is true of what the check read. What the view there
+holds of the write is in `Timeline.lean`. -/
 theorem takes_write_into_account (g1 : Sound calls) (g2 : Complete calls)
-    (g4 : Latest calls) {c : Call} (hc : calls c) {w : Nat} (z : c.question.token = some w)
+    (g4 : Latest calls) {c : Call} (hc : calls c) {w : Nat} (z : c.question.floor = some w)
     {R : Nat} (a : c.result.AnswersAt R) :
     w ≤ R ∧ (c.result = .member R ∧ c.reads.In c.question.set c.question.subject ∨
       c.result = .notMember R ∧ c.reads.Out c.question.set c.question.subject) := by
@@ -227,17 +233,16 @@ theorem unrecorded_says_retry (g6 : NoGuesses calls) (g14 : SaysWhenToRetry call
     unrecorded ((g6 c hc).2.2 R a).2
   rw [h, (g14 c hc retry h).2 (.inr (.inr unrecorded))]
 
-/-- From G4 and G14: a token ahead of the latest revision gets an error that
-says to retry. -/
+/-- From G4 and G14: with no `R` at or after the floor, the error says to retry. -/
 theorem token_ahead_says_retry (g4 : Latest calls) (g14 : SaysWhenToRetry calls) {c : Call}
-    (hc : calls c) (ahead : ¬ c.question.Accepts c.latest) : c.result = .error true := by
+    (hc : calls c) (ahead : ¬ c.Accepts) : c.result = .error true := by
   obtain ⟨retry, h⟩ := token_ahead_gets_error g4 hc ahead
   rw [h, (g14 c hc retry h).2 (.inr (.inl ahead))]
 
-/-- From G14: with no failed read, the token not ahead and the event recorded,
-an error says not to retry. -/
+/-- From G14: with no failed read, an `R` at or after the floor and the event
+recorded, an error says not to retry. -/
 theorem lasting_error_says_no_retry (g14 : SaysWhenToRetry calls) {c : Call} (hc : calls c)
-    (reads : ¬ c.failedRead) (accepts : c.question.Accepts c.latest) (recorded : c.recorded)
+    (reads : ¬ c.failedRead) (accepts : c.Accepts) (recorded : c.recorded)
     {retry : Bool} (h : c.result = .error retry) : retry = false := by
   refine Bool.eq_false_iff.2 fun yes => ?_
   rcases (g14 c hc retry h).1 yes with failed | ahead | unrecorded
@@ -248,46 +253,46 @@ theorem lasting_error_says_no_retry (g14 : SaysWhenToRetry calls) {c : Call} (hc
 /-- From G2 and G9: a subject the reads decide is in gets member, whatever
 failed besides. -/
 theorem decided_in_answers_member (g2 : Complete calls) (g9 : Decides calls) {c : Call}
-    (hc : calls c)
-    (accepts : c.question.Accepts c.latest) (limit : ¬ c.limited) (recorded : c.recorded)
+    (hc : calls c) {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded)
     (h : c.got.DecidedIn c.question.set c.question.subject) :
-    c.result = .member c.latest := by
-  rcases g9 c hc (.inl h) accepts limit recorded with a | a
+    c.result = .member R := by
+  rcases g9 c hc R (.inl h) at_ accepts limit recorded with a | a
   · exact a
   · exact absurd (c.reads.in_upper (Reads.decidedIn_in c.completes h)) (g2 c hc _ a)
 
 /-- From G1 and G9: a subject the reads decide is out gets not member,
 whatever failed besides. -/
 theorem decided_out_answers_not_member (g1 : Sound calls) (g9 : Decides calls) {c : Call}
-    (hc : calls c)
-    (accepts : c.question.Accepts c.latest) (limit : ¬ c.limited) (recorded : c.recorded)
+    (hc : calls c) {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded)
     (h : c.got.DecidedOut c.question.set c.question.subject) :
-    c.result = .notMember c.latest := by
-  rcases g9 c hc (.inr h) accepts limit recorded with a | a
+    c.result = .notMember R := by
+  rcases g9 c hc R (.inr h) at_ accepts limit recorded with a | a
   · exact absurd (c.reads.in_upper (g1 c hc _ a)) (Reads.decidedOut_out c.completes h)
   · exact a
 
-/-- From G2 and G9: when nothing fails and the token isn't ahead, a subject
-that is in gets member. -/
+/-- From G2 and G9: when nothing fails and there is an `R` at or after the floor,
+a subject that is in gets member. -/
 theorem answers_member (g2 : Complete calls) (g9 : Decides calls) {c : Call}
-    (hc : calls c) (clear : c.clear)
-    (accepts : c.question.Accepts c.latest)
+    (hc : calls c) (clear : c.clear) {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R)
     (h : c.reads.In c.question.set c.question.subject) :
-    c.result = .member c.latest := by
+    c.result = .member R := by
   obtain ⟨reads, data, limit, recorded⟩ := clear
-  refine decided_in_answers_member g2 g9 hc accepts limit recorded ?_
+  refine decided_in_answers_member g2 g9 hc at_ accepts limit recorded ?_
   rw [c.unknown reads data]
   exact (c.reads.decidedIn_of _ _).2 h
 
-/-- From G1 and G9: when nothing fails and the token isn't ahead, a subject
-that is out gets not member. -/
+/-- From G1 and G9: when nothing fails and there is an `R` at or after the floor,
+a subject that is out gets not member. -/
 theorem answers_not_member (g1 : Sound calls) (g9 : Decides calls) {c : Call}
-    (hc : calls c) (clear : c.clear)
-    (accepts : c.question.Accepts c.latest)
+    (hc : calls c) (clear : c.clear) {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R)
     (h : c.reads.Out c.question.set c.question.subject) :
-    c.result = .notMember c.latest := by
+    c.result = .notMember R := by
   obtain ⟨reads, data, limit, recorded⟩ := clear
-  refine decided_out_answers_not_member g1 g9 hc accepts limit recorded ?_
+  refine decided_out_answers_not_member g1 g9 hc at_ accepts limit recorded ?_
   rw [c.unknown reads data]
   exact (c.reads.decidedOut_of _ _).2 h
 
@@ -297,34 +302,36 @@ error that says to retry, and nothing else. -/
 theorem member_or_retry {c : Call}
     (isIn : ∀ S : Snapshot, S.Completes c.got → S.In c.question.set c.question.subject)
     (undecided : ¬ c.got.Decides c.question.set c.question.subject) (failed : c.failedRead)
-    (accepts : c.question.Accepts c.latest) (limit : ¬ c.limited) (recorded : c.recorded) :
-    Meets (· = c) ↔ c.result = .member c.latest ∧ c.Cites ∨ c.result = .error true := by
+    {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded) :
+    Meets (· = c) ↔ c.result = .member R ∧ c.Cites ∨ c.result = .error true := by
   constructor
   · intro meets
     cases h : c.result with
-    | member R =>
-      exact .inl ⟨by rw [(meets.latest c rfl R (.inl h)).1], meets.grounded c rfl R h⟩
-    | notMember R =>
-      exact (c.reads.not_in_and_out _ _ ⟨isIn _ c.completes, meets.complete c rfl R h⟩).elim
+    | member T =>
+      obtain rfl : T = R := Option.some.inj ((meets.latest c rfl T (.inl h)).1.symm.trans at_)
+      exact .inl ⟨rfl, meets.grounded c rfl T h⟩
+    | notMember T =>
+      exact (c.reads.not_in_and_out _ _ ⟨isIn _ c.completes, meets.complete c rfl T h⟩).elim
     | error retry => exact .inr (by rw [(meets.saysWhenToRetry c rfl retry h).2 (.inl failed)])
   · intro h
-    have cites : ∀ R, c.result = .member R → c.Cites := by
-      intro R member
+    have cites : ∀ T, c.result = .member T → c.Cites := by
+      intro T member
       rcases h with h | h
       · exact h.2
       · cases h.symm.trans member
     replace h := h.imp_left And.left
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> rintro c rfl
     · exact fun _ _ => isIn _ c.completes
-    · intro R no
+    · intro T no
       rcases h with h | h <;> cases h.symm.trans no
     · exact cites
-    · intro R a
+    · intro T a
       rcases h with h | h <;> rcases a with a | a <;> cases h.symm.trans a
-      exact ⟨rfl, accepts⟩
-    · refine ⟨fun _ _ => isIn, fun R no => ?_, fun _ _ => ⟨limit, recorded⟩⟩
+      exact ⟨at_, accepts⟩
+    · refine ⟨fun _ _ => isIn, fun T no => ?_, fun _ _ => ⟨limit, recorded⟩⟩
       rcases h with h | h <;> cases h.symm.trans no
-    · exact fun decides => absurd decides undecided
+    · exact fun _ decides => absurd decides undecided
     · intro retry e
       rcases h with h | h <;> cases h.symm.trans e
       exact ⟨fun _ => .inl failed, fun _ => rfl⟩
@@ -333,11 +340,10 @@ open Classical in
 /-- The result that meets the guarantees in the circumstances of `c`, whose own
 result is ignored. -/
 noncomputable def answer (c : Call) : Result :=
-  if c.got.Decides c.question.set c.question.subject ∧ c.question.Accepts c.latest ∧
-      ¬ c.limited ∧ c.recorded then
-    if c.got.DecidedIn c.question.set c.question.subject then .member c.latest
-    else .notMember c.latest
-  else .error (decide (c.failedRead ∨ ¬ c.question.Accepts c.latest ∨ ¬ c.recorded))
+  if c.got.Decides c.question.set c.question.subject ∧ c.Accepts ∧ ¬ c.limited ∧ c.recorded then
+    if c.got.DecidedIn c.question.set c.question.subject then .member (c.revision.getD 0)
+    else .notMember (c.revision.getD 0)
+  else .error (decide (c.failedRead ∨ ¬ c.Accepts ∨ ¬ c.recorded))
 
 open Classical in
 /-- The grounds that go with `answer c`, among the facts the reads returned. -/
@@ -353,46 +359,47 @@ theorem cited_spec (c : Call) (isIn : c.got.DecidedIn c.question.set c.question.
 
 open Classical in
 /-- The guarantees can be met together, by calls in every circumstance: any
-question, latest revision, reads and failures. -/
+question, revision or none, reads and failures. -/
 theorem can_be_met : ∃ calls, Meets calls ∧
     ∀ c : Call, ∃ r g, calls { c with result := r, grounds := g } := by
   refine ⟨fun c => c.result = answer c ∧ c.grounds = cited c, ?_,
     fun c => ⟨answer c, cited c, rfl, rfl⟩⟩
   have verdict : ∀ c : Call, c.result = answer c → ∀ R, c.result.AnswersAt R →
-      R = c.latest ∧ c.question.Accepts c.latest ∧ ¬ c.limited ∧ c.recorded ∧
+      (c.revision = some R ∧ c.question.Accepts R) ∧ ¬ c.limited ∧ c.recorded ∧
         (c.result = .member R → c.got.DecidedIn c.question.set c.question.subject) ∧
         (c.result = .notMember R → c.got.DecidedOut c.question.set c.question.subject) := by
     intro c h R a
     unfold answer at h
     split at h
     next ok =>
-      obtain ⟨decides, accepts, limit, recorded⟩ := ok
+      obtain ⟨decides, ⟨T, at_, accepts⟩, limit, recorded⟩ := ok
+      rw [at_] at h
+      simp only [Option.getD_some] at h
       split at h
       next isIn =>
         rw [h] at a ⊢
         rcases a with a | a <;> cases a
-        exact ⟨rfl, accepts, limit, recorded, fun _ => isIn, nofun⟩
+        exact ⟨⟨at_, accepts⟩, limit, recorded, fun _ => isIn, nofun⟩
       next notIn =>
         rw [h] at a ⊢
         rcases a with a | a <;> cases a
-        exact ⟨rfl, accepts, limit, recorded, nofun, fun _ => decides.resolve_left notIn⟩
+        exact ⟨⟨at_, accepts⟩, limit, recorded, nofun, fun _ => decides.resolve_left notIn⟩
     next => rcases a with a | a <;> cases h.symm.trans a
   have noGuesses : NoGuesses fun c => c.result = answer c ∧ c.grounds = cited c := fun c h =>
-    ⟨fun R a S hS => Reads.decidedIn_in hS ((verdict c h.1 R (.inl a)).2.2.2.2.1 a),
-      fun R a S hS => Reads.decidedOut_out hS ((verdict c h.1 R (.inr a)).2.2.2.2.2 a),
-      fun R a => ⟨(verdict c h.1 R a).2.2.1, (verdict c h.1 R a).2.2.2.1⟩⟩
+    ⟨fun R a S hS => Reads.decidedIn_in hS ((verdict c h.1 R (.inl a)).2.2.2.1 a),
+      fun R a S hS => Reads.decidedOut_out hS ((verdict c h.1 R (.inr a)).2.2.2.2 a),
+      fun R a => ⟨(verdict c h.1 R a).2.1, (verdict c h.1 R a).2.2.1⟩⟩
   refine ⟨fun c h R a => (noGuesses c h).1 R a _ c.completes,
     fun c h R a => (noGuesses c h).2.1 R a _ c.completes,
-    fun c h R a => ?_, fun c h R a => ?_, noGuesses,
-    fun c ⟨h, _⟩ decides accepts limit recorded => ?_, fun c ⟨h, _⟩ retry e => ?_⟩
-  · obtain ⟨rfl, _, _, _, isIn, _⟩ := verdict c h.1 R (.inl a)
+    fun c h R a => ?_, fun c h R a => (verdict c h.1 R a).1, noGuesses,
+    fun c ⟨h, _⟩ R decides at_ accepts limit recorded => ?_, fun c ⟨h, _⟩ retry e => ?_⟩
+  · have isIn := (verdict c h.1 R (.inl a)).2.2.2.1 a
     unfold Call.Cites
     rw [h.2]
-    exact cited_spec c (isIn a)
-  · obtain ⟨rfl, accepts, _⟩ := verdict c h.1 R a
-    exact ⟨rfl, accepts⟩
+    exact cited_spec c isIn
   · change c.result = answer c at h
-    rw [h, answer, ite_eq_left ⟨decides, accepts, limit, recorded⟩]
+    rw [h, answer, ite_eq_left ⟨decides, ⟨R, at_, accepts⟩, limit, recorded⟩, at_]
+    simp only [Option.getD_some]
     split
     · exact .inl rfl
     · exact .inr rfl

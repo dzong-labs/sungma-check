@@ -707,7 +707,7 @@ theorem e15_gets_error {calls : Call → Prop} (g1 : Sound calls)
     (set : c.question.set = viewers file ∨ c.question.set = banned file)
     (subject : c.question.subject = alice) :
     ∃ retry, c.result = .error retry ∧
-      (¬ c.failedRead → c.recorded → c.question.Accepts c.latest → retry = false) := by
+      (¬ c.failedRead → c.recorded → c.Accepts → retry = false) := by
   suffices ∃ retry, c.result = .error retry by
     obtain ⟨retry, h⟩ := this
     exact ⟨retry, h, fun reads recorded accepts =>
@@ -740,10 +740,11 @@ theorem e16_another_subject :
 
 /-- E16: so Check, when nothing fails, answers not member. -/
 theorem e16_answered {calls : Call → Prop} (meets : Meets calls)
-    {c : Call} (hc : calls c) (clear : c.clear) (accepts : c.question.Accepts c.latest)
+    {c : Call} (hc : calls c) (clear : c.clear) {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R)
     (facts : c.reads = doc e15) (set : c.question.set = viewers file)
-    (subject : c.question.subject = bob) : c.result = .notMember c.latest :=
-  answers_not_member meets.sound meets.decides hc clear accepts
+    (subject : c.question.subject = bob) : c.result = .notMember R :=
+  answers_not_member meets.sound meets.decides hc clear at_ accepts
     (by rw [facts, set, subject]; exact e16_another_subject.1)
 
 def e26 : Facts := (banned file, alice) :: e15
@@ -759,13 +760,14 @@ theorem e26_fact_settles_the_cycle :
 
 /-- E26: so Check, when nothing fails, answers both. -/
 theorem e26_answered {calls : Call → Prop} (meets : Meets calls)
-    {c : Call} (hc : calls c) (clear : c.clear) (accepts : c.question.Accepts c.latest)
+    {c : Call} (hc : calls c) (clear : c.clear) {R : Nat} (at_ : c.revision = some R)
+    (accepts : c.question.Accepts R)
     (facts : c.reads = doc e26) (subject : c.question.subject = alice) :
-    (c.question.set = viewers file → c.result = .notMember c.latest) ∧
-      (c.question.set = banned file → c.result = .member c.latest) :=
-  ⟨fun set => answers_not_member meets.sound meets.decides hc clear accepts
+    (c.question.set = viewers file → c.result = .notMember R) ∧
+      (c.question.set = banned file → c.result = .member R) :=
+  ⟨fun set => answers_not_member meets.sound meets.decides hc clear at_ accepts
       (by rw [facts, set, subject]; exact e26_fact_settles_the_cycle.1),
-    fun set => answers_member meets.complete meets.decides hc clear accepts
+    fun set => answers_member meets.complete meets.decides hc clear at_ accepts
       (by rw [facts, set, subject]; exact e26_fact_settles_the_cycle.2)⟩
 
 end SungmaCheck.Cases
