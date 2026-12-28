@@ -13,38 +13,34 @@ No code meets this yet.
 
 ## Model
 
-A fact binds a subject to a subjectset. The facts *stored under* `n` at `R` are those bound to `n` whose span covers `R`. Each comes with the revision it was *written* at, where that span opened.
+A fact binds a subject to a subjectset. The facts *stored under* `n` at `R` are those bound to `n` whose span covers `R`, each with the revision `w` it was *written* at, where that span opened:
 
-There are three questions, each about one subjectset at one revision `R`:
-
-```ebnf
-⟨question⟩    ::= 'written' ⟨subjectset⟩ ⟨subject⟩ ⟨revision⟩
-                | 'subjectsets' ⟨subjectset⟩ ⟨revision⟩
-                | 'subjects' ⟨subjectset⟩ ⟨revision⟩
-
-⟨written⟩     ::= ⟨revision⟩ | 'none' | ⟨error⟩
-⟨subjectsets⟩ ::= { ⟨subjectset⟩ ⟨revision⟩ } | ⟨error⟩
-⟨subjects⟩    ::= { ⟨subject⟩ ⟨revision⟩ } | ⟨error⟩
-
-⟨subject⟩     ::= ⟨identity⟩ | ⟨subjectset⟩ | ⟨resource member⟩
-⟨error⟩       ::= 'failed read' | 'bad data'
+```
+stored(n, R)      = { (s, w) | a fact binding s to n was written at w, and its span covers R }
 ```
 
-Each question has an answer of the same name. The revision in an answer is the one a fact was written at.
+The reader is asked three questions about one subjectset `n` at one revision `R`:
 
-- `written`: when was this subject's fact written? The answer is *none* when it isn't stored. It finds one subject without listing the rest.
-- `subjectsets`: which of the subjects are themselves subjectsets? It says where to look next.
-- `subjects`: what are all the subjects? It serves `(t, q)`.
+```
+subjects(n, R)    = stored(n, R)
+subjectsets(n, R) = { (s, w) ∈ stored(n, R) | s is a subjectset }
+written(n, s, R)  = w      when (s, w) ∈ stored(n, R)
+                    none   when there is no such w
+```
 
-Stored isn't the same as counting. A fact counts when it is stored and every relation it refers to is live, with an epoch at or before the revision the fact was written at. **The reader says what is stored, and Check judges what counts.** The reader needs no relations to do its part.
+`written` finds one subject without listing the rest, `subjectsets` says where to look next, and `subjects` serves `(t, q)`. Spans of one fact don't overlap (P3), so a subject has at most one `w`.
+
+An error can take the place of any answer. It is a *failed read* or *bad data*, and says which.
+
+Stored isn't the same as counting. A fact in `stored(n, R)` counts when every relation it refers to is live at `R`, with an epoch at or before `w`. **The reader says what is stored, and Check judges what counts.** The reader needs no relations to do its part.
 
 ## Guarantees
 
-FR1. **Exactly what is stored.** `subjects` gives every fact stored under `n` at `R`, each once, and no other. Rests on P2, P3 and P4.
+FR1. **Exactly what is stored.** `subjects` gives `stored(n, R)`, each fact once, and no other. Rests on P2, P3 and P4.
 
-FR2. **Three views of one set.** `subjectsets` gives those of `subjects` whose subject is a subjectset. `written` gives a revision exactly when `subjects` holds that subject, and it is the same one. Rests on nothing.
+FR2. **Three views of one set.** `subjectsets` and `written` answer from the same `stored(n, R)` as `subjects`, so they never disagree with it. Rests on nothing.
 
-FR3. **When it was written.** The revision given with a fact is the one its span opened at, never later than `R`. Not when the fact was first written, if it was retired in between. Rests on P3.
+FR3. **When it was written.** `w` is where the span that covers `R` opened, never later than `R`. Not when the fact was first written, if it was retired in between. Rests on P3.
 
 FR4. **Orphaned facts too.** A fact that refers to a retired relation is given like any other. The reader leaves nothing out on the grounds that it won't count. Rests on nothing.
 

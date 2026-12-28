@@ -19,18 +19,15 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
 - its *rewrite*, as bytecode.
 
-What is asked, and what can come back:
+The reader is asked for the relation with identifier `i` at revision `R`:
 
-```ebnf
-⟨question⟩   ::= ⟨identifier⟩ ⟨revision⟩
-⟨answer⟩     ::= ⟨relation⟩ | 'none' | ⟨error⟩
-⟨relation⟩   ::= ⟨identifier⟩ ⟨epoch⟩ ⟨rewrite⟩
-⟨identifier⟩ ::= ⟨namespace⟩ ⟨name⟩
-⟨epoch⟩      ::= ⟨revision⟩
-⟨error⟩      ::= 'failed read' | 'bad data'
+```
+relation(i, R) = (i, e, b)   when a relation with identifier i is live at R,
+                             e is its epoch, and b is its rewrite at R as bytecode
+                 none        when no such relation is live at R
 ```
 
-The revision asked about is `R`. *None* means that no relation of that name is live at `R`. Check has to know which error it got, because only a failed read is worth retrying (G14).
+An error can take the place of either. It is a *failed read* or *bad data*, and says which, because only a failed read is worth retrying (G14).
 
 ### Bytecode
 
@@ -57,9 +54,9 @@ Bytecode is *well formed* when the whole list is one ⟨rewrite⟩, with nothing
 
 ## Guarantees
 
-RR1. **Live or none.** The answer is the relation called `id` that is live at `R`, or none when there isn't one. It never answers none because it couldn't tell: that is an error. Rests on P1, P2 and P4.
+RR1. **Live or none.** The answer is `relation(i, R)`, or an error. It is never none because it couldn't tell: that is an error. Rests on P1, P2 and P4.
 
-RR2. **Its own identifier and epoch.** The relation carries the `id` that was asked for, and the epoch recorded for it in the namespace version that holds at `R`. The epoch is never later than `R`. Rests on P1.
+RR2. **Its own identifier and epoch.** The relation carries the `i` that was asked for, and the epoch recorded for it in the namespace version that holds at `R`. The epoch is never later than `R`. Rests on P1.
 
 RR3. **The same meaning.** The bytecode means what the rewrite in that namespace version means: for any facts, the table in Check's document gives both the same closure. It needn't have the same shape, so `a | b | c` may be one union of three or two of two. Rests on P1.
 
@@ -69,7 +66,7 @@ RR5. **One snapshot.** Every answer given to one check comes from the same write
 
 RR6. **No acknowledged write missed.** The answer takes into account every write at or before `R` that was acknowledged before the check started. When a fact at or before `R` was acknowledged by then, that includes the namespace versions it was checked against. When `R` was settled by then, it includes every write at or before `R`. It may miss any other write still under way. Rests on P4 and P5.
 
-RR7. **Settled answers don't change.** Checks that start once `R` is settled all get the same answer for `id` at `R`, or an error. Follows from RR1, RR2, RR3 and RR6. The bytecode may differ in shape.
+RR7. **Settled answers don't change.** Checks that start once `R` is settled all get the same answer for `i` at `R`, or an error. Follows from RR1, RR2, RR3 and RR6. The bytecode may differ in shape.
 
 RR8. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a relation is bad data: bytecode that isn't well formed, a missing epoch, or one later than `R`. Rests on nothing.
 
