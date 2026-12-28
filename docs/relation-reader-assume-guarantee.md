@@ -9,8 +9,6 @@ status: evolving
 
 Check asks `RelationReader` for one relation at one revision. This says what every implementation must give back, whether it reads a table, a file or a cache. The model, the symbols and P1 to P5 are those of [Check's own document](check-assume-guarantee.md), and [`FactReader`](fact-reader-assume-guarantee.md) is the other half of what Check reads.
 
-No code meets this yet.
-
 ## Model
 
 A *namespace* is a scope that holds relations, and a *relation* is a named rewrite rule in one. Check needs three things about a relation:

@@ -1,6 +1,6 @@
 # Proofs
 
-A Lean 4 model of the closure Check answers about and of the snapshot at a revision, the statements of its main guarantees, a reference evaluator proved to meet them, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/check-assume-guarantee.md) as checked theorems. There is no evaluator in Rust yet: nothing here is about the code Check will run.
+A Lean 4 model of the closure Check answers about and of the snapshot at a revision, the statements of its main guarantees, a reference evaluator proved to meet them, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/check-assume-guarantee.md) as checked theorems. Nothing here is about the Rust code.
 
 | File | Holds |
 |------|-------|
@@ -11,7 +11,7 @@ A Lean 4 model of the closure Check answers about and of the snapshot at a revis
 | `FiniteCases.lean` | The document's rules, with any finite facts, can be listed that way. |
 | `Grounds.lean` | The grounds of G3: facts that count, and alone put a subject in a closure when excluded sides are read from all of the snapshot's upper bounds. A subject is in exactly when it has grounds, which are never empty. A subject the reads decide in has grounds among the facts they returned, good in every completion. G3 over calls, in `Guarantees.lean`, asks for both: returned facts that are grounds in every completion, what the check read included. They needn't be the fewest. |
 | `Evaluator.lean` | The reference evaluator, `evaluate`, and its proofs. It takes a question, the latest revision, a limit and a `Store`, which says what each read gives: a value, a failure or bad data. Its calls meet all seven guarantees, over every store (`meets`). |
-| `Guarantees.lean` | Calls, and G1, G2, G3, G4, G6, G9 and G14, the guarantees modelled so far. From those follow G5, G8 and what gets an error: a contradictory subject, a token ahead of the latest revision, a passed limit, an unrecorded event, a subject that is in when no returned facts are grounds in every completion, and one that is contradictory in one completion, or in under one and out under another. `can_be_met` gives calls that meet all seven for any question, latest revision, reads and failures, so the seven aren't vacuous and don't conflict. |
+| `Guarantees.lean` | Calls, and G1, G2, G3, G4, G6, G9 and G14, the guarantees modelled. From those follow G5, G8 and what gets an error: a contradictory subject, a token ahead of the latest revision, a passed limit, an unrecorded event, a subject that is in when no returned facts are grounds in every completion, and one that is contradictory in one completion, or in under one and out under another. `can_be_met` gives calls that meet all seven for any question, latest revision, reads and failures, so the seven aren't vacuous and don't conflict. |
 | `Cases.lean` | E2, E3, E4, E5, E7, E8, E10, E12, E14, E15, E16 and E26, mostly with the document's rules and facts, and unnumbered cases for `&`, a part of an excluded subjectset, and a `parent` fact its own rewrite excludes. |
 | `GroundsCases.lean` | E6. |
 | `EvaluatorCases.lean` | The evaluator run on E2, E3, E12, E15, E16, E23, E24, E25, E26, E35, E36 and E38, each result checked by `decide`. |

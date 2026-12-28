@@ -9,7 +9,7 @@ status: evolving
 
 Check answers one question: is this subject a member of the closure of this subjectset? A relation's name means nothing to Check. What membership implies is the caller's conclusion. Words follow [Sungma's glossary](https://github.com/dzong-labs/Sungma/tree/main/docs/glossary), and the storage and language rules this rests on are in [Sungma's specs](https://github.com/dzong-labs/Sungma/tree/main/docs/specs).
 
-This says what Check must do. No Rust code here meets it yet. The reference evaluator in [the proofs](../proofs/README.md), with the piece around it, meets the guarantees modelled there.
+This says what Check must do. [The proofs](../proofs/README.md) model it in Lean.
 
 ## Model
 
@@ -297,8 +297,8 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 ## Open questions
 
 - **Whether Write warns about a cycle through an exclusion.** Check gives an error when a verdict hangs on one (E15). Write can't refuse every namespace that could form one without refusing models whose facts never do, and because each namespace is written on its own, a later version of one can complete a cycle through another. It could still warn.
-- **What the limit counts.** Sungma's current limit is 100 subjectsets passed through without repeating one. Write accepts a chain of 500 computed relations, so a check that has to walk one can never answer. The proposal is to count only steps that read facts. Work can also grow with the number of paths, so total work may need a limit of its own.
-- **Restoring a namespace or a relation.** Sungma plans to restore a retired namespace or relation. It is the same one, live again, so the facts that refer to it count again, and facts about a later one of the same name don't. The epoch alone can't tell those apart once an old epoch is back, so restoring needs more than this document's rule for when a fact counts. Nothing here covers a relation that is live twice.
+- **What the limit counts.** A limit on subjectsets passed through, such as 100, can be shorter than a chain of computed relations that Write accepts, such as 500, and then a check that has to walk one can never answer. The proposal is to count only steps that read facts. Work can also grow with the number of paths, so total work may need a limit of its own.
+- **Restoring a namespace or a relation.** A retired namespace or relation that is restored is the same one, live again, so the facts that refer to it count again, and facts about a later one of the same name don't. The epoch alone can't tell those apart once an old epoch is back, so restoring needs more than this document's rule for when a fact counts. Nothing here covers a relation that is live twice.
 - **Facts under a relation that stops reading `this` (E32).** A namespace edit can hide them and a later one bring them back, without anyone writing a fact. A relation that starts to read `this` again could count as another relation.
 - **Protecting new content.** An admin's removal of bob is acknowledged at 5. Alice then saves new content, and her check carries no token, since she never saw the admin's. If the latest the store reports is behind, that check is at 3, and the token she stores with the content is older than the removal. A check with it can be at 4 and answer that bob is a member. The proposal is that the check made when content is saved asks for a current latest, and the rest stay fast.
 - **How other services evaluate.** Write, Read and the endpoint itself guard their work with questions on Sungma's own relations, which no caller may ask about through the endpoint. They need a way to evaluate without it, such as a library or a private route.

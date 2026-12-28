@@ -9,8 +9,6 @@ status: evolving
 
 Check asks `FactReader` which facts are stored under one subjectset at one revision. This says what every implementation must give back, whether it reads a table, a file or a cache. The model, the symbols and P1 to P5 are those of [Check's own document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
 
-No code meets this yet.
-
 ## Model
 
 A fact binds a subject to a subjectset. The facts *stored under* `n` at `R` are those bound to `n` whose span covers `R`, each with the revision `w` it was *written* at, where that span opened:
@@ -100,7 +98,7 @@ FE8. **Nothing stored.** An empty list and none, not an error. The same for a re
 
 FE9. **Two writes that overlap a check.** One write retires `file:x#banned@bob` and adds `file:x#viewer@bob`. A check that sees the added fact also sees the retirement. Tests FR7.
 
-FE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20, and the write is acknowledged. A check at 20 that reads a copy from before the retirement would find bob a member. This is [Sungma #331](https://github.com/dzong-labs/Sungma/issues/331). Tests FR8.
+FE10. **A retirement a copy hasn't seen.** `file:x#viewer@bob` is retired at 20, and the write is acknowledged. A check at 20 that reads a copy from before the retirement would find bob a member. Tests FR8.
 
 ## Non-guarantees
 
