@@ -76,7 +76,7 @@ RRG9. **Ends.** Every read gives an answer or an error in bounded time. Only fin
 
 ## Assumptions
 
-RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for the right to ask included. An audit's right to ask is a check of its own, with its own readers.
+RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for the right to ask included.
 
 RRA2. **A reported revision.** Readers are created at or before a revision the store has reported as its latest, and never at one still to come.
 

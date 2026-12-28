@@ -45,14 +45,9 @@ These symbols carry over to the Lean statements.
 
   A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
 - A read that fails leaves what it would have returned unknown, and so does one that returns *bad data*, an item Check can't read as what it should be. To allow for that, take the same bounds, and count an unknown answer as putting nobody in a lower bound and everybody in an upper one. The check's reads *decide* `s` when it ends up in the last lower bound, and so in, or outside the last upper bound, and so out. When every read succeeds, they decide every subject that isn't contradictory.
-- A *question* is a subjectset `n` and a subject `s`, asked in one of two ways:
-  - A *check* asks whether `s` is a member now. It may carry a *floor*, a revision token `z`: the oldest revision the caller accepts. Check picks the revision `R`, never before `z` (G4). This is the one to guard access with.
-  - An *audit* asks whether `s` was a member at a revision the caller names, and `R` is exactly that one (G15). This is the one for looking back, for replay, and for asking several things of one view.
-
-  Below, "a check" means either, unless it says which.
-- Check answers a question at its `R`, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
-- A *result* is a *verdict*, member or not member with the revision token of `R`, or an *error*, which says only whether to retry. An audit's result says that it is one, so that it can't be taken for a check's. An error is not a verdict, and a caller must never take one for not member.
-- An *event* holds who asked, the question and which way it was asked, the result, `R` when one was read, the grounds of a member verdict, and the *reasons*. For an error they are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. For a verdict there is at most one, `not_defined`, when the question holds a namespace or relation name Sungma has no record of. Sungma keeps no record of resource ids and identities, so it can't say that of them. Each event has an id, the id of the Check process that made it, and that process's next number.
+- A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. Check picks the revision `R`, never before `z` (G4), reads at `R`, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
+- A *result* is a *verdict*, member or not member with the revision token of `R`, or an *error*, which says only whether to retry. An error is not a verdict, and a caller must never take one for not member.
+- An *event* holds who asked, the question, the result, `R` when one was read, the grounds of a member verdict, and the *reasons*. For an error they are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. For a verdict there is at most one, `not_defined`, when the question holds a namespace or relation name Sungma has no record of. Sungma keeps no record of resource ids and identities, so it can't say that of them. Each event has an id, the id of the Check process that made it, and that process's next number.
 - *Evaluating* a question is what most of this document is about. The endpoint comes first, and can end a request before there is a result (G12).
 
 ## Guarantees
@@ -65,7 +60,7 @@ G2. **Complete.** If Check answers not member at `R`, then `s` is out of the clo
 
 G3. **Grounded.** Check reaches a member verdict from at least one fact, its grounds. The caller isn't given them (G11). Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so at `R`, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The event cites the grounds. They needn't be the fewest facts that would. Rests on A1.
 
-G4. **Never before the floor.** This is about a check that isn't an audit. Its verdict is at an `R` the store has reported as its latest, and names it.
+G4. **Never before the floor.** A verdict is at an `R` the store has reported as its latest, and names it.
 - With a floor `z`, `R` is at or after `z`. It may be older than the newest write, so a caller who needs a write taken into account sends that write's token.
 - With no floor, `R` is at or after the latest the store reports when asked once the check has started, so the verdict takes in every write acknowledged before that. Rests on A5.
 - When `z` is ahead of the latest the store reports, Check gives an error.
@@ -76,24 +71,21 @@ G6. **No guesses.** Check answers only when what it read settles the verdict: if
 
 G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A1 and A3.
 
-G9. **Decides.** Check gives a verdict when its reads decide `s`, neither `z` nor an audit's `R` is ahead of the latest, it passes no limit, and the event is recorded. A failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on A1.
+G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, and the event is recorded. A failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on A1.
 
 G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Rests on A4.
 
 G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Only a caller who may ask about it gets that far (G12). Rests on no assumption.
 
 G12. **Asks first.** The endpoint evaluates a question only for a caller who may ask it. Whether they may is a question of its own, on Sungma's own relations, evaluated without asking again.
-- For a check that isn't an audit, both are evaluated at the same `R`, from one view, so nobody gets a verdict at or after the revision that retired their right to ask.
-- For an audit, the right is evaluated as a check of its own with no floor, and the question at the audit's `R`. Otherwise someone who lost the right could name an `R` from before they lost it. The right to audit is separate from the right to check, so that one who may ask about now can't look back without being given that too.
+- Both are evaluated at the same `R`, from one view, so nobody gets a verdict at or after the revision that retired their right to ask.
 - A right to ask is a right to ask about one relation, not about a name. It doesn't pass from a retired relation to a later one of the same name.
 - Only member lets the caller through. Not member and an error both refuse, and the refusal is the same for both and whether or not the names exist.
 - A question that breaks the grammar or a length limit is refused before that, and the caller may be told why. A name with no live relation isn't a fault of that kind.
 
-Rests on A1, and for an audit on A5.
+Rests on A1.
 
-G14. **Says when to retry.** An error says to retry exactly when a read failed, `z` or an audit's `R` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
-
-G15. **An audit is exact.** An audit's verdict is at exactly the `R` it names, and never at another. When that is ahead of the latest the store reports, Check gives an error. Rests on no assumption.
+G14. **Says when to retry.** An error says to retry exactly when a read failed, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
 ### Derived
 
@@ -109,7 +101,7 @@ G13. **Retired for good.** A fact never counts for a relation other than the one
 
 A1, A3 and A5 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product, or says how data gets into the store. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it. Check reads through two readers, and what each must do for A1 and A3 to hold is in a document of its own: [`RelationReader`](relation-reader-assume-guarantee.md) and [`FactReader`](fact-reader-assume-guarantee.md).
 
-A1. **One complete view.** Every read in one check, those for G12 included, except that an audit's right to ask is a check of its own, is answered from the view at that check's `R`. A read that succeeds returns exactly what the view holds:
+A1. **One complete view.** Every read in one check, those for G12 included, is answered from the view at that check's `R`. A read that succeeds returns exactly what the view holds:
 - **All of it.** Every write at or before `R` is in the view before a check reads at `R`, whatever order the writes were stored in, and no write is added to it later. So every check at `R` reads the same view.
 - **Whole writes.** The view holds all of a write or none of it.
 - **What a write recorded is right.** A relation's epoch is the revision that introduced it, and a fact comes with the revision its span opened at. A fact whose relation had already been retired by then, and wasn't live again, never counts.
@@ -139,17 +131,16 @@ A cycle through an exclusion is not assumed away. Check gives an error when the 
 | G9 | A1 |
 | G10 | A4 |
 | G11 | none |
-| G12 | A1, A5 |
+| G12 | A1 |
 | G13 | A1 |
 | G14 | none |
-| G15 | none |
 
 ## Proofs and tests
 
 - **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result and an event. It is proved to meet G1–G3, G6, G7, G9, G11 and its part of G14 over any store that meets A1 and A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
 - **The rest is a small piece around the evaluator.** It takes the latest revision (G4), asks whether the caller may ask (G12), and records the event before it returns the result, or returns an error when it can't (G6, G10, G14).
 - **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed views can give a verdict true at no revision.
-- **Replay** evaluates a recorded question again at its recorded `R`, which makes it an audit. It gives the same verdict, or an error (G5).
+- **Replay** evaluates a recorded question again at its recorded `R`. It gives the same verdict, or an error (G5). It isn't a check, since a caller can't choose a check's `R`.
 - **Property tests** compare Check with a slow reference evaluator that follows the model step by step, on random facts and rewrites, cycles included.
 - **Kani** checks the logic that combines member, not member and error across `|`, `&` and `!`, which is small enough to cover in full.
 
@@ -217,12 +208,6 @@ E21. **No floor.** The verdict is at the latest revision the store reports once 
 
 E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and an application keeps that token with the file. He is removed at 20. A check with floor 10, by a Check process that has heard of 30, is at 30 and answers not member. Taken as exact, the token would answer member for good. Tests G4.
 
-E41. **An audit of the past.** In E40, an audit at 10 answers member, at 19 too, and at 20 not member, whenever it is asked. 19 needn't be the revision of a write. Tests G15, G5.
-
-E42. **A right to audit, lost.** Mallory's right to audit `file:x#viewer` is retired at 20. At 30 she asks for an audit at 10. The right is evaluated at 30 or later, and she is refused. Tests G12, G15.
-
-E43. **An audit ahead of the latest.** An error that says to retry, as in E20. Never a verdict at the latest instead. Tests G15, G14.
-
 E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
 E31. **A right to ask, lost.** Mallory may ask about `file:x#viewer` until 101, when that right is retired. At 102 bob is added. If her right were evaluated at 100 and the question at 102, she would learn something written after she lost the right. Both are evaluated at one `R` from one view, so she is answered at 100 or refused. Tests G12.
@@ -261,7 +246,7 @@ E28. **Recorded, not returned.** Check stops after the event is recorded and bef
 - Not that the subject is who the caller says. Check answers about the subject it is given.
 - Not that a resource id still means what it did. Sungma doesn't know when a resource outside it is deleted and its id used again, and facts about the old one count for the new.
 - Not that a caller learns nothing from a revision token. It moves with every write, so it shows that something was written somewhere.
-- Not that two checks are at the same revision. A caller that needs a check and the work it guards to agree compares the revision tokens. One that needs several answers from one view can audit at one check's token.
+- Not that two checks are at the same revision. A caller that needs a check and the work it guards to agree compares the revision tokens.
 - Not that the facts are right. Check derives from what the store holds.
 - Which grounds Check reaches a member verdict from when several would do.
 - Why a subject is not a member. Not member has no grounds.
@@ -275,20 +260,17 @@ E28. **Recorded, not returned.** Check stops after the event is recorded and bef
 
 Decisions that could have gone another way, with what each costs, in case we change our minds.
 
-### What the caller's revision means (G4, G15)
+### What the caller's revision means (G4)
 
-**Chosen:** a floor for a check, and exact for an audit, which is asked for separately.
+**Chosen:** a floor.
 
 | Option | For | Against |
 | --- | --- | --- |
-| Always exact | The same question always gets the same answer. No need to ask for the latest. | A token kept with a file gives access for good to somebody who has since lost it (E40). |
-| Always a floor | One kind of question. An old token is harmless. | No way to ask what held in the past, or to ask several things of one view. |
-| One question, with a setting for floor or exact | One thing to call. | A caller can guard access with an answer about the past, by a wrong setting. |
-| **Two questions** | The caller says which is meant, each has its own right, and the results can't be mixed up. | More to learn, and more to build. |
+| Exactly that revision | The same question always gets the same answer. No need to ask for the latest. | A token kept with a file gives access for good to somebody who has since lost it (E40). |
+| **A floor** | An old token is harmless, and a new one makes sure that a write is seen. | Check can't say what held in the past. |
+| Either, by a setting | Answers both. | By a wrong setting, a caller guards access with an answer about the past. |
 
-Both use one evaluator, since it is given `R` either way.
-
-**Reconsider if** nobody asks for audits.
+What held at an exact revision is another question, with another use, and isn't Check's to answer. It can use the same evaluator, since that is given `R`.
 
 ### Answering despite a failed read (G9)
 
@@ -328,13 +310,11 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Restoring a namespace or a relation.** A retired namespace or relation that is restored is the same one, live again, so the facts that refer to it count again, and facts about a later one of the same name don't. The epoch alone can't tell those apart once an old epoch is back, so restoring needs more than this document's rule for when a fact counts. Nothing here covers a relation that is live twice.
 - **Facts under a relation that stops reading `this` (E32).** A namespace edit can hide them and a later one bring them back, without anyone writing a fact. A relation that starts to read `this` again could count as another relation.
 - **How other services evaluate.** Write, Read and the endpoint itself guard their work with questions on Sungma's own relations, which no caller may ask about through the endpoint. They need a way to evaluate without it, such as a library or a private route.
-- **Guarding a read of the past.** Sungma's authorization spec authorizes a read at the snapshot it reads. An audit's right is evaluated at the latest instead (G12), and Read could do the same, so someone who has lost access can't read history.
+- **Guarding a read of the past.** Sungma's authorization spec authorizes a read at the snapshot it reads. The proposal is to authorize at the latest, so someone who has lost access can't read history.
 - **Events for refused requests.** Whether a malformed question, or a caller who may not ask, leaves an event. Nor is it settled whether evaluating the right to ask leaves an event of its own.
 - **When the right to ask can't be settled.** A failed read while evaluating the right refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. The same happens to a right granted after the latest revision the store reports, even if the caller's token is newer, since the right is evaluated before the token is looked at. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same. Nor is it settled what the caller gets when the latest revision itself can't be read.
 - **Looking up names for `not_defined`.** Finding out whether Sungma has a record of a name can take a read that the verdict didn't need. What the event says when that read fails, and whether a record made after `R` counts, aren't settled.
 - **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation Check evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
 - **Who the subject can be at the endpoint.** Whether a caller may name any subject, or must present the subject's own token. If any, a caller can get round G12: she points a fact of her own at a set she may not ask about, `file:mine#viewer@team:payroll#member`, and asks whether bob is in `file:mine#viewer`. With a token, she can ask only about people who gave her theirs.
 - **How old a check with a floor may be.** A Check process uses the newest revision it has heard of. If it stops hearing, a check with an old floor goes on being answered at an old `R`, and misses every later removal. A limit on the age, after which the process has to ask the store, would bound that.
-- **Auditing at a time.** Revisions come from a clock, so an audit as of three o'clock makes sense, though nothing was written then. Callers hold only tokens, so they would need a way to get one for a time.
-- **How far back an audit can go.** If old writes are ever removed from the store, an audit from before that has to give an error, never not member, and the error shouldn't say to retry.
-- **Several questions at once.** A check of many questions at one `R` would let a caller guard one piece of work with answers that agree, without an audit.
+- **Several questions at once.** A check of many questions at one `R` would let a caller guard one piece of work with answers that agree.
