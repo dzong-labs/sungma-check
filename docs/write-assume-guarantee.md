@@ -59,7 +59,7 @@ WA3. **Current reads.** A read that asks for it finds everything stored before t
 
 WA4. **Something keeps running.** The database answers in the end, clocks go on, and there is always one process that works, to find that another has fallen behind. Only P7 rests on it.
 
-WA5. **Nobody else writes.** Only Write can change the facts, the namespaces and what it keeps beside them, the latest revision and whatever that is worked out from included. Which processes are part of Write is a right like any other, given by a subjectset. P1 to P6 rest on it.
+WA5. **Nobody else writes.** Only Write can change the facts, the namespaces and what it keeps beside them, the latest revision and whatever that is worked out from included. Which processes are part of Write is a right like any other, given by a subjectset. The one exception is setup, whose right comes from the host it runs on. P1 to P6 rest on it.
 
 Who may write, and how Write knows them, isn't said here. That is about Write as a service, and this is only about what it owes the readers.
 
