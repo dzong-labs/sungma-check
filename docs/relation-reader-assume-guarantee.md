@@ -19,7 +19,7 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
 - its *rewrite*, as bytecode.
 
-A question is an identifier and a revision `R`. An answer is a relation, none, or an error. none means that no relation of that name is live at `R`. An error is either a *failed read* or *bad data*. Check has to know which, because only a failed read is worth retrying (G14).
+A question is an identifier and a revision `R`. An answer is a relation, *none*, or an error. *None* means that no relation of that name is live at `R`. An error is either a *failed read* or *bad data*. Check has to know which, because only a failed read is worth retrying (G14).
 
 ### Bytecode
 
