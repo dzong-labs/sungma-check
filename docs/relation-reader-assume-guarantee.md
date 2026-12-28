@@ -76,7 +76,7 @@ RRG9. **Ends.** Every read gives an answer or an error in bounded time. Only fin
 
 ## Assumptions
 
-RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for the right to ask included.
+RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for whether the caller may ask included.
 
 RRA2. **A reported revision.** Readers are created at or before a revision the store has reported as its latest, and never at one still to come.
 
@@ -120,7 +120,7 @@ RRE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` l
 
 ## Non-guarantees
 
-- Whether whoever asked may know the answer. The reader checks nobody's rights, so only Check's own code may reach it.
+- Whether whoever asked may know the answer. The reader doesn't evaluate that, so only Check's own code may reach it.
 - Why there is none. The `not_defined` in Check's event comes from looking the name up, which isn't this reader's job.
 - The rewrite as somebody wrote it. Read keeps that.
 - Which subjects a relation's constraints admit. They are judged before a fact is stored.
