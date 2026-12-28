@@ -3,7 +3,7 @@ import SungmaCheck.Cases
 /-!
 # Edge cases about grounds
 
-The cases of `docs/assume-guarantee.md` about which facts a verdict rests on.
+The cases of `docs/check-assume-guarantee.md` about which facts a verdict rests on.
 -/
 
 namespace SungmaCheck.Cases

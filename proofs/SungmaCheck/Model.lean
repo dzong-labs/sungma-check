@@ -1,7 +1,7 @@
 /-!
 # Model
 
-The closure of `docs/assume-guarantee.md` at one revision.
+The closure of `docs/check-assume-guarantee.md` at one revision.
 -/
 
 namespace SungmaCheck

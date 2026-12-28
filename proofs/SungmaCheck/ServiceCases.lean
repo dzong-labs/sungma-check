@@ -5,7 +5,7 @@ import SungmaCheck.TimelineCases
 /-!
 # The piece around the evaluator on the edge cases
 
-E9, E15, E20, E21, E27, E28 and E31 of `docs/assume-guarantee.md`, with runs.
+E9, E15, E20, E21, E27, E28 and E31 of `docs/check-assume-guarantee.md`, with runs.
 Those who may ask are the members of `team:eng#member`, and the limit is 10.
 -/
 

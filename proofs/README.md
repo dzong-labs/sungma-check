@@ -1,6 +1,6 @@
 # Proofs
 
-A Lean 4 model of the closure Check answers about and of the snapshot at a revision, the statements of its main guarantees, a reference evaluator proved to meet them, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/assume-guarantee.md) as checked theorems. There is no evaluator in Rust yet: nothing here is about the code Check will run.
+A Lean 4 model of the closure Check answers about and of the snapshot at a revision, the statements of its main guarantees, a reference evaluator proved to meet them, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/check-assume-guarantee.md) as checked theorems. There is no evaluator in Rust yet: nothing here is about the code Check will run.
 
 | File | Holds |
 |------|-------|

@@ -1,11 +1,11 @@
 ---
-title: Assume-guarantee
+title: Check assume-guarantee
 type: note
 summary: The guarantees Check owes its callers, the preconditions and assumptions each rests on, and the edge cases that test each statement.
 status: evolving
 ---
 
-# Assume-guarantee
+# Check assume-guarantee
 
 Check answers one question: is this subject a member of the closure of this subjectset? A relation's name means nothing to Check. What membership implies is the caller's conclusion. Words follow [Sungma's glossary](https://github.com/dzong-labs/Sungma/tree/main/docs/glossary), and the storage and language rules this rests on are in [Sungma's specs](https://github.com/dzong-labs/Sungma/tree/main/docs/specs).
 
@@ -108,7 +108,7 @@ P5. **Acknowledged means readable.** Write acknowledges a write only once every 
 
 ## Assumptions
 
-A1, A2, A3 and A5 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it.
+A1, A2, A3 and A5 are about the store Check reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product. Each is either *trusted* (Check cannot see it fail; a failure can break a guarantee silently) or *detectable* (Check can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it. Check reads through two traits, and what each must do for A1 to A3 to hold is in a document of its own: [`RelationReader`](relation-reader-assume-guarantee.md) and [`FactReader`](fact-reader-assume-guarantee.md).
 
 A1. **Exact reads.** Every read in one check is made at that check's `R`, and a read that succeeds returns exactly the facts and the namespace version whose spans cover `R`. It may miss a write that hadn't been acknowledged when the check started, unless `R` was settled by then, or a fact written at or before `R` and acknowledged before the check started was checked against it (P5). It never misses an acknowledged one. All the reads of one check, those for G12 included, see a write whole or not at all: if one read misses it, they all do. Looking up a name is a read too: when it finds no id, no namespace version at or before `R` uses the name, with the same exception. Trusted.
 
@@ -306,4 +306,5 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Events for refused requests.** Whether a malformed question, or a caller who may not ask, leaves an event. Nor is it settled whether evaluating the right to ask leaves an event of its own.
 - **When the right to ask can't be settled.** A failed read while evaluating the right refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. The same happens to a right granted after the latest revision the store reports, even if the caller's token is newer, since the right is evaluated before the token is looked at. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same. Nor is it settled what the caller gets when the latest revision itself can't be read.
 - **Looking up names for `not_defined`.** Finding out whether Sungma has a record of a name can take a read that the verdict didn't need. What the event says when that read fails, and whether a record made after `R` counts, aren't settled.
+- **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation Check evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
 - **Who the subject can be at the endpoint.** Whether a caller may name any subject, or must present the subject's own token. If any, a caller can get round G12: she points a fact of her own at a set she may not ask about, `file:mine#viewer@team:payroll#member`, and asks whether bob is in `file:mine#viewer`. With a token, she can ask only about people who gave her theirs.
