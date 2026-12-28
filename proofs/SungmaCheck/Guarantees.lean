@@ -3,7 +3,7 @@ import SungmaCheck.Grounds
 /-!
 # Guarantees
 
-The guarantees of `docs/assume-guarantee.md`, stated over calls with no
+The guarantees of `docs/check-assume-guarantee.md`, stated over calls with no
 evaluator in sight. A call is judged against what it read. That is the snapshot
 at its revision once the revision is settled. A guarantee about a settled revision
 takes that as given, as `c.reads = S R`.

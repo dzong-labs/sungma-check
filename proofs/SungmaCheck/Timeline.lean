@@ -3,7 +3,7 @@ import SungmaCheck.Model
 /-!
 # Revisions
 
-The snapshot at `R` of `docs/assume-guarantee.md`, derived from what was written:
+The snapshot at `R` of `docs/check-assume-guarantee.md`, derived from what was written:
 namespace versions and the spans of facts.
 -/
 

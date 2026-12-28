@@ -4,7 +4,7 @@ import SungmaCheck.Guarantees
 /-!
 # The reference evaluator
 
-An evaluator that follows `docs/assume-guarantee.md` step by step, to compare
+An evaluator that follows `docs/check-assume-guarantee.md` step by step, to compare
 others with, and the proofs that its calls meet the guarantees. It follows the
 subjectsets the question's leads to, then takes the document's bounds over them.
 -/

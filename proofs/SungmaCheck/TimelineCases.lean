@@ -4,7 +4,7 @@ import SungmaCheck.Timeline
 /-!
 # Edge cases over revisions
 
-The cases of `docs/assume-guarantee.md` that turn on spans, retirement and
+The cases of `docs/check-assume-guarantee.md` that turn on spans, retirement and
 revisions, each over a history of writes.
 -/
 

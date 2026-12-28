@@ -3,7 +3,7 @@ import SungmaCheck.Closure
 /-!
 # Failed reads
 
-The bounds of `docs/assume-guarantee.md` when some reads fail or return bad
+The bounds of `docs/check-assume-guarantee.md` when some reads fail or return bad
 data.
 -/
 

@@ -3,7 +3,7 @@ import SungmaCheck.Guarantees
 /-!
 # Edge cases
 
-The cases of `docs/assume-guarantee.md`, with its rules and facts unless a
+The cases of `docs/check-assume-guarantee.md`, with its rules and facts unless a
 case defines its own.
 -/
 

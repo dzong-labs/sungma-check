@@ -3,7 +3,7 @@ import SungmaCheck.Reads
 /-!
 # Grounds
 
-The facts a member verdict is reached from (G3 of `docs/assume-guarantee.md`).
+The facts a member verdict is reached from (G3 of `docs/check-assume-guarantee.md`).
 -/
 
 namespace SungmaCheck

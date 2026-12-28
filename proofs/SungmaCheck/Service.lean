@@ -4,7 +4,7 @@ import SungmaCheck.Timeline
 /-!
 # Around the evaluator
 
-The piece of `docs/assume-guarantee.md` around the evaluator. It takes the latest
+The piece of `docs/check-assume-guarantee.md` around the evaluator. It takes the latest
 revision, asks whether the caller may ask, and records the event before it
 returns the result. One process serves many requests, whose steps may
 interleave, and may stop after any step. A run is what it did, in order.

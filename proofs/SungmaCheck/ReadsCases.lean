@@ -3,7 +3,7 @@ import SungmaCheck.Cases
 /-!
 # Edge cases with failures
 
-The cases of `docs/assume-guarantee.md` where something fails.
+The cases of `docs/check-assume-guarantee.md` where something fails.
 -/
 
 namespace SungmaCheck.Cases
