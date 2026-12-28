@@ -74,7 +74,7 @@ What an implementation assumes about its own store belongs with the implementati
 
 | Check assumes | Given by |
 | --- | --- |
-| A1, one complete view | FRG1 to FRG9 with FRA3, and FRG11 for finite lists |
+| A1, one complete view, apart from looking up names | FRG1 to FRG9 with FRA3, and FRG11 for finite lists |
 | A3, reads end | FRG11 |
 | Bad data is noticed | FRG6, FRG10 |
 | G3, every ground was read | FRG1, since the event cites these facts |
