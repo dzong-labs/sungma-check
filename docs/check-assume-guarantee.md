@@ -66,7 +66,7 @@ G4. **Never before the floor.** A verdict is at an `R` the store has reported as
 - With no floor, `R` is at or after the latest the store reports when asked once the check has started, so the verdict takes in every write acknowledged before that. Rests on A5.
 - When `z` is ahead of the latest the store reports, Check gives an error, before it evaluates anything, the right to ask included (G12).
 
-So Check asks the store for its latest only when there is no floor, when the floor is ahead of the newest revision it knows of, or when it last asked more than `Δ` ago or never has. The age counts from before the store was asked, not from when the answer came. Hearing of a revision in any other way doesn't make the age start again. If the store can't be asked, Check gives an error that says to retry, before it evaluates anything.
+So Check asks the store for its latest only when there is no floor, when the floor is ahead of the newest revision it knows of, or when it last asked more than `Δ` ago or never has. The age counts from before the store was asked, not from when the answer came. Hearing of a revision in any other way doesn't make the age start again. If the store can't be asked, Check gives an error that says to retry, before it evaluates anything. So when the store is down, Check is down: it never answers from what it remembers.
 
 G6. **No guesses.** Check answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of an assumption, or when its event can't be recorded. Rests on no assumption.
 
