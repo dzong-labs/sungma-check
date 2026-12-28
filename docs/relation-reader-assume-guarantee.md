@@ -19,20 +19,7 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
 - its *rewrite*, as bytecode.
 
-```rust
-pub trait RelationReader {
-    fn relation(&self, id: RelationId, revision: Revision)
-        -> impl Future<Output = Result<Option<Relation>, ReadError>> + Send;
-}
-
-pub struct RelationId { pub namespace: NamespaceId, pub name: NameId }
-
-pub struct Relation { pub id: RelationId, pub epoch: Revision, pub rewrite: Bytecode }
-
-pub enum ReadError { Failed, BadData }
-```
-
-An answer is a relation, `None`, or an error. `None` means that no relation of that name is live at `R`. An error is either a *failed read* or *bad data*. Check has to know which, because only a failed read is worth retrying (G14).
+A question is an identifier and a revision `R`. An answer is a relation, `None`, or an error. `None` means that no relation of that name is live at `R`. An error is either a *failed read* or *bad data*. Check has to know which, because only a failed read is worth retrying (G14).
 
 ### Bytecode
 
@@ -132,6 +119,6 @@ RE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` le
 
 ## Open questions
 
-- **How the two readers share a snapshot (RR5).** Each call carries only `R`, and before `R` is settled two reads at `R` can see different writes. Either each implementation makes them agree by means of its own, or a check first opens one snapshot at `R` and both readers are taken from it. The second makes the promise visible in the types, and a mistake harder.
+- **How the two readers share a snapshot (RR5).** Each call carries only `R`, and before `R` is settled two reads at `R` can see different writes. Either each implementation makes them agree by means of its own, or a check first opens one snapshot at `R` and both readers are taken from it. The second makes it harder to mix two snapshots by mistake.
 - **Whether operands carry their length.** A check that stops early in one operand has to scan past the rest of it to reach the next. A length would let it jump, and would be one more thing to get wrong.
 - **How deep bytecode may nest.** Nothing here limits it. An evaluator that calls itself for each operator needs a limit, and Write would have to refuse what passes it.

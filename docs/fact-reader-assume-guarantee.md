@@ -15,25 +15,13 @@ No code meets this yet.
 
 A fact binds a subject to a subjectset. The facts *stored under* `n` at `R` are those bound to `n` whose span covers `R`. Each comes with the revision it was *written* at, where that span opened.
 
-There are three ways to ask about them:
+There are three questions, each about one subjectset at one revision `R`:
 
-```rust
-pub trait FactReader {
-    /// When `set@subject` was written, or `None` when it isn't stored.
-    fn written(&self, set: &Subjectset, subject: &Subject, revision: Revision)
-        -> impl Future<Output = Result<Option<Revision>, ReadError>> + Send;
+- `written`: when was this subject's fact written? The answer is a revision, or `None` when it isn't stored. It finds one subject without listing the rest.
+- `subjectsets`: which of the subjects are themselves subjectsets? The answer is a list of them, each with the revision its fact was written at. It says where to look next.
+- `subjects`: what are all the subjects? The answer is a list like the last. It serves `(t, q)`.
 
-    /// The subjects that are themselves subjectsets.
-    fn subjectsets(&self, set: &Subjectset, revision: Revision)
-        -> impl Future<Output = Result<Vec<(Subjectset, Revision)>, ReadError>> + Send;
-
-    /// Every subject.
-    fn subjects(&self, set: &Subjectset, revision: Revision)
-        -> impl Future<Output = Result<Vec<(Subject, Revision)>, ReadError>> + Send;
-}
-```
-
-`written` finds one subject without listing the rest, `subjectsets` finds where to look next, and `subjects` is for `(t, q)`. An error is a *failed read* or *bad data*, as it is for `RelationReader`.
+Any of them can give an error instead: a *failed read* or *bad data*, as it is for `RelationReader`.
 
 Stored isn't the same as counting. A fact counts when it is stored and every relation it refers to is live, with an epoch at or before the revision the fact was written at. **The reader says what is stored, and Check judges what counts.** The reader needs no relations to do its part.
 
