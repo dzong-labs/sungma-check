@@ -17,11 +17,24 @@ A fact binds a subject to a subjectset. The facts *stored under* `n` at `R` are 
 
 There are three questions, each about one subjectset at one revision `R`:
 
-- `written`: when was this subject's fact written? The answer is a revision, or none when it isn't stored. It finds one subject without listing the rest.
-- `subjectsets`: which of the subjects are themselves subjectsets? The answer is a list of them, each with the revision its fact was written at. It says where to look next.
-- `subjects`: what are all the subjects? The answer is a list like the last. It serves `(t, q)`.
+```ebnf
+⟨question⟩    ::= 'written' ⟨subjectset⟩ ⟨subject⟩ ⟨revision⟩
+                | 'subjectsets' ⟨subjectset⟩ ⟨revision⟩
+                | 'subjects' ⟨subjectset⟩ ⟨revision⟩
 
-Any of them can give an error instead: a *failed read* or *bad data*, as it is for `RelationReader`.
+⟨written⟩     ::= ⟨revision⟩ | 'none' | ⟨error⟩
+⟨subjectsets⟩ ::= { ⟨subjectset⟩ ⟨revision⟩ } | ⟨error⟩
+⟨subjects⟩    ::= { ⟨subject⟩ ⟨revision⟩ } | ⟨error⟩
+
+⟨subject⟩     ::= ⟨identity⟩ | ⟨subjectset⟩ | ⟨resource member⟩
+⟨error⟩       ::= 'failed read' | 'bad data'
+```
+
+Each question has an answer of the same name. The revision in an answer is the one a fact was written at.
+
+- `written`: when was this subject's fact written? The answer is *none* when it isn't stored. It finds one subject without listing the rest.
+- `subjectsets`: which of the subjects are themselves subjectsets? It says where to look next.
+- `subjects`: what are all the subjects? It serves `(t, q)`.
 
 Stored isn't the same as counting. A fact counts when it is stored and every relation it refers to is live, with an epoch at or before the revision the fact was written at. **The reader says what is stored, and Check judges what counts.** The reader needs no relations to do its part.
 

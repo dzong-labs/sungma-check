@@ -19,26 +19,41 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
 - its *rewrite*, as bytecode.
 
-A question is an identifier and a revision `R`. An answer is a relation, *none*, or an error. *None* means that no relation of that name is live at `R`. An error is either a *failed read* or *bad data*. Check has to know which, because only a failed read is worth retrying (G14).
+What is asked, and what can come back:
+
+```ebnf
+⟨question⟩   ::= ⟨identifier⟩ ⟨revision⟩
+⟨answer⟩     ::= ⟨relation⟩ | 'none' | ⟨error⟩
+⟨relation⟩   ::= ⟨identifier⟩ ⟨epoch⟩ ⟨rewrite⟩
+⟨identifier⟩ ::= ⟨namespace⟩ ⟨name⟩
+⟨epoch⟩      ::= ⟨revision⟩
+⟨error⟩      ::= 'failed read' | 'bad data'
+```
+
+The revision asked about is `R`. *None* means that no relation of that name is live at `R`. Check has to know which error it got, because only a failed read is worth retrying (G14).
 
 ### Bytecode
 
 A rewrite is a list of 32-bit integers, with each operator before its operands:
 
-| Operator | Integer | Followed by |
-| --- | --- | --- |
-| `THIS` | 1 | nothing |
-| `COMPUTED` | 2 | a name |
-| `FACT_TO` | 3 | the name facts are read under, then the computed name |
-| `UNION` | 4 | the number of operands, then each operand |
-| `INTERSECTION` | 5 | the number of operands, then each operand |
-| `EXCLUSION` | 6 | the base, then the excluded side |
+```ebnf
+⟨rewrite⟩      ::= ⟨this⟩ | ⟨computed⟩ | ⟨fact-to⟩ | ⟨union⟩ | ⟨intersection⟩ | ⟨exclusion⟩
+⟨this⟩         ::= 1
+⟨computed⟩     ::= 2 ⟨name⟩
+⟨fact-to⟩      ::= 3 ⟨factset⟩ ⟨name⟩
+⟨union⟩        ::= 4 ⟨count⟩ ⟨rewrite⟩ { ⟨rewrite⟩ }     with exactly ⟨count⟩ rewrites
+⟨intersection⟩ ::= 5 ⟨count⟩ ⟨rewrite⟩ { ⟨rewrite⟩ }     with exactly ⟨count⟩ rewrites
+⟨exclusion⟩    ::= 6 ⟨base⟩ ⟨excluded⟩
+⟨base⟩         ::= ⟨rewrite⟩
+⟨excluded⟩     ::= ⟨rewrite⟩
+⟨factset⟩      ::= ⟨name⟩
+```
 
 The order says how the parts nest, so no parentheses are needed. `(this | editor) ! banned`, with `editor` 5 and `banned` 9, is `6, 4, 2, 1, 2, 5, 2, 9`.
 
-A name in bytecode has no namespace. The name after `COMPUTED`, and the first after `FACT_TO`, belong to the relation's own namespace. The second after `FACT_TO` belongs to the namespace of whichever resource a fact leads to.
+A name in bytecode has no namespace. The name in ⟨computed⟩ and the ⟨factset⟩ belong to the relation's own namespace. The other name in ⟨fact-to⟩ belongs to the namespace of whichever resource a fact leads to.
 
-Bytecode is *well formed* when every operator is one of these, every operand is there, a union or an intersection has at least one, and nothing is left over.
+Bytecode is *well formed* when the whole list is one ⟨rewrite⟩, with nothing left over.
 
 ## Guarantees
 
