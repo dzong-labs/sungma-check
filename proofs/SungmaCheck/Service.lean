@@ -17,8 +17,8 @@ open Guarantees Evaluator Revision Snapshot Library
 structure Moment where
   filter : Library.Moment
   question : Library.Moment
-  /-- G12 promises both checks at one `R`, and a check takes only a floor, so
-  nothing in the library gives this. -/
+  /-- G12 promises both checks at one `R`. The service reads the latest once and
+  gives it to both. -/
   one_latest : question.reply = filter.reply
 
 /-- Why a request was refused. -/

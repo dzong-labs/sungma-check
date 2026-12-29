@@ -318,6 +318,60 @@ fn with_no_revision_nothing_is_evaluated_and_the_event_says_why() {
 }
 
 #[test]
+fn e50_two_checks_at_a_given_head_do_not_ask_the_store() -> TestResult {
+    let events = MemoryEventStore::default();
+    let history = write(rules()?, 3, &file(VIEWER), "alice");
+    let factory = views(write(history, 8, &file(BANNED), "alice"));
+    let closures = start(10, factory.clone(), events.clone());
+    let asked = Question {
+        floor: Some(Revision(5)),
+        ..question(&file(VIEWER), "alice")
+    };
+    let reply = spin_on(closures.probe_at(Ok(Revision(5)), name("service"), asked.clone()));
+    assert_eq!(reply, CheckResult::Member(Revision(5)));
+    let event = only(&events);
+    assert!(
+        event
+            .as_ref()
+            .is_some_and(|event| event.caller == name("service") && event.question == asked)
+    );
+    assert_eq!(told(event), Some((reply, Some(Revision(5)), vec![])));
+    let banned = question(&file(BANNED), "alice");
+    let second = spin_on(closures.probe_at(Ok(Revision(5)), name("service"), banned));
+    assert_eq!(second, CheckResult::NotMember(Revision(5)));
+    let twice = ["lookup", "readers", "lookup", "readers"];
+    assert_eq!(logged(&factory), twice);
+    Ok(())
+}
+
+#[test]
+fn e50_nothing_is_evaluated_at_a_given_head_that_cannot_be_used() {
+    let cases = [
+        (
+            Ok(Revision(10)),
+            RETRY,
+            Some(Revision(10)),
+            Reason::TokenAhead,
+        ),
+        (Err(down()), RETRY, None, Reason::FailedRead),
+        (Err(garbled()), NO_RETRY, None, Reason::BadData),
+    ];
+    for (head, reply, revision, reason) in cases {
+        let events = MemoryEventStore::default();
+        let factory = Views::default();
+        let closures = start(20, factory.clone(), events.clone());
+        let asked = Question {
+            floor: Some(Revision(11)),
+            ..question(&file(VIEWER), "alice")
+        };
+        let given = spin_on(closures.probe_at(head, name("service"), asked));
+        assert_eq!(given, reply);
+        assert_eq!(told(only(&events)), Some((reply, revision, vec![reason])));
+        assert!(logged(&factory).is_empty());
+    }
+}
+
+#[test]
 fn e27_the_event_store_is_down() -> TestResult {
     let events = MemoryEventStore::default().keeping(Keeping::Down);
     let history = write(rules()?, 3, &file(VIEWER), "alice");
@@ -510,6 +564,11 @@ fn sorted_calls(names: &MemoryNames) -> Vec<Vec<String>> {
     names.calls().into_iter().map(sorted).collect()
 }
 
+fn logged(factory: &Views) -> Vec<&'static str> {
+    let log = factory.log.lock();
+    log.unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 fn created(factory: &Views) -> Vec<Revision> {
     factory
         .created
@@ -602,8 +661,7 @@ fn names_are_looked_up_after_the_head_is_read() -> TestResult {
     let factory = views(rules()?);
     let closures = start(10, factory.clone(), MemoryEventStore::default());
     ask(&closures, &file(VIEWER), "alice");
-    let log = factory.log.lock().map(|log| log.clone());
-    assert!(log.is_ok_and(|log| log == ["head", "lookup", "readers"]));
+    assert_eq!(logged(&factory), ["head", "lookup", "readers"]);
     Ok(())
 }
 

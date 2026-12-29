@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::{
     CheckResult, DepthLimit, EvaluationError, Event, EventId, EventStore, Fact, FactReader,
     HeadReader, Identity, NameReader, NoRevision, ProcessId, Question, ReadError, Reason,
-    Recording, RelationReader, Revision, Subject, Subjectset, Verdict, evaluate, head_revision,
+    Recording, RelationReader, Revision, Subject, Subjectset, Verdict, evaluate, head::choose,
     name::look_up,
 };
 
@@ -108,7 +108,17 @@ where
     }
 
     pub async fn probe(&self, caller: Identity, question: Question) -> CheckResult {
-        let (revision, found) = match head_revision(&self.head, question.floor).await {
+        let head = self.head.head().await;
+        self.probe_at(head, caller, question).await
+    }
+
+    pub async fn probe_at(
+        &self,
+        head: Result<Revision, ReadError>,
+        caller: Identity,
+        question: Question,
+    ) -> CheckResult {
+        let (revision, found) = match choose(head, question.floor) {
             Ok(revision) => (Some(revision), self.find(&question, revision).await),
             Err(none) => unread(none),
         };
