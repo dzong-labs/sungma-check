@@ -37,7 +37,14 @@ pub async fn head_revision<H: HeadReader + Sync>(
     store: &H,
     floor: Option<Revision>,
 ) -> Result<Revision, NoRevision> {
-    let head = store.head().await.map_err(NoRevision::HeadUnread)?;
+    choose(store.head().await, floor)
+}
+
+pub(crate) fn choose(
+    head: Result<Revision, ReadError>,
+    floor: Option<Revision>,
+) -> Result<Revision, NoRevision> {
+    let head = head.map_err(NoRevision::HeadUnread)?;
     if floor.is_some_and(|floor| head < floor) {
         return Err(NoRevision::FloorAhead { head });
     }
