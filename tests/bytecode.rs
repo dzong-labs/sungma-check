@@ -42,6 +42,49 @@ fn the_document_example() -> TestResult {
     Ok(())
 }
 
+fn bytes(words: &[u32]) -> Vec<u8> {
+    words.iter().copied().flat_map(u32::to_be_bytes).collect()
+}
+
+#[test]
+fn the_document_examples_from_their_bytes() -> TestResult {
+    let examples: [(&[u32], &[u8]); 4] = [
+        (&[1], b"\0\0\0\x01"),
+        (
+            &[4, 2, 1, 2, 5],
+            b"\0\0\0\x04\0\0\0\x02\0\0\0\x01\0\0\0\x02\0\0\0\x05",
+        ),
+        (
+            &[6, 4, 2, 1, 2, 5, 2, 9],
+            b"\0\0\0\x06\0\0\0\x04\0\0\0\x02\0\0\0\x01\0\0\0\x02\0\0\0\x05\0\0\0\x02\0\0\0\x09",
+        ),
+        (
+            &[4, 2, 1, 3, 3, 4],
+            b"\0\0\0\x04\0\0\0\x02\0\0\0\x01\0\0\0\x03\0\0\0\x03\0\0\0\x04",
+        ),
+    ];
+    for (words, bytes) in examples {
+        assert_eq!(Bytecode::from_bytes(bytes)?.words(), words);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_that_uses_all_four_bytes() -> TestResult {
+    let bytecode = Bytecode::from_bytes(&[0, 0, 0, 2, 0x12, 0x34, 0x56, 0x78])?;
+    assert_eq!(bytecode.words(), [2, 0x1234_5678]);
+    Ok(())
+}
+
+#[test]
+fn bytes_that_are_not_whole_words() {
+    for length in [1, 2, 3, 5, 6, 7] {
+        let why = format!("bytecode: a length in bytes of {length} isn't a multiple of four");
+        let read = Bytecode::from_bytes(&vec![0; length]);
+        assert_eq!(read, Err(ReadError::BadData(why)));
+    }
+}
+
 #[test]
 fn every_operator_and_any_name() -> TestResult {
     let fact_to = Expr::FactTo {
@@ -199,7 +242,9 @@ proptest! {
 
     #[test]
     fn nothing_outside_the_grammar_is_taken(words in word_lists()) {
-        match Bytecode::new(words.as_slice()) {
+        let read = Bytecode::new(words.as_slice());
+        prop_assert_eq!(&Bytecode::from_bytes(&bytes(&words)), &read);
+        match read {
             Ok(bytecode) => {
                 prop_assert_eq!(walk(bytecode.rewrite()?)?.words(), words);
             }

@@ -17,6 +17,17 @@ impl Bytecode {
         Err(bad_data(&format!("{what} at word {at}")))
     }
 
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReadError> {
+        let (words, []) = bytes.as_chunks() else {
+            let length = bytes.len();
+            return Err(bad_data(&format!(
+                "a length in bytes of {length} isn't a multiple of four"
+            )));
+        };
+        let words: Arc<[u32]> = words.iter().copied().map(u32::from_be_bytes).collect();
+        Self::new(words)
+    }
+
     #[must_use]
     pub fn words(&self) -> &[u32] {
         &self.0
