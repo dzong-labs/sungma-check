@@ -5,7 +5,7 @@
 -->
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/dzong-labs/sungma-check/badge)](https://scorecard.dev/viewer/?uri=github.com/dzong-labs/sungma-check)
 
-Sungma's Check library: answers whether a subject holds a relation on an object
+Sungma's Check library: answers whether a subject is a member of a subjectset
 
 [ROADMAP.md](ROADMAP.md) lists what's planned. To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability, see [SECURITY.md](SECURITY.md). Sungma-check is licensed under [Apache-2.0](LICENSE).
 

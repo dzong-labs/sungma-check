@@ -124,7 +124,7 @@ def SaysWhenToRetry : Prop :=
     (retry = true ↔ c.failedRead ∨ c.Ahead ∨ ¬ c.recorded)
 
 /-- The guarantees stated on calls. G5, G8 and what gets an error follow from
-them. G10 and G11 are in `Service.lean`. -/
+them. G10 and G11 are in `Library.lean`. -/
 structure Meets : Prop where
   sound : Sound calls
   complete : Complete calls

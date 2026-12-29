@@ -7,7 +7,7 @@ status: evolving
 
 # FactReader assume-guarantee
 
-Check creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [the Check library's document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
+*Check* here is the Check library. It creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [the Check library's document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
 
 ## Model
 

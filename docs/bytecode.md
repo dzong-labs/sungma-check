@@ -7,7 +7,7 @@ status: evolving
 
 # Bytecode
 
-A relation's rewrite reaches Check as *bytecode*, a list of unsigned 32-bit integers. A compiler writes it, and Check interprets it. Check never sees the language the rewrite was written in.
+A relation's rewrite reaches Check as *bytecode*, a list of unsigned 32-bit integers. *Check* here is the Check library. A compiler writes it, and Check interprets it. Check never sees the language the rewrite was written in.
 
 ## Format
 

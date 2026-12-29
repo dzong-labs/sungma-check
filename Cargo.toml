@@ -2,7 +2,7 @@
 name = "sungma-check"
 version = "0.1.0"
 edition = "2024"
-description = "Sungma's Check service: answers whether a subject holds a relation on an object"
+description = "Sungma's Check library: answers whether a subject is a member of a subjectset"
 license = "Apache-2.0"
 repository = "https://github.com/dzong-labs/sungma-check"
 exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/examples", "/fuzz", "/proofs", "/scripts"]

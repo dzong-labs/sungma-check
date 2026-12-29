@@ -17,6 +17,11 @@ inductive Choice where
   | badData
   deriving DecidableEq
 
+def Choice.revision : Choice → Option Nat
+  | .read R => some R
+  | .ahead latest => some latest
+  | _ => none
+
 /-- G14: whether the error given with nothing to read at says to retry. -/
 def Choice.retry : Choice → Bool
   | .badData => false

@@ -1,9 +1,9 @@
 /-!
 # Refusals without a valid caller token
 
-The events of G10 that `docs/check-assume-guarantee.md` keeps apart from the rest.
-They have numbers of their own, apart from those of `Service.Run`, so no number of
-them changes what a run may do.
+The events of G19 that `docs/check-service-assume-guarantee.md` keeps apart from
+the rest. They have numbers of their own, apart from those of `Service.service`, so
+no number of them changes what a run may do.
 -/
 
 namespace SungmaCheck.Refusals
@@ -215,14 +215,14 @@ theorem fold (steps : List Step) (ok : Sound cap b) :
 theorem sound_empty : Sound cap .empty :=
   ⟨rfl, Nat.zero_le _, fun _ h => (nomatch h), fun _ h => (nomatch h)⟩
 
-/-- G10: every refused attempt is in an event sent or in a count, cause by
+/-- G19: every refused attempt is in an event sent or in a count, cause by
 cause. -/
 theorem each_attempt_is_recorded_or_counted (cap : Nat) (steps : List Step) (f : Fault) :
     (after cap steps).faults.count f = (steps.filterMap Step.fault).count f := by
   have := (fold steps (sound_empty (cap := cap))).2 f
   simpa [after, Book.empty, Book.faults] using this
 
-/-- G10: an attempt left out is counted under its address when that address is
+/-- G19: an attempt left out is counted under its address when that address is
 tracked or there is room for it, and by cause alone otherwise. -/
 theorem left_out_is_counted (a : Attempt) :
     (b.count cap a).left = b.left ++ [b.cause cap a] ∧
@@ -247,7 +247,7 @@ theorem count_by_fate (l : List Event) (f : Fault) :
   | nil => rfl
   | cons e l ih => cases h : e.fate <;> simp [h, List.count_append, ih] <;> omega
 
-/-- G10: what the acknowledged events lack of the attempts is what was given up
+/-- G19: what the acknowledged events lack of the attempts is what was given up
 on, what is pending, and the counts not yet sent. -/
 theorem stored_lacks_only (cap : Nat) (steps : List Step) (f : Fault) :
     (steps.filterMap Step.fault).count f =
@@ -259,7 +259,7 @@ theorem stored_lacks_only (cap : Nat) (steps : List Step) (f : Fault) :
     count_by_fate]
   rfl
 
-/-- G10: these events are numbered from zero, and counts name a limited number of
+/-- G19: these events are numbered from zero, and counts name a limited number of
 addresses. -/
 theorem sound_after (cap : Nat) (steps : List Step) : Sound cap (after cap steps) :=
   (fold steps sound_empty).1
