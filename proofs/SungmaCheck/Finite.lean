@@ -183,7 +183,7 @@ theorem gamma_congr {X Y : Guess} {s : Subject}
   ⟨fun h => L.holds_of_sides (fun m b p => (same m b p).2) h within,
     fun h => L.holds_of_sides (fun m b p => (same m b p).1) h within⟩
 
-private theorem countP_lt {α} {p q : α → Bool} {l : List α} (le : ∀ x ∈ l, p x → q x)
+theorem countP_lt {α} {p q : α → Bool} {l : List α} (le : ∀ x ∈ l, p x → q x)
     (more : ∃ x ∈ l, q x ∧ p x = false) : l.countP p < l.countP q := by
   obtain ⟨x, hx, hq, hp⟩ := more
   obtain ⟨front, back, rfl⟩ := List.append_of_mem hx

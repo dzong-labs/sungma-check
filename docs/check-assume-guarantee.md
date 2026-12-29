@@ -92,13 +92,13 @@ G12. **Asks first.** The endpoint evaluates a question only for a caller who may
 
 Rests on A1, on A5 and A9 for how soon a former reader is refused, and on A6 for who the caller is.
 
-G14. **Says when to retry.** An error says to retry exactly when a read failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
+G14. **Says when to retry.** An error says to retry exactly when a read the check made failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
 G15. **Knows the caller.** The caller is the identity its token names, never one that the request states. A request without a valid caller token is refused before anything else in it is looked at. A caller token is one that was issued to the caller itself. One that it holds for somebody else is good only as a subject token, and is refused as a caller token. Otherwise a service could act as any person who came to it, ask whatever that person may ask, and the event would name the wrong caller. Rests on A6.
 
 G16. **Knows the subject.** At the endpoint, the subject is the identity that a second token names, the subject's own, and never one that the request states. So a caller can ask only about somebody whose token it holds. One that asks about itself sends its own token as both, which is the only case of one token for two parts. A question without a valid subject token is refused. The evaluator takes a subject of any kind, but a subjectset or a resource member has no token, so only Sungma's own services can ask about one. Rests on A6.
 
-G17. **Bounded work.** A request past a size limit is refused before it is evaluated, and an evaluation stops at a limit that the deployment sets and no caller can raise. Rests on no assumption.
+G17. **Bounded work.** A request past a size limit is refused before it is evaluated, and an evaluation ends in an error when the path it takes reaches a subjectset it hasn't met yet by more facts in a row than a limit, which the deployment sets and no caller can raise. It evaluates no subjectset twice, so its work is bounded by the facts and relations in the view, and not by the number of paths through them. Rests on no assumption.
 
 G18. **Keeps tokens to itself.** No key, and no token that a request presents as one, appears in a result, a refusal, an event or a log. An event names the caller and the subject by identity. Rests on no assumption.
 
@@ -193,7 +193,8 @@ What Check doesn't stop:
 - **A stolen token,** until it expires.
 - **A caller that ignores the answer,** or takes an error for a yes. The caller guards its own resource.
 - **The wrong caller made a reader.** Check goes by the facts, and Write decides who may write them.
-- **Many requests at once.** G17 bounds each one. How many a caller may send is for the endpoint to limit, and is an open question.
+- **One question that reaches many facts.** The limit is on the length of a path, so a question can cost as much as all the facts it leads to. Whoever can write facts can make that many, with a wide set of groups for example.
+- **Many requests at once.** G17 bounds each one only as far as that. How many a caller may send is for the endpoint to limit, and is an open question.
 - **A token put where a name or an id belongs.** When it fits the grammar, it is recorded as part of the question.
 - **Learning from how long an answer takes.**
 
@@ -308,7 +309,7 @@ E36. **A failed read that only seems not to matter.** `viewer` is `editor | (own
 
 E38. **A member with no grounds to cite.** `viewer` is `(editor ! (parent, q)) | (owner & (parent, q))`, and `editor` and `q` are `this`. Facts put alice in `editor`, in `owner` and in `folder:specs#q`, nothing else is written except perhaps under `parent`, and `parent` fails to read. If `parent` leads to a `q` that holds her, the right side does too, and if not, the left side does, so she is a member either way. But if `file:x#parent@folder:specs#...` is what the read would have returned, her membership rests on that fact, and Check never saw it. No facts it did read are grounds in both cases, so it gives an error, which says to retry. Tests G2, G3, G14.
 
-E25. **A limit passed.** A chain of subjectsets is longer than Check follows. An error, never not member. Another path might have reached a verdict first, so whether this question gives a verdict or an error can depend on the order of evaluation. If it gives a verdict, the verdict is the same one. If it gives an error and no read failed, the error says not to retry. Tests G5, G6, G14.
+E25. **A limit passed.** A chain of facts, each leading to the next subjectset, is longer than Check follows. An error, never not member. Another path might have reached a verdict first, so whether this question gives a verdict or an error can depend on the order of evaluation. If it gives a verdict, the verdict is the same one. If it gives an error and no read failed, the error says not to retry. Tests G5, G6, G14.
 
 E27. **The event store is down.** Check reaches a verdict and can't record it. The caller gets an error that says to retry. Tests G6, G10, G14.
 
@@ -379,10 +380,23 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 
 **Reconsider if** callers need to tell the causes apart, or if retries after a failed read add load to a store that is already struggling.
 
+### What the limit counts (G17)
+
+**Chosen:** the facts followed in a row, 100 unless the deployment sets another number.
+
+| Option | For | Against |
+| --- | --- | --- |
+| Every subjectset passed through | Simple. | A chain of computed relations that Write accepts can be longer than the limit, and then no check that has to walk it gives a verdict. |
+| **Facts followed in a row** | Only what the facts can make long is limited. A namespace has only so many relations, so computed ones end by themselves. | Doesn't limit how much one check reads. |
+| All subjectsets evaluated | Limits the work of one check. | A member of a large, shallow set of groups gets an error because of its size. |
+
+- **The limit is on the path the check took,** which needn't be the shortest. Among more than a hundred groups that all contain each other, a check can pass the limit though each is one fact from the rest.
+
+**Reconsider if** large sets of groups make single checks too costly.
+
 ## Open questions
 
 - **Whether Write warns about a cycle through an exclusion.** Check gives an error when a verdict hangs on one (E15). Write can't refuse every namespace that could form one without refusing models whose facts never do, and because each namespace is written on its own, a later version of one can complete a cycle through another. It could still warn.
-- **What the limit counts.** A limit on subjectsets passed through, such as 100, can be shorter than a chain of computed relations that Write accepts, such as 500, and then a check that has to walk one can never answer. The proposal is to count only steps that read facts. Work can also grow with the number of paths, so total work may need a limit of its own.
 - **Restoring a namespace or a relation.** A retired namespace or relation that is restored is the same one, live again, so the facts that refer to it count again, and facts about a later one of the same name don't. The epoch alone can't tell those apart once an old epoch is back, so restoring needs more than this document's rule for when a fact counts. Nothing here covers a relation that is live twice.
 - **Facts under a relation that stops reading `this` (E32).** A namespace edit can hide them and a later one bring them back, without anyone writing a fact. A relation that starts to read `this` again could count as another relation.
 - **How other services evaluate.** Write, Read and the endpoint itself guard their work with questions on Sungma's own relations, which no caller may ask about through the endpoint. They need a way to evaluate without it, such as a library or a private route.

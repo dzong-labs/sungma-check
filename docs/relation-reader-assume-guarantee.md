@@ -48,6 +48,8 @@ A rewrite is a list of 32-bit integers, with each operator before its operands:
 
 The order says how the parts nest, so no parentheses are needed. `(this | editor) ! banned`, with `editor` 5 and `banned` 9, is `6, 4, 2, 1, 2, 5, 2, 9`.
 
+A ⟨name⟩ is any 32-bit integer, and a ⟨count⟩ is one from 1 up. Both are unsigned. Nothing limits how deep rewrites nest, so whatever reads bytecode can't rely on it being shallow.
+
 A name in bytecode has no namespace. The name in ⟨computed⟩ and the ⟨factset⟩ belong to the relation's own namespace. The other name in ⟨fact-to⟩ belongs to the namespace of whichever resource a fact leads to.
 
 Bytecode is *well formed* when the whole list is one ⟨rewrite⟩, with nothing left over.
@@ -143,4 +145,3 @@ The same `R` doesn't by itself give RRG5. Two reads at `R` can differ if a write
 ## Open questions
 
 - **Whether operands carry their length.** A check that stops early in one operand has to scan past the rest of it to reach the next. A length would let it jump, and would be one more thing to get wrong.
-- **How deep bytecode may nest.** Nothing here limits it. An evaluator that calls itself for each operator needs a limit, and a rewrite that passes it would have to be refused before it is stored.

@@ -1370,6 +1370,32 @@ theorem verdict_recorded {recorded : Bool} {r verdict : Result} {T : Nat}
   | true => exact ⟨rfl, h⟩
   | false => rcases v with rfl | rfl <;> cases h
 
+/-- What each verdict comes with gives G1, G2, G3, G4 and G6. -/
+theorem meets_of_verdicts {C : Call → Prop}
+    (facts : ∀ c, C c →
+      (∀ T, c.result = .member T → (c.revision = some T ∧ c.question.Accepts T) ∧ ¬ c.limited ∧
+        c.recorded ∧ c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
+      (∀ T, c.result = .notMember T → (c.revision = some T ∧ c.question.Accepts T) ∧
+        ¬ c.limited ∧ c.recorded ∧ c.got.DecidedOut c.question.set c.question.subject)) :
+    Sound C ∧ Complete C ∧ Grounded C ∧ Latest C ∧ NoGuesses C := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · intro c hc T h
+    exact Reads.decidedIn_in c.completes ((facts c hc).1 T h).2.2.2.1
+  · intro c hc T h
+    exact Reads.decidedOut_out c.completes ((facts c hc).2 T h).2.2.2
+  · intro c hc T h
+    exact ((facts c hc).1 T h).2.2.2.2
+  · intro c hc T h
+    rcases h with h | h
+    · exact ((facts c hc).1 T h).1
+    · exact ((facts c hc).2 T h).1
+  · intro c hc
+    refine ⟨fun T h S hS => Reads.decidedIn_in hS ((facts c hc).1 T h).2.2.2.1,
+      fun T h S hS => Reads.decidedOut_out hS ((facts c hc).2 T h).2.2.2, fun T h => ?_⟩
+    rcases h with h | h
+    · exact ⟨((facts c hc).1 T h).2.1, ((facts c hc).1 T h).2.2.1⟩
+    · exact ⟨((facts c hc).2 T h).2.1, ((facts c hc).2 T h).2.2.1⟩
+
 /-- The evaluator's calls meet G1, G2, G3, G4, G6, G9 and G14, over every store,
 limit, question and revision. -/
 theorem meets : Meets Calls := by
@@ -1387,23 +1413,8 @@ theorem meets : Meets Calls := by
     · obtain ⟨rec, h⟩ := verdict_recorded (.inr rfl) h
       obtain ⟨rfl, accepts, limit, isOut⟩ := sound.notMember T h
       exact ⟨⟨rfl, accepts⟩, Bool.eq_false_iff.1 limit, rec, isOut⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro c hc T h
-    exact Reads.decidedIn_in c.completes ((facts c hc).1 T h).2.2.2.1
-  · intro c hc T h
-    exact Reads.decidedOut_out c.completes ((facts c hc).2 T h).2.2.2
-  · intro c hc T h
-    exact ((facts c hc).1 T h).2.2.2.2
-  · intro c hc T h
-    rcases h with h | h
-    · exact ((facts c hc).1 T h).1
-    · exact ((facts c hc).2 T h).1
-  · intro c hc
-    refine ⟨fun T h S hS => Reads.decidedIn_in hS ((facts c hc).1 T h).2.2.2.1,
-      fun T h S hS => Reads.decidedOut_out hS ((facts c hc).2 T h).2.2.2, fun T h => ?_⟩
-    rcases h with h | h
-    · exact ⟨((facts c hc).1 T h).2.1, ((facts c hc).1 T h).2.2.1⟩
-    · exact ⟨((facts c hc).2 T h).2.1, ((facts c hc).2 T h).2.2.1⟩
+  obtain ⟨g1, g2, g3, g4, g6⟩ := meets_of_verdicts facts
+  refine ⟨g1, g2, g3, g4, g6, ?_, ?_⟩
   · rintro _ ⟨St, limit, q, R, recorded, S, completes, rfl⟩ T decides at_ accepts unlimited rec
     cases at_
     have sound := says St limit q R (got St (evaluate St limit q R).followed S) (got_agrees _ _ _)
