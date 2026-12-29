@@ -4,7 +4,10 @@ How Sungma-check's parts fit together. The [README](README.md) says what Sungma-
 
 ## Parts
 
-None yet. Each part gets a line here as it lands: its one job, and what it depends on.
+Each part gets a line here: its one job, and what it depends on.
+
+- **Reader ports** (`src/read.rs`, `src/relation.rs`, `src/fact.rs`): the types Check reads, and the [`RelationReader`](docs/relation-reader-assume-guarantee.md) and [`FactReader`](docs/fact-reader-assume-guarantee.md) traits it reads them through. Depends on the standard library only.
+- **Testkit** (`src/testkit.rs`, behind the `testkit` feature): both readers in memory, over a history of writes, for tests. Depends on the reader ports.
 
 ## Design decisions
 
