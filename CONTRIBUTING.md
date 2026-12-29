@@ -30,6 +30,7 @@ CI's `passed` check must succeed. It runs these, and the hooks run most of them 
 - Dependency graph: `cargo deny --locked check bans licenses sources`, under the rules in `deny.toml`.
 - Fuzzing: every target under `fuzz/` for 30 seconds, with `scripts/fuzz.sh`.
 - CodeQL, for Rust and for the workflows.
+- Agreement with the proofs: `scripts/compare.sh`, described below, on a change to the Rust, the proofs or the pipeline.
 - Sign-off: every commit is signed off by its author, as [License](#license) describes. The `DCO` check verifies it on every pull request; only Dependabot's own commits, on pull requests it opened, are exempt.
 
 CI's `proofs passed` check must succeed too. It builds the Lean proofs and audits their axioms; [proofs/README.md](proofs/README.md#build) says how to build them locally.
@@ -52,6 +53,8 @@ scripts/linux.sh mutants --workspace
 As in CI on a pull request, `mutants` tests only the lines changed since the branch left `origin/main`, committed or not. The build stays in the container and is discarded with it; named volumes keep the toolchain, the cargo registry and the installed tools.
 
 The weekly workflow checks that the release package is reproducible: `scripts/reproducible.sh` packages the crate twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
+
+`scripts/compare.sh [seed] [count]` runs the evaluator and the [proved Lean one](proofs/README.md#the-rust-evaluator-against-it) on the same generated cases, and fails where they disagree. It needs cargo and [elan](https://github.com/leanprover/elan). A seed and count give the same cases every time, and a failure prints the case and how to replay it. CI runs seed 1; the weekly workflow takes a fresh seed, prints it and runs more cases.
 
 `scripts/fuzz.sh` fuzzes every target under `fuzz/fuzz_targets`, on Linux, with a nightly toolchain and `cargo-fuzz`. The weekly workflow runs each target for longer than a pull request does. The fuzz targets, outside the package, fail by panicking, as libFuzzer expects.
 

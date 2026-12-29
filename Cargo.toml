@@ -5,7 +5,7 @@ edition = "2024"
 description = "Sungma's Check service: answers whether a subject holds a relation on an object"
 license = "Apache-2.0"
 repository = "https://github.com/dzong-labs/sungma-check"
-exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/fuzz", "/proofs", "/scripts"]
+exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/examples", "/fuzz", "/proofs", "/scripts"]
 
 [features]
 testkit = []
@@ -25,6 +25,10 @@ required-features = ["testkit"]
 
 [[test]]
 name = "readers"
+required-features = ["testkit"]
+
+[[example]]
+name = "lean-cases"
 required-features = ["testkit"]
 
 # Sungma-check's own code is safe Rust, tests included; only dependencies may use

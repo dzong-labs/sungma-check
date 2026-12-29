@@ -1,14 +1,14 @@
 mod common;
 
 use common::{
-    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, block_on, down, id,
-    identity, resource, set,
+    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, down, id, identity,
+    resource, set,
 };
 use proptest::{collection, prelude::*, sample::select};
 use sungma_check::{
     Bytecode, FactReader, Identity, NamespaceId, ReadError, Relation, RelationId, RelationReader,
     ResourceId, Revision, Subject, Subjectset,
-    testkit::{History, MemoryReader},
+    testkit::{History, MemoryReader, spin_on},
 };
 
 const THIS: &[u32] = &[1];
@@ -22,7 +22,7 @@ fn at(history: &History, revision: u64) -> MemoryReader {
 }
 
 fn relation(reader: &MemoryReader, id: RelationId) -> Result<Option<Relation>, ReadError> {
-    block_on(reader.relation(id))
+    spin_on(reader.relation(id))
 }
 
 fn epoch(reader: &MemoryReader, id: RelationId) -> Result<Option<Revision>, ReadError> {
@@ -37,14 +37,14 @@ fn subjects(
     reader: &MemoryReader,
     set: &Subjectset,
 ) -> Result<Vec<(Subject, Revision)>, ReadError> {
-    block_on(reader.subjects(set))
+    spin_on(reader.subjects(set))
 }
 
 fn subjectsets(
     reader: &MemoryReader,
     set: &Subjectset,
 ) -> Result<Vec<(Subjectset, Revision)>, ReadError> {
-    block_on(reader.subjectsets(set))
+    spin_on(reader.subjectsets(set))
 }
 
 fn written(
@@ -52,7 +52,7 @@ fn written(
     set: &Subjectset,
     subject: &Subject,
 ) -> Result<Option<Revision>, ReadError> {
-    block_on(reader.written(set, subject))
+    spin_on(reader.written(set, subject))
 }
 
 #[test]

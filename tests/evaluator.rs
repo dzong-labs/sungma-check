@@ -8,15 +8,15 @@ use std::{
 };
 
 use common::{
-    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, block_on, down, id,
-    identity, resource, set,
+    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, down, id, identity,
+    resource, set,
 };
 use proptest::{collection, option, prelude::*, sample::Index, sample::select};
 use sungma_check::{
     Bytecode, DepthLimit, EvaluationError, Fact, FactReader, NameId, NamespaceId, ReadError,
     Relation, RelationId, RelationReader, Resource, Revision, Subject, Subjectset, Verdict,
     evaluate,
-    testkit::{Expr, History, MemoryReader},
+    testkit::{Expr, History, MemoryReader, spin_on},
 };
 
 type Outcome = Result<Verdict, EvaluationError>;
@@ -194,7 +194,7 @@ impl Probe {
 
     fn check_within(&self, set: &Subjectset, subject: &Subject, limit: u32) -> Outcome {
         self.log().clear();
-        block_on(evaluate(self, self, set, subject, DepthLimit(limit)))
+        spin_on(evaluate(self, self, set, subject, DepthLimit(limit)))
     }
 
     fn check(&self, set: &Subjectset, subject: &Subject) -> Outcome {
@@ -282,7 +282,7 @@ fn the_check_can_move_between_threads() -> TestResult {
     let subject = alice();
     let check = evaluate(&probe, &probe, &set, &subject, DepthLimit::default());
     sendable(&check);
-    assert_eq!(block_on(check), NOT_MEMBER);
+    assert_eq!(spin_on(check), NOT_MEMBER);
     Ok(())
 }
 
@@ -1881,22 +1881,22 @@ impl Known {
         for read in reads {
             match read {
                 Read::Relation(id) => {
-                    let rule = block_on(store.relation(*id))?.and_then(|relation| {
+                    let rule = spin_on(store.relation(*id))?.and_then(|relation| {
                         let rewrite = told.rewrites.get(&relation.rewrite)?;
                         Some((relation.epoch, rewrite.clone()))
                     });
                     known.rules.insert(*id, rule);
                 }
                 Read::Written(set) => {
-                    let found = block_on(store.written(set, asked))?;
+                    let found = spin_on(store.written(set, asked))?;
                     known.looked_up.insert(set.clone(), found);
                 }
                 Read::Subjectsets(set) => {
-                    let found = block_on(store.subjectsets(set))?;
+                    let found = spin_on(store.subjectsets(set))?;
                     known.subjectsets.insert(set.clone(), found);
                 }
                 Read::Subjects(set) => {
-                    let found = block_on(store.subjects(set))?;
+                    let found = spin_on(store.subjects(set))?;
                     known.subjects.insert(set.clone(), found);
                 }
             }
