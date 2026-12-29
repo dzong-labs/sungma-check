@@ -1,8 +1,8 @@
 use std::{collections::HashMap, error::Error, fmt, mem, ops::RangeFrom};
 
 use crate::{
-    Bytecode, Fact, FactReader, NameId, ReadError, Relation, RelationReader, Revision, Rewrite,
-    Subject, Subjectset,
+    Bytecode, Fact, FactReader, NameId, ReadError, RelationReader, Revision, Rewrite, Subject,
+    Subjectset,
     reads::{List, Reads, Rule, relation_of},
     solve::{Walked, solve},
     term::{Node, Proof, Term, Terms, Value},
@@ -41,24 +41,6 @@ impl EvaluationError {
         self.failed_read
     }
 
-    pub(crate) fn both(self, other: Self) -> Self {
-        let Self {
-            failed_read,
-            bad_data,
-            limit_passed,
-        } = other;
-        let Self {
-            failed_read: also_failed_read,
-            bad_data: also_bad_data,
-            limit_passed: also_limit_passed,
-        } = self;
-        Self {
-            failed_read: failed_read || also_failed_read,
-            bad_data: bad_data || also_bad_data,
-            limit_passed: limit_passed || also_limit_passed,
-        }
-    }
-
     pub(crate) fn note(&mut self, error: &ReadError) {
         match error {
             ReadError::Failed(_) => self.failed_read = true,
@@ -95,22 +77,6 @@ where
     R: RelationReader + Sync,
     F: FactReader + Sync,
 {
-    let (verdict, met) = evaluate_noting(relations, facts, set, None, subject, limit).await;
-    verdict.ok_or(met)
-}
-
-pub(crate) async fn evaluate_noting<R, F>(
-    relations: &R,
-    facts: &F,
-    set: &Subjectset,
-    live: Option<Relation>,
-    subject: &Subject,
-    limit: DepthLimit,
-) -> (Option<Verdict>, EvaluationError)
-where
-    R: RelationReader + Sync,
-    F: FactReader + Sync,
-{
     let mut evaluation = Evaluation {
         reads: Reads::new(relations, facts, subject),
         limit,
@@ -119,15 +85,11 @@ where
         pending: Vec::new(),
         terms: Terms::default(),
     };
-    if let Some(live) = live {
-        evaluation.reads.hold(relation_of(set), live);
+    match evaluation.run(set.clone()).await {
+        Ok(Value::Member(proof)) => Ok(Verdict::Member(evaluation.terms.grounds(proof))),
+        Ok(Value::No) => Ok(Verdict::NotMember),
+        Ok(Value::Unknown) | Err(Halt) => Err(evaluation.reads.met),
     }
-    let verdict = match evaluation.run(set.clone()).await {
-        Ok(Value::Member(proof)) => Some(Verdict::Member(evaluation.terms.grounds(proof))),
-        Ok(Value::No) => Some(Verdict::NotMember),
-        Ok(Value::Unknown) | Err(Halt) => None,
-    };
-    (verdict, evaluation.reads.met)
 }
 
 struct Halt;

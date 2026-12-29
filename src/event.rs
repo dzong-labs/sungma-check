@@ -10,16 +10,14 @@ pub struct Question {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Reply {
+pub enum CheckResult {
     Member(Revision),
     NotMember(Revision),
     Error { retry: bool },
-    Refused,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Reason {
-    NotReader,
     FailedRead,
     BadData,
     TokenAhead,
@@ -40,7 +38,7 @@ pub struct Event {
     pub number: u64,
     pub caller: Identity,
     pub question: Question,
-    pub answer: Reply,
+    pub result: CheckResult,
     pub revision: Option<Revision>,
     pub grounds: Vec<Fact>,
     pub reasons: Vec<Reason>,
