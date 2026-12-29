@@ -77,18 +77,14 @@ structure Event where
   /-- Who asked, and the question. -/
   request : Request
   reply : Reply
-  /-- `R`, when one was chosen. -/
+  /-- `R`, when one was read. -/
   revision : Option Nat
   grounds : FactList
   reasons : List Reason
 
 /-- What one request finds. -/
 structure Moment where
-  /-- What Check's timer reads. -/
-  now : Nat
-  memory : Memory
-  /-- What the store answers if asked for its latest, `none` if it can't be. -/
-  reply : Option Nat
+  reply : Read Nat
   /-- What reads at each revision give. -/
   store : Nat → Store
   names : Names
@@ -96,15 +92,15 @@ structure Moment where
 /-! ## The endpoint -/
 
 /-- G4: `R`, chosen before anything is evaluated. -/
-def chosen (Δ : Nat) (m : Moment) (r : Request) : Choice :=
-  choose Δ m.now r.question.floor m.memory m.reply
+def chosen (m : Moment) (r : Request) : Choice :=
+  choose r.question.floor m.reply
 
-/-- With no `R`, an error before anything is evaluated, the check of whether the
+/-- With nothing to read at, an error before anything is evaluated, the check of whether the
 caller is a reader included. -/
-def unevaluated : Outcome := ⟨.error true, [], [], false⟩
+def unevaluated (retry : Bool) : Outcome := ⟨.error retry, [], [], false⟩
 
 section
-variable (reader : Question → Nat → Subjectset) (Δ limit : Nat)
+variable (reader : Question → Nat → Subjectset) (limit : Nat)
 
 /-- G12: is the caller in the closure of `sungma.relation:N/r#reader`, a question
 of its own at the same revision from the same store, with no floor. `p` is the
@@ -128,16 +124,16 @@ def refusal (m : Moment) (r : Request) (R : Nat) : Option (List Reason) :=
 
 /-- The question's outcome, or `none` for a refusal. -/
 def serve (m : Moment) (r : Request) : Option Outcome :=
-  match chosen Δ m r with
+  match chosen m r with
   | .read R =>
     match refusal reader limit m r R with
     | none => some (evaluate (m.store R) limit r.question R)
     | some _ => none
-  | _ => some unevaluated
+  | why => some (unevaluated why.retry)
 
 /-- The event of a request, a refused one included (G10). -/
 def event (m : Moment) (r : Request) (id process number : Nat) : Event :=
-  match chosen Δ m r with
+  match chosen m r with
   | .read R =>
     match refusal reader limit m r R with
     | some because => ⟨id, process, number, r, .refused, some R, [], because⟩
@@ -145,19 +141,19 @@ def event (m : Moment) (r : Request) (id process number : Nat) : Event :=
       let out := evaluate (m.store R) limit r.question R
       ⟨id, process, number, r, .answer out.result, some R, out.grounds,
         reasons m.names (m.store R) r.question R out⟩
-  | .ahead => ⟨id, process, number, r, .answer (.error true), none, [], [.tokenAhead]⟩
+  | .ahead latest => ⟨id, process, number, r, .answer (.error true), some latest, [], [.tokenAhead]⟩
   | .unreachable => ⟨id, process, number, r, .answer (.error true), none, [], [.failedRead]⟩
+  | .badData => ⟨id, process, number, r, .answer (.error false), none, [], [.badData]⟩
 
 /-- What an event holds whatever the request's outcome. -/
 theorem event_fixed (m : Moment) (r : Request) (id process number : Nat) :
-    (event reader Δ limit m r id process number).id = id ∧
-      (event reader Δ limit m r id process number).number = number ∧
-      (event reader Δ limit m r id process number).request = r := by
+    (event reader limit m r id process number).id = id ∧
+      (event reader limit m r id process number).number = number ∧
+      (event reader limit m r id process number).request = r := by
   unfold event
   split
   · split <;> exact ⟨rfl, rfl, rfl⟩
-  · exact ⟨rfl, rfl, rfl⟩
-  · exact ⟨rfl, rfl, rfl⟩
+  all_goals exact ⟨rfl, rfl, rfl⟩
 
 end
 
@@ -188,12 +184,12 @@ def Pending (t : List Action) (e : Event) : Prop :=
   .attempt e ∈ t ∧ .acked e ∉ t ∧ .gaveUp e ∉ t
 
 section
-variable (reader : Question → Nat → Subjectset) (Δ limit process : Nat)
+variable (reader : Question → Nat → Subjectset) (limit process : Nat)
 
 /-- What the process may do after `t`. -/
 def Enabled (t : List Action) : Action → Prop
   | .attempt e => ∃ m r id, (∀ e' ∈ events t, e'.id ≠ id) ∧
-      e = event reader Δ limit m r id process (events t).length
+      e = event reader limit m r id process (events t).length
   | .acked e => Pending t e
   | .gaveUp e => Pending t e
   | .returned k r result => (∀ r' result', .returned k r' result' ∉ t) ∧
@@ -205,7 +201,7 @@ def Enabled (t : List Action) : Action → Prop
 
 /-- Each action was enabled by those before it. -/
 def Run (t : List Action) : Prop :=
-  ∀ before a after, t = before ++ a :: after → Enabled reader Δ limit process before a
+  ∀ before a after, t = before ++ a :: after → Enabled reader limit process before a
 
 end
 
@@ -216,19 +212,19 @@ def Durable (t : List Action) (kept : Event → Prop) : Prop := ∀ e, .acked e 
 /-! ## Proofs: runs -/
 
 section
-variable {reader : Question → Nat → Subjectset} {Δ limit process : Nat} {t u : List Action} {a : Action}
+variable {reader : Question → Nat → Subjectset} {limit process : Nat} {t u : List Action} {a : Action}
   {e : Event} {r : Request} {k : Nat} {result : Result}
 
-theorem run_nil : Run reader Δ limit process [] := by
+theorem run_nil : Run reader limit process [] := by
   intro before a after h
   simp at h
 
 /-- The process can stop after any action. -/
-theorem Run.stopped (run : Run reader Δ limit process (t ++ u)) : Run reader Δ limit process t :=
+theorem Run.stopped (run : Run reader limit process (t ++ u)) : Run reader limit process t :=
   fun before a after h => run before a (after ++ u) (by simp [h])
 
-theorem Run.snoc (run : Run reader Δ limit process t) (next : Enabled reader Δ limit process t a) :
-    Run reader Δ limit process (t ++ [a]) := by
+theorem Run.snoc (run : Run reader limit process t) (next : Enabled reader limit process t a) :
+    Run reader limit process (t ++ [a]) := by
   intro before b after h
   rcases List.eq_nil_or_concat after with rfl | ⟨init, last, rfl⟩
   · obtain ⟨rfl, same⟩ := List.append_inj' h rfl
@@ -237,19 +233,19 @@ theorem Run.snoc (run : Run reader Δ limit process t) (next : Enabled reader Δ
   · have h : t ++ [a] = (before ++ b :: init) ++ [last] := by simp [h]
     exact run before b init (List.append_inj' h rfl).1
 
-theorem Run.enabled (run : Run reader Δ limit process t) (mem : a ∈ t) :
-    ∃ before after, t = before ++ a :: after ∧ Enabled reader Δ limit process before a :=
+theorem Run.enabled (run : Run reader limit process t) (mem : a ∈ t) :
+    ∃ before after, t = before ++ a :: after ∧ Enabled reader limit process before a :=
   let ⟨before, after, h⟩ := List.append_of_mem mem
   ⟨before, after, h, run before a after h⟩
 
 /-- An event acknowledged or given up on was sent before that. -/
-theorem Run.sent (run : Run reader Δ limit process t) (mem : .acked e ∈ t ∨ .gaveUp e ∈ t) :
+theorem Run.sent (run : Run reader limit process t) (mem : .acked e ∈ t ∨ .gaveUp e ∈ t) :
     .attempt e ∈ t := by
   rcases mem with mem | mem <;> obtain ⟨before, after, h, enabled⟩ := run.enabled mem <;>
     exact h ▸ List.mem_append_left _ enabled.1
 
 /-- No event is both acknowledged and given up on. -/
-theorem Run.not_both (run : Run reader Δ limit process t) (acked : .acked e ∈ t)
+theorem Run.not_both (run : Run reader limit process t) (acked : .acked e ∈ t)
     (gaveUp : .gaveUp e ∈ t) : False := by
   obtain ⟨before, after, rfl, pending⟩ := run.enabled acked
   rcases List.mem_append.1 gaveUp with h | h
@@ -259,10 +255,10 @@ theorem Run.not_both (run : Run reader Δ limit process t) (acked : .acked e ∈
     exact this.2.1 (by simp)
 
 /-- An event sent is that of its request, at some moment. -/
-theorem Run.made (run : Run reader Δ limit process t) (mem : .attempt e ∈ t) :
-    ∃ m, e = event reader Δ limit m e.request e.id process e.number := by
+theorem Run.made (run : Run reader limit process t) (mem : .attempt e ∈ t) :
+    ∃ m, e = event reader limit m e.request e.id process e.number := by
   obtain ⟨_, _, _, m, r, id, _, made⟩ := run.enabled mem
-  obtain ⟨own, number, request⟩ := made ▸ event_fixed reader Δ limit m r id process _
+  obtain ⟨own, number, request⟩ := made ▸ event_fixed reader limit m r id process _
   exact ⟨m, by rw [own, number, request]; exact made⟩
 
 theorem mem_events : e ∈ events t ↔ .attempt e ∈ t := by
@@ -274,10 +270,10 @@ theorem mem_events : e ∈ events t ↔ .attempt e ∈ t := by
   · exact fun mem => ⟨_, mem, rfl⟩
 
 /-- Numbers count the attempts from zero, and no id is used twice. -/
-theorem Run.numbered (run : Run reader Δ limit process t) :
+theorem Run.numbered (run : Run reader limit process t) :
     (events t).map Event.number = List.range (events t).length ∧
       ((events t).map Event.id).Nodup := by
-  suffices ∀ l : List Action, Run reader Δ limit process l.reverse →
+  suffices ∀ l : List Action, Run reader limit process l.reverse →
       (events l.reverse).map Event.number = List.range (events l.reverse).length ∧
         ((events l.reverse).map Event.id).Nodup by
     simpa using this t.reverse (by simpa using run)
@@ -293,8 +289,8 @@ theorem Run.numbered (run : Run reader Δ limit process t) :
     | attempt e =>
       obtain ⟨m, r, id, fresh, made⟩ := last
       have number : e.number = (events l.reverse).length :=
-        made ▸ (event_fixed _ _ _ _ _ _ _ _).2.1
-      have own : e.id = id := made ▸ (event_fixed _ _ _ _ _ _ _ _).1
+        made ▸ (event_fixed _ _ _ _ _ _ _).2.1
+      have own : e.id = id := made ▸ (event_fixed _ _ _ _ _ _ _).1
       have more : events (l.reverse ++ [.attempt e]) = events l.reverse ++ [e] := by
         simp [events, Action.attempted]
       rw [more]
@@ -314,7 +310,7 @@ theorem Run.numbered (run : Run reader Δ limit process t) :
 /-- G10: a result is returned only after its own event was acknowledged, agreeing
 with it, or after recording failed, and then it is an error that says to retry. -/
 theorem recorded_before_returned {before after : List Action}
-    (run : Run reader Δ limit process (before ++ .returned k r result :: after)) :
+    (run : Run reader limit process (before ++ .returned k r result :: after)) :
     ∃ e, .attempt e ∈ before ∧ e.number = k ∧ e.request = r ∧
       (.acked e ∈ before ∧ e.reply = .answer result ∨
         .gaveUp e ∈ before ∧ (∃ found, e.reply = .answer found) ∧ result = .error true) :=
@@ -324,7 +320,7 @@ theorem recorded_before_returned {before after : List Action}
 /-- G10: before a verdict is returned, an event that agrees with it has been
 acknowledged. -/
 theorem verdict_has_an_event {before after : List Action} {R : Nat}
-    (run : Run reader Δ limit process (before ++ .returned k r result :: after))
+    (run : Run reader limit process (before ++ .returned k r result :: after))
     (verdict : result.AnswersAt R) :
     ∃ e, .acked e ∈ before ∧ e.number = k ∧ e.request = r ∧ e.reply = .answer result := by
   obtain ⟨e, _, number, request, how⟩ := recorded_before_returned run
@@ -335,7 +331,7 @@ theorem verdict_has_an_event {before after : List Action} {R : Nat}
 /-- G10: a refusal is sent only after its own event was acknowledged, or after
 recording failed. It is sent all the same. -/
 theorem recorded_before_refused {before after : List Action}
-    (run : Run reader Δ limit process (before ++ .refused k r :: after)) :
+    (run : Run reader limit process (before ++ .refused k r :: after)) :
     ∃ e, .attempt e ∈ before ∧ e.number = k ∧ e.request = r ∧ e.reply = .refused ∧
       (.acked e ∈ before ∨ .gaveUp e ∈ before) :=
   let ⟨_, e, number, request, reply, how⟩ := run before _ after rfl
@@ -343,7 +339,7 @@ theorem recorded_before_refused {before after : List Action}
 
 /-- G10 with A4: the event store holds that event. -/
 theorem verdict_event_kept {before after : List Action} {R : Nat} {kept : Event → Prop}
-    (run : Run reader Δ limit process (before ++ .returned k r result :: after))
+    (run : Run reader limit process (before ++ .returned k r result :: after))
     (verdict : result.AnswersAt R)
     (a4 : Durable (before ++ .returned k r result :: after) kept) :
     ∃ e, kept e ∧ e.number = k ∧ e.request = r ∧ e.reply = .answer result :=
@@ -351,7 +347,7 @@ theorem verdict_event_kept {before after : List Action} {R : Nat} {kept : Event 
   ⟨e, a4 e (List.mem_append_left _ acked), number, request, reply⟩
 
 /-- G10: one number belongs to one event. -/
-theorem number_names_one_event {e₁ e₂ : Event} (run : Run reader Δ limit process t)
+theorem number_names_one_event {e₁ e₂ : Event} (run : Run reader limit process t)
     (h₁ : e₁ ∈ events t) (h₂ : e₂ ∈ events t) (same : e₁.number = e₂.number) : e₁ = e₂ := by
   have at_ : ∀ i (hi : i < (events t).length), (events t)[i].number = i := fun i hi => by
     have := List.getElem_of_eq run.numbered.1 (i := i) (by simpa using hi)
@@ -365,7 +361,7 @@ theorem number_names_one_event {e₁ e₂ : Event} (run : Run reader Δ limit pr
 /-- G10 with A4: every number below one the process used was used for an event,
 and if the event store doesn't hold that event, recording it was given up on or
 hadn't ended. -/
-theorem gap_is_unrecorded {kept : Event → Prop} (run : Run reader Δ limit process t)
+theorem gap_is_unrecorded {kept : Event → Prop} (run : Run reader limit process t)
     (a4 : Durable t kept) (later : e ∈ events t) (below : k < e.number) :
     ∃ e₀, e₀ ∈ events t ∧ e₀.number = k ∧ (¬ kept e₀ → .gaveUp e₀ ∈ t ∨ Pending t e₀) := by
   have used : k ∈ (events t).map Event.number := by
@@ -546,7 +542,7 @@ theorem not_in_of_this {S : Snapshot} {n : Subjectset} {s : Subject}
   · exact (none_ _ c.2).2 q rfl
 
 section
-variable {reader : Question → Nat → Subjectset} {Δ limit process : Nat} {m : Moment} {r : Request}
+variable {reader : Question → Nat → Subjectset} {limit process : Nat} {m : Moment} {r : Request}
   {out : Outcome} {R : Nat} {S : Snapshot}
 
 /-- G12: a caller let through is a member of the readers of the relation live at
@@ -569,41 +565,41 @@ theorem let_through (h : refusal reader limit m r R = none) :
 
 /-- G12: the question is evaluated only for a reader, at the same revision from
 the same store. -/
-theorem serve_at (at_ : chosen Δ m r = .read R) (h : serve reader Δ limit m r = some out) :
+theorem serve_at (at_ : chosen m r = .read R) (h : serve reader limit m r = some out) :
     out = evaluate (m.store R) limit r.question R ∧ refusal reader limit m r R = none := by
   simp only [serve, at_] at h
   split at h
   next through => exact ⟨(Option.some.inj h).symm, through⟩
   next => cases h
 
-/-- G4: with no `R`, the error is given before anything is evaluated. -/
-theorem no_revision_evaluates_nothing (none_ : ∀ R, chosen Δ m r ≠ .read R) :
-    serve reader Δ limit m r = some unevaluated := by
+/-- G4, G14: with nothing to read at, the error is given before anything is evaluated, and says
+not to retry only of a latest that read as bad data. -/
+theorem no_revision_evaluates_nothing (none_ : ∀ R, chosen m r ≠ .read R) :
+    serve reader limit m r = some (unevaluated (chosen m r).retry) := by
   unfold serve
-  split
-  next R at_ => exact (none_ R at_).elim
-  next => rfl
+  cases at_ : chosen m r with
+  | read R => exact (none_ R at_).elim
+  | _ => rfl
 
 /-- G10: a refusal's event is of a caller not let through at a chosen `R`, and
 says why. -/
 theorem refused_event {id number : Nat}
-    (h : (event reader Δ limit m r id process number).reply = .refused) :
-    ∃ R, chosen Δ m r = .read R ∧ serve reader Δ limit m r = none ∧
+    (h : (event reader limit m r id process number).reply = .refused) :
+    ∃ R, chosen m r = .read R ∧ serve reader limit m r = none ∧
       refusal reader limit m r R =
-        some (event reader Δ limit m r id process number).reasons := by
+        some (event reader limit m r id process number).reasons := by
   unfold event at h ⊢
   split at h
   next R at_ =>
     split at h
     next because why => exact ⟨R, at_, by simp [serve, at_, why], by simp [why]⟩
     next => cases h
-  next => cases h
-  next => cases h
+  all_goals cases h
 
 /-- G4: a served verdict is at the chosen `R`, which is at or after the floor. -/
-theorem served_verdict_revision (h : serve reader Δ limit m r = some out) {T : Nat}
-    (verdict : out.result.AnswersAt T) : chosen Δ m r = .read T ∧ r.question.Accepts T := by
-  cases at_ : chosen Δ m r with
+theorem served_verdict_revision (h : serve reader limit m r = some out) {T : Nat}
+    (verdict : out.result.AnswersAt T) : chosen m r = .read T ∧ r.question.Accepts T := by
+  cases at_ : chosen m r with
   | read R =>
     obtain ⟨rfl, _⟩ := serve_at at_ h
     have sound := says (m.store R) limit r.question R _ (made_agrees _ _)
@@ -612,27 +608,19 @@ theorem served_verdict_revision (h : serve reader Δ limit m r = some out) {T : 
       exact ⟨rfl, accepts⟩
     · obtain ⟨rfl, accepts, _⟩ := sound.notMember T v
       exact ⟨rfl, accepts⟩
-  | ahead =>
-    simp only [serve, at_] at h
-    cases h
-    rcases verdict with v | v <;> cases v
-  | unreachable =>
+  | _ =>
     simp only [serve, at_] at h
     cases h
     rcases verdict with v | v <;> cases v
 
-/-- G4: a served verdict is at a revision the store has reported as its latest,
-given that the newest one the process knows of was (`Revision.reported_fresh`,
-`reported_hear` and `reported_answered`) and that what the store answers is. -/
-theorem served_verdict_was_reported {Reported : Nat → Prop}
-    (knew : Reported m.memory.newest) (answer : ∀ l, m.reply = some l → Reported l)
-    (h : serve reader Δ limit m r = some out) {T : Nat} (verdict : out.result.AnswersAt T) :
-    Reported T :=
-  chosen_was_reported knew answer (served_verdict_revision h verdict).1
+/-- G4: a served verdict is at what reading the latest gave. -/
+theorem served_verdict_at_latest (h : serve reader limit m r = some out) {T : Nat}
+    (verdict : out.result.AnswersAt T) : m.reply = .ok T :=
+  chosen_latest (served_verdict_revision h verdict).1
 
 /-- G12: the caller is a reader and the verdict holds in one snapshot, any that
 agrees with what the store's reads at `R` give. A1 makes the view at `R` one. -/
-theorem one_snapshot (at_ : chosen Δ m r = .read R) (h : serve reader Δ limit m r = some out)
+theorem one_snapshot (at_ : chosen m r = .read R) (h : serve reader limit m r = some out)
     (c : S.Completes (m.store R).answers.reads) :
     (∃ x p, (m.store R).rule r.question.set = .ok (some (x, p)) ∧
         S.In (reader r.question p) r.asker) ∧
@@ -647,20 +635,20 @@ theorem one_snapshot (at_ : chosen Δ m r = .read R) (h : serve reader Δ limit 
     fun T h => question.2 T h S (completes_of_reads c _)⟩
 
 /-- G12: a caller that isn't a reader, by what the reads give, is refused. -/
-theorem not_a_reader_is_refused (at_ : chosen Δ m r = .read R)
+theorem not_a_reader_is_refused (at_ : chosen m r = .read R)
     (c : S.Completes (m.store R).answers.reads)
     (no : ∀ x p, (m.store R).rule r.question.set = .ok (some (x, p)) →
       ¬ S.In (reader r.question p) r.asker) :
-    serve reader Δ limit m r = none :=
+    serve reader limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
     let ⟨x, p, live, isIn⟩ := (one_snapshot at_ h c).1
     no x p live isIn
 
 /-- G12: when no relation of the name is live at `R`, or that can't be read,
 nobody is let through. -/
-theorem refused_unless_live (at_ : chosen Δ m r = .read R)
+theorem refused_unless_live (at_ : chosen m r = .read R)
     (no : ∀ x p, (m.store R).rule r.question.set ≠ .ok (some (x, p))) :
-    serve reader Δ limit m r = none :=
+    serve reader limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
     let ⟨x, p, live, _⟩ := let_through (serve_at at_ h).2
     no x p live
@@ -669,53 +657,49 @@ theorem refused_unless_live (at_ : chosen Δ m r = .read R)
 same name. `p` is the retired relation's epoch and `k` the live one's. The two
 have different reader subjectsets, and every fact is written for the retired
 one's. -/
-theorem retired_readers_are_refused {p k : Nat} {x : Rewrite} (at_ : chosen Δ m r = .read R)
+theorem retired_readers_are_refused {p k : Nat} {x : Rewrite} (at_ : chosen m r = .read R)
     (c : S.Completes (m.store R).answers.reads)
     (live : (m.store R).rule r.question.set = .ok (some (x, k)))
     (apart : reader r.question p ≠ reader r.question k)
     (only : ∀ n s, S.facts n s → n = reader r.question p)
     (this : ∀ e, S.rule (reader r.question k) = some e → e = .this) :
-    serve reader Δ limit m r = none := by
+    serve reader limit m r = none := by
   refine not_a_reader_is_refused at_ c fun _ k' live' => ?_
   obtain rfl : k = k' := by
     rw [live] at live'
     exact (Prod.mk.inj (Option.some.inj (Read.ok.inj live'))).2
   exact not_in_of_this this fun u f => (apart (only _ _ f).symm).elim
 
-/-- G12: somebody who stopped being a reader in a write acknowledged more than `Δ`
-before the check started, at revision `v`, and has not been one again up to `R`,
-is refused, whatever floor the caller sends. It can be by any change: a retired
-fact, a rewrite, a retired namespace or relation. Rests on A1, A5 and A9. -/
-theorem former_reader_is_refused {acked : Acks} {timer : Nat → Nat} {start v t : Nat}
-    {h : Timeline.History}
-    (a9 : Steady timer) (honest : Honest acked timer m.memory)
-    (a5 : ∀ l, m.reply = some l → ∃ q, start ≤ q ∧ Covers acked l q) (later : timer start ≤ m.now)
-    (at_ : chosen Δ m r = .read R) (a1 : (Timeline.snapshot h R).Completes (m.store R).answers.reads)
-    (ack : acked v t) (old : t + Δ < start)
+/-- G12: somebody who stopped being a reader in a write acknowledged before the
+check started, at revision `v`, and has not been one again up to `R`, is refused,
+whatever floor the caller sends. It can be by any change: a retired fact, a
+rewrite, a retired namespace or relation. Rests on A1 and A5. -/
+theorem former_reader_is_refused {acked : Acks} {start v t : Nat} {h : Timeline.History}
+    (a5 : ∀ l, m.reply = .ok l → ∃ q, start ≤ q ∧ Covers acked l q)
+    (at_ : chosen m r = .read R) (a1 : (Timeline.snapshot h R).Completes (m.store R).answers.reads)
+    (ack : acked v t) (before : t < start)
     (gone : ∀ x p, (m.store R).rule r.question.set = .ok (some (x, p)) →
       ∀ R', v ≤ R' → R' ≤ R → ¬ (Timeline.snapshot h R').In (reader r.question p) r.asker) :
-    serve reader Δ limit m r = none :=
+    serve reader limit m r = none :=
   not_a_reader_is_refused at_ a1 fun x p live =>
-    gone x p live R (takes_in_older_writes a9 honest a5 later at_ ack old) (Nat.le_refl _)
+    gone x p live R (takes_in_all_before_start a5 at_ ack before) (Nat.le_refl _)
 
 /-- Of a fact retired by such a write, and not added again up to `R`: the check
-doesn't read it. Rests on A5 and A9. -/
-theorem retired_fact_is_not_read {acked : Acks} {timer : Nat → Nat} {start t : Nat}
+doesn't read it. Rests on A5. -/
+theorem retired_fact_is_not_read {acked : Acks} {start t : Nat}
     {h : Timeline.History} {x : Timeline.Write} {b : Timeline.Fact}
-    (a9 : Steady timer) (honest : Honest acked timer m.memory)
-    (a5 : ∀ l, m.reply = some l → ∃ q, start ≤ q ∧ Covers acked l q) (later : timer start ≤ m.now)
-    (at_ : chosen Δ m r = .read R) (stored : h x) (ack : acked x.rev t) (old : t + Δ < start)
+    (a5 : ∀ l, m.reply = .ok l → ∃ q, start ≤ q ∧ Covers acked l q)
+    (at_ : chosen m r = .read R) (stored : h x) (ack : acked x.rev t) (before : t < start)
     (retired : .retire b ∈ x.changes)
     (again : ∀ v, x.rev < v → v ≤ R → ¬ Timeline.Stored h v (.add b)) :
     ¬ (Timeline.snapshot h R).facts b.1 b.2 :=
-  Timeline.retirement_holds stored (takes_in_older_writes a9 honest a5 later at_ ack old)
-    retired again
+  Timeline.retirement_holds stored (takes_in_all_before_start a5 at_ ack before) retired again
 
 /-- G11: the reply takes nothing from the record of names. This is so by
 construction: the names reach only the reasons, which are the event's. -/
 theorem reply_ignores_names (N : Names) (id number : Nat) :
-    (event reader Δ limit { m with names := N } r id process number).reply =
-      (event reader Δ limit m r id process number).reply := by
+    (event reader limit { m with names := N } r id process number).reply =
+      (event reader limit m r id process number).reply := by
   have same : ∀ R, (refusal reader limit { m with names := N } r R).isSome =
       (refusal reader limit m r R).isSome := by
     intro R
@@ -728,7 +712,7 @@ theorem reply_ignores_names (N : Names) (id number : Nat) :
       split <;> rfl
     all_goals rfl
   unfold event
-  rw [show chosen Δ { m with names := N } r = chosen Δ m r from rfl]
+  rw [show chosen { m with names := N } r = chosen m r from rfl]
   split
   next R _ =>
     specialize same R
@@ -774,69 +758,125 @@ end
 
 /-! ## The calls the piece makes -/
 
-/-- The call made when there is no `R`: nothing is read. -/
-def unevaluatedCall (q : Question) (unreachable recorded : Bool) (S : Snapshot) : Call where
+/-- The call made when there is nothing to read at. `why` is what choosing gave. -/
+def unevaluatedCall (q : Question) (why : Choice) (recorded : Bool) (S : Snapshot) : Call where
   question := q
-  revision := none
+  revision := match why with
+    | .read R => some R
+    | .ahead latest => some latest
+    | _ => none
   reads := S
   got := .of S
   completes := S.completes_of
   judged n _ _ _ _ unknown := by
     rcases unknown with h | ⟨_, _, h⟩ <;> cases h
-  failedRead := unreachable = true
-  badData := False
+  failedRead := why = .unreachable
+  badData := why = .badData
   unknown _ _ := rfl
+  unread none_ := by
+    cases why with
+    | unreachable => exact .inl rfl
+    | badData => exact .inr rfl
+    | _ => cases none_
   limited := False
   recorded := recorded = true
-  result := .error true
+  result := if recorded then .error why.retry else .error true
   grounds := []
 
-/-- Every call the piece can make: the evaluator's, and those with no `R`. -/
+/-- Every call the piece can make: the evaluator's, and those with nothing to read
+at. -/
 def Calls (c : Call) : Prop :=
-  Evaluator.Calls c ∨ ∃ q unreachable recorded S, c = unevaluatedCall q unreachable recorded S
+  Evaluator.Calls c ∨ ∃ q reply recorded S, (∀ R, choose q.floor reply ≠ .read R) ∧
+    c = unevaluatedCall q (choose q.floor reply) recorded S
+
+theorem unevaluated_event {reader : Question → Nat → Subjectset} {limit process id number : Nat}
+    {m : Moment} {r : Request} (none_ : ∀ R, chosen m r ≠ .read R) :
+    let e := event reader limit m r id process number
+    e.reply = .answer (.error (chosen m r).retry) ∧ e.grounds = [] ∧
+      ∀ q recorded S, (unevaluatedCall q (chosen m r) recorded S).revision = e.revision := by
+  unfold event
+  cases at_ : chosen m r with
+  | read R => exact (none_ R at_).elim
+  | _ => exact ⟨rfl, rfl, fun _ _ _ => rfl⟩
 
 /-- The piece's calls meet G1, G2, G3, G4, G6, G9 and G14. -/
 theorem meets : Meets Calls := by
   have evaluator := Evaluator.meets
+  have no : ∀ q reply rec S R,
+      ¬ (unevaluatedCall q (choose q.floor reply) rec S).result.AnswersAt R := by
+    intro q reply rec S R h
+    cases rec <;> rcases h with h | h <;> cases h
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rintro c (hc | ⟨q, u, rec, S, rfl⟩) R h
+  · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
     · exact evaluator.sound c hc R h
-    · cases h
-  · rintro c (hc | ⟨q, u, rec, S, rfl⟩) R h
+    · exact (no _ _ _ _ R (.inl h)).elim
+  · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
     · exact evaluator.complete c hc R h
-    · cases h
-  · rintro c (hc | ⟨q, u, rec, S, rfl⟩) R h
+    · exact (no _ _ _ _ R (.inr h)).elim
+  · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
     · exact evaluator.grounded c hc R h
-    · cases h
-  · rintro c (hc | ⟨q, u, rec, S, rfl⟩) R h
+    · exact (no _ _ _ _ R (.inl h)).elim
+  · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
     · exact evaluator.latest c hc R h
-    · rcases h with h | h <;> cases h
-  · rintro c (hc | ⟨q, u, rec, S, rfl⟩)
+    · exact (no _ _ _ _ R h).elim
+  · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩)
     · exact evaluator.noGuesses c hc
-    · refine ⟨fun R h => (nomatch h), fun R h => (nomatch h), fun R h => ?_⟩
-      rcases h with h | h <;> cases h
-  · rintro c (hc | ⟨q, u, rec, S, rfl⟩) R decides at_
-    · exact evaluator.decides c hc R decides at_
-    · cases at_
-  · rintro c (hc | ⟨q, u, rec, S, rfl⟩) again h
+    · exact ⟨fun R h => (no _ _ _ _ R (.inl h)).elim, fun R h => (no _ _ _ _ R (.inr h)).elim,
+        fun R h => (no _ _ _ _ R h).elim⟩
+  · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R decides at_ accepts
+    · exact evaluator.decides c hc R decides at_ accepts
+    · cases why : choose q.floor reply with
+      | read T => exact (none_ T why).elim
+      | ahead latest =>
+        obtain ⟨_, z, floor, behind⟩ := ahead_latest why
+        rw [why] at at_
+        cases at_
+        exact (Nat.not_le_of_lt behind (accepts z floor)).elim
+      | _ =>
+        rw [why] at at_
+        cases at_
+  · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) again h
     · exact evaluator.saysWhenToRetry c hc again h
-    · cases h
-      exact ⟨fun _ => .inr (.inl fun ⟨_, at_, _⟩ => (nomatch at_)), fun _ => rfl⟩
+    · cases why : choose q.floor reply with
+      | read T => exact (none_ T why).elim
+      | ahead latest =>
+        obtain ⟨_, z, floor, behind⟩ := ahead_latest why
+        have late : (unevaluatedCall q (.ahead latest) rec S).Ahead :=
+          ⟨latest, rfl, fun accepts => Nat.not_le_of_lt behind (accepts z floor)⟩
+        rw [why] at h
+        cases rec <;> cases h <;> exact ⟨fun _ => .inr (.inl late), fun _ => rfl⟩
+      | unreachable =>
+        rw [why] at h
+        cases rec <;> cases h <;> exact ⟨fun _ => .inl rfl, fun _ => rfl⟩
+      | badData =>
+        rw [why] at h
+        have ahead : ¬ (unevaluatedCall q .badData rec S).Ahead := fun ⟨_, at_, _⟩ => (nomatch at_)
+        cases rec with
+        | false =>
+          cases h
+          exact ⟨fun _ => .inr (.inr Bool.false_ne_true), fun _ => rfl⟩
+        | true =>
+          cases h
+          refine ⟨fun x => (nomatch x), fun x => ?_⟩
+          rcases x with x | x | x
+          · cases x
+          · exact (ahead x).elim
+          · exact (x rfl).elim
 
 section
-variable {reader : Question → Nat → Subjectset} {Δ limit process : Nat} {t : List Action}
+variable {reader : Question → Nat → Subjectset} {limit process : Nat} {t : List Action}
   {r : Request} {k : Nat} {result : Result}
 
 /-- Every result a run returns is that of one of the piece's calls, so it meets
 `Meets`, about any snapshot that completes the reads made. `recorded` says whether
 this request's event was acknowledged. That event holds the call's revision and
 grounds. -/
-theorem returned_is_a_call (run : Run reader Δ limit process t) (mem : .returned k r result ∈ t) :
+theorem returned_is_a_call (run : Run reader limit process t) (mem : .returned k r result ∈ t) :
     ∃ m e recorded,
-      (∃ out, serve reader Δ limit m r = some out) ∧
-      e = event reader Δ limit m r e.id process k ∧ .attempt e ∈ t ∧
+      (∃ out, serve reader limit m r = some out) ∧
+      e = event reader limit m r e.id process k ∧ .attempt e ∈ t ∧
       (recorded = true ↔ .acked e ∈ t) ∧ (recorded = false → .gaveUp e ∈ t) ∧
-      ∀ S : Snapshot, (∀ R, chosen Δ m r = .read R →
+      ∀ S : Snapshot, (∀ R, chosen m r = .read R →
           S.Completes (made (m.store R) (evaluate (m.store R) limit r.question R).followed)) →
         ∃ c, Calls c ∧ c.question = r.question ∧ c.result = result ∧ c.reads = S ∧
           c.recorded = (recorded = true) ∧ c.revision = e.revision ∧ c.grounds = e.grounds := by
@@ -855,9 +895,9 @@ theorem returned_is_a_call (run : Run reader Δ limit process t) (mem : .returne
     · exact ⟨false, ⟨_, reply, error⟩, ⟨nofun, fun acked => (run.not_both acked (inAll gaveUp)).elim⟩,
         fun _ => inAll gaveUp⟩
   obtain ⟨found, reply, rfl⟩ := found
-  cases at_ : chosen Δ m e.request with
+  cases at_ : chosen m e.request with
   | read R =>
-    cases s : serve reader Δ limit m e.request with
+    cases s : serve reader limit m e.request with
     | none =>
       have refused : e.reply = .refused := by
         cases why : refusal reader limit m e.request R with
@@ -879,16 +919,16 @@ theorem returned_is_a_call (run : Run reader Δ limit process t) (mem : .returne
       exact ⟨call (m.store R) limit e.request.question R recorded S (c R at_),
         .inl ⟨_, _, _, _, _, S, _, rfl⟩, rfl, rfl, rfl, rfl, revision.symm, grounds.symm⟩
   | _ =>
-    have none_ : ∀ R, chosen Δ m e.request ≠ .read R := by simp [at_]
-    obtain ⟨own, revision, grounds⟩ :
-        e.reply = .answer (.error true) ∧ e.revision = none ∧ e.grounds = [] := by
-      rw [made_]
-      simp [event, at_]
+    have none_ : ∀ R, chosen m e.request ≠ .read R := by simp [at_]
+    have fixed := unevaluated_event (reader := reader) (limit := limit) (process := process)
+      (id := e.id) (number := e.number) none_
+    simp only [← made_] at fixed
+    obtain ⟨own, grounds, revision⟩ := fixed
     cases own.symm.trans reply
     refine ⟨m, e, recorded, ⟨_, no_revision_evaluates_nothing none_⟩, made_, inAll sent, iff, lost,
-      fun S _ => ⟨unevaluatedCall e.request.question (decide (chosen Δ m e.request = .unreachable))
-        recorded S, .inr ⟨_, _, _, _, rfl⟩, rfl, by cases recorded <;> rfl, rfl, rfl,
-        revision.symm, grounds.symm⟩⟩
+      fun S _ => ⟨unevaluatedCall e.request.question (chosen m e.request) recorded S,
+        .inr ⟨e.request.question, m.reply, recorded, S, none_, rfl⟩, rfl,
+        rfl, rfl, rfl, revision _ _ _, grounds.symm⟩⟩
 
 end
 

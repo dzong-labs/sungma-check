@@ -35,8 +35,7 @@ theorem Result.error_of_unanswered {r : Result} (never : ∀ R, ¬ r.AnswersAt R
 
 structure Call where
   question : Question
-  /-- `R`, as `Revision.choose` picks it. None when the store had to be asked and
-  couldn't be, or the floor is ahead of what it reports. -/
+  /-- `R`, the latest the check read, even when the floor is ahead of it. -/
   revision : Option Nat
   /-- The snapshot the check's reads are of. A read that failed or was skipped
   counts as what it would have returned, so an empty `reads` says the view was
@@ -52,6 +51,7 @@ structure Call where
   badData : Prop
   /-- Only a failed read or bad data leaves an answer unknown. -/
   unknown : ¬ failedRead → ¬ badData → got = .of reads
+  unread : revision = none → failedRead ∨ badData
   /-- Check passed a limit before reaching a verdict. -/
   limited : Prop
   recorded : Prop
@@ -65,6 +65,20 @@ def Call.clear (c : Call) : Prop := ¬ c.failedRead ∧ ¬ c.badData ∧ ¬ c.li
 
 /-- There is an `R` to read at, at or after the floor. -/
 def Call.Accepts (c : Call) : Prop := ∃ R, c.revision = some R ∧ c.question.Accepts R
+
+def Call.Ahead (c : Call) : Prop := ∃ R, c.revision = some R ∧ ¬ c.question.Accepts R
+
+theorem Call.ahead_iff {c : Call} {R : Nat} (at_ : c.revision = some R) :
+    c.Ahead ↔ ¬ c.question.Accepts R := by
+  refine ⟨fun ⟨T, atT, no⟩ => ?_, fun no => ⟨R, at_, no⟩⟩
+  cases at_.symm.trans atT
+  exact no
+
+theorem Call.Ahead.not_accepts {c : Call} (ahead : c.Ahead) : ¬ c.Accepts :=
+  fun ⟨_, at_, accepts⟩ => (Call.ahead_iff at_).1 ahead accepts
+
+theorem Call.Accepts.not_ahead {c : Call} (accepts : c.Accepts) : ¬ c.Ahead :=
+  fun ahead => ahead.not_accepts accepts
 
 /-- What the check read completes `got`, so the event's grounds are grounds in it
 too. -/
@@ -107,7 +121,7 @@ def Decides : Prop :=
 /-- G14. -/
 def SaysWhenToRetry : Prop :=
   ∀ c, calls c → ∀ retry, c.result = .error retry →
-    (retry = true ↔ c.failedRead ∨ ¬ c.Accepts ∨ ¬ c.recorded)
+    (retry = true ↔ c.failedRead ∨ c.Ahead ∨ ¬ c.recorded)
 
 /-- The guarantees stated on calls. G5, G8 and what gets an error follow from
 them. G10 and G11 are in `Service.lean`. -/
@@ -234,21 +248,23 @@ theorem unrecorded_says_retry (g6 : NoGuesses calls) (g14 : SaysWhenToRetry call
     unrecorded ((g6 c hc).2.2 R a).2
   rw [h, (g14 c hc retry h).2 (.inr (.inr unrecorded))]
 
-/-- From G4 and G14: with no `R` at or after the floor, the error says to retry. -/
+/-- From G4 and G14: with the floor ahead of the latest, the error says to
+retry. -/
 theorem token_ahead_says_retry (g4 : Latest calls) (g14 : SaysWhenToRetry calls) {c : Call}
-    (hc : calls c) (ahead : ¬ c.Accepts) : c.result = .error true := by
-  obtain ⟨retry, h⟩ := token_ahead_gets_error g4 hc ahead
+    (hc : calls c) (ahead : c.Ahead) : c.result = .error true := by
+  obtain ⟨retry, h⟩ := token_ahead_gets_error g4 hc ahead.not_accepts
   rw [h, (g14 c hc retry h).2 (.inr (.inl ahead))]
 
-/-- From G14: with no failed read, an `R` at or after the floor and the event
-recorded, an error says not to retry. -/
+/-- From G14: with no failed read, no floor ahead of the latest and the event
+recorded, an error says not to retry, one for a latest that read as bad data
+included. -/
 theorem lasting_error_says_no_retry (g14 : SaysWhenToRetry calls) {c : Call} (hc : calls c)
-    (reads : ¬ c.failedRead) (accepts : c.Accepts) (recorded : c.recorded)
+    (reads : ¬ c.failedRead) (ahead : ¬ c.Ahead) (recorded : c.recorded)
     {retry : Bool} (h : c.result = .error retry) : retry = false := by
   refine Bool.eq_false_iff.2 fun yes => ?_
-  rcases (g14 c hc retry h).1 yes with failed | ahead | unrecorded
+  rcases (g14 c hc retry h).1 yes with failed | late | unrecorded
   · exact reads failed
-  · exact ahead accepts
+  · exact ahead late
   · exact unrecorded recorded
 
 /-- From G2 and G9: a subject the reads decide is in gets member, whatever
@@ -344,7 +360,7 @@ noncomputable def answer (c : Call) : Result :=
   if c.got.Decides c.question.set c.question.subject ∧ c.Accepts ∧ ¬ c.limited ∧ c.recorded then
     if c.got.DecidedIn c.question.set c.question.subject then .member (c.revision.getD 0)
     else .notMember (c.revision.getD 0)
-  else .error (decide (c.failedRead ∨ ¬ c.Accepts ∨ ¬ c.recorded))
+  else .error (decide (c.failedRead ∨ c.Ahead ∨ ¬ c.recorded))
 
 open Classical in
 /-- The grounds that go with `answer c`, among the facts the reads returned. -/
@@ -360,7 +376,7 @@ theorem cited_spec (c : Call) (isIn : c.got.DecidedIn c.question.set c.question.
 
 open Classical in
 /-- The guarantees can be met together, by calls in every circumstance: any
-question, revision or none, reads and failures. -/
+question, revision, reads and failures. -/
 theorem can_be_met : ∃ calls, Meets calls ∧
     ∀ c : Call, ∃ r g, calls { c with result := r, grounds := g } := by
   refine ⟨fun c => c.result = answer c ∧ c.grounds = cited c, ?_,

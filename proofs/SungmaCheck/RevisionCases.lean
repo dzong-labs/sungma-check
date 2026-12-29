@@ -4,9 +4,8 @@ import SungmaCheck.TimelineCases
 /-!
 # Choosing `R` on the edge cases
 
-E21, E40 and E46 of `docs/check-assume-guarantee.md`, and what goes wrong without
-A5, without A9, and with the age of an ask counted from too late. `Δ` is 60, and
-the timer, where it meets A9, reads actual time.
+E21 and E40 of `docs/check-assume-guarantee.md`, and what goes wrong without
+A5.
 -/
 
 namespace SungmaCheck.RevisionCases
@@ -56,69 +55,20 @@ theorem out_from_20 {R : Nat} (late : 20 ≤ R) :
 
 /-! ## E40: a floor kept with a file -/
 
-/-- E40: a process that has heard of 30 answers a floor of 10 at 30 or later: not
-member. Taken as exact, the token would answer member. -/
-theorem e40_floor_kept_with_a_file {Δ now R : Nat} {m : Memory} {reply : Option Nat}
-    (heard : m.newest = 30) (h : choose Δ now (some 10) m reply = .read R) :
-    (snapshot (log removed) R).Out (viewers file) bob ∧
-      (snapshot (log removed) 10).In (viewers file) bob := by
-  have := newest_le h
-  exact ⟨out_from_20 (by omega), member_at_10⟩
+/-- E40: with the latest at 30, a floor of 10 is answered at 30: not member. Taken
+as exact, the token would answer member. -/
+theorem e40_floor_kept_with_a_file :
+    choose (some 10) (.ok 30) = .read 30 ∧ (snapshot (log removed) 30).Out (viewers file) bob ∧
+      (snapshot (log removed) 10).In (viewers file) bob :=
+  ⟨by decide, out_from_20 (by omega), member_at_10⟩
 
-theorem e40_chosen :
-    choose 60 5 (some 10) ⟨30, some ⟨0, 30⟩⟩ (some 30) = .read 30 := by
-  decide
-
-/-! ## E46: a process that stopped hearing -/
-
-/-- Asked at noon, instant 0, and got 10. -/
-def noon : Memory := ⟨10, some ⟨0, 10⟩⟩
+/-! ## Without A5 -/
 
 def removal : Acks := fun r t => r = 20 ∧ t = 100
 
-theorem covers_removal : Covers removal 20 3600 := fun _ _ h _ => Nat.le_of_eq h.1
-
-theorem steady_id : Steady id := fun _ _ _ => Nat.le_refl _
-
-theorem noon_honest : Honest removal id noon := by
-  intro a h
-  cases h
-  exact ⟨Nat.le_refl _, 0, 0, rfl, Nat.le_refl _, fun _ _ _ lt => (nomatch lt)⟩
-
-/-- E46: an hour later the floor of 10 doesn't spare the ask. Whatever a store
-that meets A5 answers, the check is at 20 or later: not member. -/
-theorem e46_asks_first {reply : Option Nat} {R : Nat}
-    (a5 : ∀ l, reply = some l → ∃ q, 3600 ≤ q ∧ Covers removal l q)
-    (h : choose 60 3600 (some 10) noon reply = .read R) :
-    (snapshot (log removed) R).Out (viewers file) bob :=
-  out_from_20 (takes_in_older_writes (timer := id) steady_id noon_honest a5 (Nat.le_refl _) h
-    (r := 20) (t := 100) ⟨rfl, rfl⟩ (by decide))
-
-/-- E46: a store that meets A5 answers 20, and one that can't be asked gets no
-revision to read at. -/
-theorem e46_answered_at_20 :
-    Covers removal 20 3600 ∧ choose 60 3600 (some 10) noon (some 20) = .read 20 ∧
-      choose 60 3600 (some 10) noon none = .unreachable :=
-  ⟨covers_removal, by decide, by decide⟩
-
-/-- Without A9: a timer that reads 30 an hour later leaves the store unasked, and
-bob a member. -/
-theorem without_a9 :
-    ¬ Steady (· / 120) ∧ choose 60 (3600 / 120) (some 10) noon (some 20) = .read 10 ∧
-      (snapshot (log removed) 10).In (viewers file) bob :=
-  ⟨fun h => absurd (h 0 3600 (by omega)) (by decide), by decide, member_at_10⟩
-
-/-- An age counted from later than the ask, as from when the answer came or from
-when a revision was heard of: a check at 3600 whose mark is 3590 doesn't ask, and
-misses the removal. -/
-theorem age_counted_from_too_late :
-    choose 60 3600 (some 10) ⟨10, some ⟨3590, 10⟩⟩ (some 20) = .read 10 ∧
-      (snapshot (log removed) 10).In (viewers file) bob :=
-  ⟨by decide, member_at_10⟩
-
 /-- Without A5: a store that answers 10 after the removal was acknowledged. -/
 theorem without_a5 :
-    ¬ Covers removal 10 3600 ∧ choose 60 3600 (some 10) noon (some 10) = .read 10 ∧
+    ¬ Covers removal 10 101 ∧ choose (some 10) (.ok 10) = .read 10 ∧
       (snapshot (log removed) 10).In (viewers file) bob :=
   ⟨fun h => absurd (h 20 100 ⟨rfl, rfl⟩ (by omega)) (by decide), by decide, member_at_10⟩
 
@@ -126,14 +76,12 @@ theorem without_a5 :
 
 /-- E21: bob's removal is acknowledged before the check starts, and the check
 finds him gone, though its caller never saw a token for it. -/
-theorem e21_removal_seen {Δ now start R : Nat} {m : Memory} {reply : Option Nat}
-    (a5 : ∀ l, reply = some l → ∃ q, start ≤ q ∧ Covers removal l q) (after : 100 < start)
-    (h : choose Δ now none m reply = .read R) :
-    (snapshot (log removed) R).Out (viewers file) bob :=
+theorem e21_removal_seen {start R : Nat} {reply : Read Nat}
+    (a5 : ∀ l, reply = .ok l → ∃ q, start ≤ q ∧ Covers removal l q) (after : 100 < start)
+    (h : choose none reply = .read R) : (snapshot (log removed) R).Out (viewers file) bob :=
   out_from_20 (takes_in_all_before_start a5 h (r := 20) (t := 100) ⟨rfl, rfl⟩ after)
 
-theorem e21_chosen :
-    Covers removal 20 3600 ∧ choose 60 3600 none .fresh (some 20) = .read 20 :=
-  ⟨covers_removal, by decide⟩
+theorem e21_chosen : Covers removal 20 101 ∧ choose none (.ok 20) = .read 20 :=
+  ⟨fun _ _ h _ => Nat.le_of_eq h.1, by decide⟩
 
 end SungmaCheck.RevisionCases

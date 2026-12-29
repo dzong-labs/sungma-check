@@ -6,9 +6,9 @@ import SungmaCheck.TimelineCases
 /-!
 # The piece around the evaluator on the edge cases
 
-E9, E15, E20, E21, E27, E28, E31, E41 and E47 of `docs/check-assume-guarantee.md`,
-with runs. The readers of every relation are the members of `team:eng#member`,
-`Δ` is 60 and the limit is 10.
+E9, E15, E20, E21, E27, E28, E31, E41, E46 and E47 of `docs/check-assume-guarantee.md`,
+with runs. The readers of every relation are the members of `team:eng#member`, and
+the limit is 10.
 -/
 
 namespace SungmaCheck.ServiceCases
@@ -27,8 +27,7 @@ def names (also : List String := []) : Names :=
 /-- alice is a reader, and bob views `file:x`. -/
 def facts : Facts := [(members eng, alice), (viewers file, bob)]
 
-/-- A process that has never asked, so it asks and hears `R`. -/
-def moment (R : Nat) (St : Store) : Moment := ⟨0, .fresh, some R, fun _ => St, names⟩
+def moment (R : Nat) (St : Store) : Moment := ⟨.ok R, fun _ => St, names⟩
 
 def now (R : Nat := 1) : Moment := moment R (store rules facts)
 
@@ -37,7 +36,7 @@ def asks (n : Subjectset := viewers file) (s : Subject := bob) (floor : Option N
   ⟨alice, ⟨n, s, floor⟩⟩
 
 def eventOf (r : Request) (m : Moment := now) (id : Nat := 100) (number : Nat := 0) : Event :=
-  event reader 60 10 m r id 0 number
+  event reader 10 m r id 0 number
 
 /-! ## Runs: G10, E27 and E28 -/
 
@@ -51,28 +50,28 @@ theorem first_reply : first.reply = .answer (.member 1) ∧ second.reply = first
 
 theorem events_differ : second ≠ first := fun h => absurd (congrArg Event.id h) (by decide)
 
-theorem sends_first : Run reader 60 10 0 [.attempt first] :=
+theorem sends_first : Run reader 10 0 [.attempt first] :=
   run_nil.snoc (a := .attempt first) ⟨now, asks, 100, by simp [events], rfl⟩
 
 theorem sends_second {t : List Action} (only : events t = [first]) :
-    Enabled reader 60 10 0 t (.attempt second) :=
+    Enabled reader 10 0 t (.attempt second) :=
   ⟨now, asks, 101, by rw [only]; decide, by rw [only]; rfl⟩
 
 /-- A verdict recorded and returned. -/
 theorem verdict_run :
-    Run reader 60 10 0 [.attempt first, .acked first, .returned 0 asks (.member 1)] :=
+    Run reader 10 0 [.attempt first, .acked first, .returned 0 asks (.member 1)] :=
   (sends_first.snoc (a := .acked first) ⟨by simp, by simp, by simp⟩).snoc
     ⟨by simp, first, (event_fixed ..).2.1, (event_fixed ..).2.2,
       .inl ⟨by simp, first_reply.1⟩⟩
 
 /-- E28: Check stops with the event recorded and nothing returned. -/
-theorem e28_recorded_not_returned : Run reader 60 10 0 [.attempt first, .acked first] :=
+theorem e28_recorded_not_returned : Run reader 10 0 [.attempt first, .acked first] :=
   Run.stopped (u := [.returned 0 asks (.member 1)]) verdict_run
 
 /-- A later event acknowledged while an earlier one is pending. If Check stops
 there, number 0 may be a gap: its event was sent and never acknowledged. -/
 theorem later_recorded_first :
-    Run reader 60 10 0 [.attempt first, .attempt second, .acked second] := by
+    Run reader 10 0 [.attempt first, .attempt second, .acked second] := by
   refine (sends_first.snoc (a := .attempt second) ?_).snoc ?_
   · exact sends_second rfl
   · exact ⟨by simp, by simp, by simp⟩
@@ -80,7 +79,7 @@ theorem later_recorded_first :
 /-- E27: the event store is down, so the caller gets an error that says to
 retry. -/
 theorem e27_store_down :
-    Run reader 60 10 0 [.attempt first, .gaveUp first, .returned 0 asks (.error true)] :=
+    Run reader 10 0 [.attempt first, .gaveUp first, .returned 0 asks (.error true)] :=
   (sends_first.snoc (a := .gaveUp first) ⟨by simp, by simp, by simp⟩).snoc
     ⟨by simp, first, (event_fixed ..).2.1, (event_fixed ..).2.2,
       .inr ⟨by simp, ⟨_, first_reply.1⟩, rfl⟩⟩
@@ -90,7 +89,7 @@ def retried : List Action :=
   [.attempt first, .gaveUp first, .returned 0 asks (.error true), .attempt second,
     .acked second, .returned 1 asks (.member 1)]
 
-theorem e28_retry : Run reader 60 10 0 retried := by
+theorem e28_retry : Run reader 10 0 retried := by
   refine ((e27_store_down.snoc (a := .attempt second) ?_).snoc (a := .acked second) ?_).snoc ?_
   · exact sends_second rfl
   · exact ⟨by simp, by simp, by simp [events_differ]⟩
@@ -154,18 +153,24 @@ before anything is evaluated. -/
 theorem e20_token_ahead :
     (eventOf (asks (viewers file) bob (some 5))).reply = .answer (.error true) ∧
       (eventOf (asks (viewers file) bob (some 5))).reasons = [.tokenAhead] ∧
-      (eventOf (asks (viewers file) bob (some 5))).revision = none := by
+      (eventOf (asks (viewers file) bob (some 5))).revision = some 1 := by
   decide
 
-/-- A store that can't be asked for its latest: an error that says to retry, the
-reader check not made. -/
-theorem latest_unreadable :
-    (eventOf asks { now with reply := none }).reply = .answer (.error true) ∧
-      (eventOf asks { now with reply := none }).reasons = [.failedRead] := by
+/-- E46: a latest that can't be read gets an error that says to retry, and one
+that reads as bad data an error that says not to. Neither is evaluated, the reader
+check included. -/
+theorem e46_latest_unread :
+    let r := asks (viewers file) bob (some 10)
+    (eventOf r { now with reply := .failed }).reply = .answer (.error true) ∧
+      (eventOf r { now with reply := .failed }).reasons = [.failedRead] ∧
+      (eventOf r { now with reply := .failed }).revision = none ∧
+      (eventOf r { now with reply := .bad }).reply = .answer (.error false) ∧
+      (eventOf r { now with reply := .bad }).reasons = [.badData] ∧
+      (eventOf r { now with reply := .bad }).revision = none := by
   decide
 
 /-- E21: with no floor, the verdict is at the latest revision the store reports,
-and so it is with an older floor when the store is asked. -/
+and so it is with an older floor. -/
 theorem e21_no_token :
     (eventOf (asks) (now 7)).reply = .answer (.member 7) ∧
       (eventOf (asks (viewers file) bob (some 3)) (now 7)).reply = .answer (.member 7) := by
@@ -201,12 +206,12 @@ theorem refusals_say_why :
 /-- E47: each refusal has an event that names who asked and what. The second
 couldn't be recorded, and mallory is refused all the same. -/
 theorem e47_refusals_recorded :
-    Run reader 60 10 0 [.attempt (probed (viewers file) 100 0), .acked (probed (viewers file) 100 0),
+    Run reader 10 0 [.attempt (probed (viewers file) 100 0), .acked (probed (viewers file) 100 0),
       .refused 0 (probe (viewers file)), .attempt (probed (owners file) 101 1),
       .gaveUp (probed (owners file) 101 1), .refused 1 (probe (owners file))] := by
   have differ : probed (owners file) 101 1 ≠ probed (viewers file) 100 0 :=
     fun h => absurd (congrArg Event.id h) (by decide)
-  have one : Run reader 60 10 0 [.attempt (probed (viewers file) 100 0)] :=
+  have one : Run reader 10 0 [.attempt (probed (viewers file) 100 0)] :=
     run_nil.snoc (a := .attempt (probed (viewers file) 100 0))
       ⟨now, probe (viewers file), 100, by simp [events], rfl⟩
   have three := (one.snoc (a := .acked (probed (viewers file) 100 0))
@@ -374,14 +379,14 @@ theorem e31_stores :
 
 /-- E31: at 100 mallory is answered, and bob is not yet a member. -/
 theorem e31_answered_at_100 :
-    (serve reader 60 10 (moment 100 at100) question).map (·.result) = some (.notMember 100) := by
+    (serve reader 10 (moment 100 at100) question).map (·.result) = some (.notMember 100) := by
   decide
 
 /-- E31: at 102 she is refused, whatever a store that agrees with the history
 there gives. -/
 theorem e31_refused_at_102 (St : Store)
     (c : (snapshot (log e31) 102).Completes St.answers.reads) :
-    serve reader 60 10 (moment 102 St) question = none := by
+    serve reader 10 (moment 102 St) question = none := by
   refine not_a_reader_is_refused (R := 102) rfl c fun _ _ _ => not_in_of_this (fun e hr => ?_)
     fun u h => ?_
   · exact (Option.some.inj (e31_unchanged.rules_of_rule (fun _ k => k) hr)).symm
@@ -400,9 +405,9 @@ theorem e31_two_revisions_leak :
 declared again, so at 35 she is refused. -/
 theorem retired_team_membership_is_not_passed_on (St : Store)
     (c : (snapshot (log e18) 35).Completes St.answers.reads) (q : Question) (none_ : q.floor = none) :
-    serve reader 60 10 (moment 35 St) ⟨alice, q⟩ = none :=
+    serve reader 10 (moment 35 St) ⟨alice, q⟩ = none :=
   not_a_reader_is_refused (R := 35)
-    (by simp [Service.chosen, choose, mustAsk, moment, Memory.fresh, none_]) c fun _ _ _ isIn =>
+    (by simp [Service.chosen, choose, moment, none_]) c fun _ _ _ isIn =>
     Snapshot.not_in_and_out _ _ _ ⟨isIn, e18_refers_to_the_first_relation.2.2⟩
 
 /-! ## Readers of a retired relation -/
@@ -429,14 +434,14 @@ def askedAt (R : Nat) : Moment := moment R (firstReader R)
 /-- G12: she is let through at 15, and refused once the relation is retired and
 once another of its name is declared. -/
 theorem retired_viewer_reader_is_refused :
-    (serve ofViewer 60 10 (askedAt 15) asks).map (·.result) = some (.notMember 15) ∧
-      (serve ofViewer 60 10 (askedAt 25) asks).isNone = true ∧
-      (serve ofViewer 60 10 (askedAt 35) asks).isNone = true ∧
-      (event ofViewer 60 10 (askedAt 35) asks 100 0 0).reasons = [.notReader] := by
+    (serve ofViewer 10 (askedAt 15) asks).map (·.result) = some (.notMember 15) ∧
+      (serve ofViewer 10 (askedAt 25) asks).isNone = true ∧
+      (serve ofViewer 10 (askedAt 35) asks).isNone = true ∧
+      (event ofViewer 10 (askedAt 35) asks 100 0 0).reasons = [.notReader] := by
   decide
 
 /-- The hypotheses of `retired_readers_are_refused` hold together. -/
-theorem retired_readers_instance : serve ofViewer 60 10 (askedAt 35) asks = none := by
+theorem retired_readers_instance : serve ofViewer 10 (askedAt 35) asks = none := by
   refine retired_readers_are_refused (p := 0) (k := 30) (x := viewer) (R := 35)
     (S := ⟨withReaders, fun n s => n = viewerReaders 0 ∧ s = alice⟩) rfl ⟨?_, ?_, ?_⟩ rfl
     (by decide) (fun _ _ h => h.1) fun e h => (Option.some.inj h).symm
@@ -515,12 +520,11 @@ theorem stillAsks_at_101 (n : Subjectset) (s : Subject) :
 mallory is acknowledged at instant 101, a check starts at 200, and the floor she
 sends, 50, is one at which she was a reader. -/
 theorem former_reader_instance :
-    serve reader 60 10 { moment 101 (store declared [(members eng, alice)]) with now := 200 }
+    serve reader 10 (moment 101 (store declared [(members eng, alice)]))
       ⟨mallory, ⟨viewers file, bob, some 50⟩⟩ = none := by
-  refine former_reader_is_refused (acked := fun r t => r = 101 ∧ t = 101) (timer := id)
+  refine former_reader_is_refused (acked := fun r t => r = 101 ∧ t = 101)
     (start := 200) (v := 101) (t := 101) (R := 101) (h := log stillAsks)
-    (fun _ _ _ => Nat.le_refl _) honest_fresh (fun l h => ?_) (Nat.le_refl _) rfl
-    (store_agrees stillAsks_unchanged stillAsks_at_101) ⟨rfl, rfl⟩ (by decide)
+    (fun l h => ?_) rfl (store_agrees stillAsks_unchanged stillAsks_at_101) ⟨rfl, rfl⟩ (by decide)
     fun _ _ _ R' from_ to_ => ?_
   · cases h
     exact ⟨200, Nat.le_refl _, fun _ _ h _ => Nat.le_of_eq h.1⟩
@@ -534,10 +538,10 @@ theorem former_reader_instance :
 /-- The hypotheses of `retired_fact_is_not_read` hold together. -/
 theorem retired_fact_instance :
     ¬ (snapshot (log stillAsks) 101).facts malloryMember.1 malloryMember.2 := by
-  refine retired_fact_is_not_read (acked := fun r t => r = 101 ∧ t = 101) (timer := id)
-    (start := 200) (x := ⟨101, [.retire malloryMember]⟩) (t := 101) (Δ := 60)
-    (m := { moment 101 (store declared [(members eng, alice)]) with now := 200 }) (r := asks)
-    (R := 101) (fun _ _ _ => Nat.le_refl _) honest_fresh (fun l h => ?_) (Nat.le_refl _) rfl
+  refine retired_fact_is_not_read (acked := fun r t => r = 101 ∧ t = 101)
+    (start := 200) (x := ⟨101, [.retire malloryMember]⟩) (t := 101)
+    (m := moment 101 (store declared [(members eng, alice)])) (r := asks)
+    (R := 101) (fun l h => ?_) rfl
     (by simp [log, stillAsks]) ⟨rfl, rfl⟩ (by decide) (.head _)
     fun v later _ ⟨x, hx, e, m⟩ => ?_
   · cases h
@@ -612,12 +616,11 @@ theorem teamAt35_reflects : Reflects teamAt35 (log e18) 35 := by
 /-- A reader lost by namespace versions: `team` is retired at 20, which is
 acknowledged at instant 20, and alice asks at 200. -/
 theorem namespace_former_reader_is_refused :
-    serve reader 60 10 { moment 35 teamAt35 with now := 200 } asks = none := by
-  refine former_reader_is_refused (acked := fun r t => r = 20 ∧ t = 20) (timer := id)
+    serve reader 10 (moment 35 teamAt35) asks = none := by
+  refine former_reader_is_refused (acked := fun r t => r = 20 ∧ t = 20)
     (start := 200) (v := 20) (t := 20) (R := 35) (h := log e18)
-    (fun _ _ _ => Nat.le_refl _) honest_fresh (fun l h => ?_) (Nat.le_refl _) rfl
-    (teamAt35_reflects.completes e18_consistent.oneVersion) ⟨rfl, rfl⟩ (by decide)
-    fun _ _ _ R' from_ _ => ?_
+    (fun l h => ?_) rfl (teamAt35_reflects.completes e18_consistent.oneVersion) ⟨rfl, rfl⟩
+    (by decide) fun _ _ _ R' from_ _ => ?_
   · cases h
     exact ⟨200, Nat.le_refl _, fun _ _ h _ => h.1 ▸ by decide⟩
   · refine not_in_of_this (fun e hr => ?_) fun u h => (e18_orphaned R' from_ u h).elim
