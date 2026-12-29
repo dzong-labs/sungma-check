@@ -74,6 +74,17 @@ None of these is well formed:
 | `4, 3, 1, 2, 5` | A union of three holds two. |
 | `1, 2, 5` | `this`, and then more. |
 
-## Open questions
+## Choices
 
-- **Whether operands carry their length.** A check that stops early in one operand has to scan past the rest of it to reach the next. A length would let it jump, and would be one more thing to get wrong.
+### Whether operands carry their length
+
+**Chosen:** they don't.
+
+| Option | For | Against |
+| --- | --- | --- |
+| With a length | A check that stops early in one operand can jump to the next. | One more number that can be wrong, and that has to be checked. |
+| **Without** | Every list has one reading, and nothing in it can disagree with the rest. | A check that stops early scans past the rest of the operand. |
+
+A rewrite is a short list, and scanning it costs next to nothing beside a read.
+
+**Reconsider if** rewrites get long enough for the scan to show.
