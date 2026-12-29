@@ -5,11 +5,11 @@
 -->
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/dzong-labs/sungma-check/badge)](https://scorecard.dev/viewer/?uri=github.com/dzong-labs/sungma-check)
 
-Sungma's Check service: answers whether a subject holds a relation on an object
+Sungma's Check library: answers whether a subject holds a relation on an object
 
 [ROADMAP.md](ROADMAP.md) lists what's planned. To report a bug or propose a change, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a vulnerability, see [SECURITY.md](SECURITY.md). Sungma-check is licensed under [Apache-2.0](LICENSE).
 
-[docs/check-assume-guarantee.md](docs/check-assume-guarantee.md) states what Check guarantees and what it assumes, and two more documents say the same of what it reads through, [RelationReader](docs/relation-reader-assume-guarantee.md) and [FactReader](docs/fact-reader-assume-guarantee.md). What Write and the store owe those readers is in [sungma-write](https://github.com/dzong-labs/sungma-write/blob/main/docs/write-assume-guarantee.md). [proofs/](proofs/README.md) models its closure and guarantees in Lean. [ARCHITECTURE.md](ARCHITECTURE.md) describes how the parts fit together. [ACCESSIBILITY.md](ACCESSIBILITY.md) says what Sungma-check commits to for people using assistive technology, and how to report a barrier. Release notes are on [GitHub Releases](https://github.com/dzong-labs/sungma-check/releases), and in [CHANGELOG.md](CHANGELOG.md) for 0.1.0.
+[docs/check-assume-guarantee.md](docs/check-assume-guarantee.md) states what the Check library guarantees and what it assumes, and [docs/check-service-assume-guarantee.md](docs/check-service-assume-guarantee.md) says the same of the Check service, which authorizes the caller and calls the library. Two more documents say it of what the library reads through, [RelationReader](docs/relation-reader-assume-guarantee.md) and [FactReader](docs/fact-reader-assume-guarantee.md). What Write and the store owe those readers is in [sungma-write](https://github.com/dzong-labs/sungma-write/blob/main/docs/write-assume-guarantee.md). [proofs/](proofs/README.md) models its closure and guarantees in Lean. [ARCHITECTURE.md](ARCHITECTURE.md) describes how the parts fit together. [ACCESSIBILITY.md](ACCESSIBILITY.md) says what Sungma-check commits to for people using assistive technology, and how to report a barrier. Release notes are on [GitHub Releases](https://github.com/dzong-labs/sungma-check/releases), and in [CHANGELOG.md](CHANGELOG.md) for 0.1.0.
 
 ## Use
 

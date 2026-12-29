@@ -7,7 +7,7 @@ status: evolving
 
 # RelationReader assume-guarantee
 
-Check creates a `RelationReader` at one revision, and asks it for one relation at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [Check's own document](check-assume-guarantee.md), and [`FactReader`](fact-reader-assume-guarantee.md) is the other half of what Check reads.
+Check creates a `RelationReader` at one revision, and asks it for one relation at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [the Check library's document](check-assume-guarantee.md), and [`FactReader`](fact-reader-assume-guarantee.md) is the other half of what Check reads.
 
 ## Model
 
@@ -37,7 +37,7 @@ RRG1. **Live or none.** The answer is `relation(i, R)`, or an error. It is never
 
 RRG2. **Its own identifier and epoch.** The relation carries the `i` that was asked for, and its epoch, the revision of the version that introduced it. The epoch is never later than `R`.
 
-RRG3. **The same meaning.** The bytecode means what the rewrite in that namespace version means: for any facts, the table in Check's document gives both the same closure. It needn't have the same shape, so `a | b | c` may be one union of three or two of two.
+RRG3. **The same meaning.** The bytecode means what the rewrite in that namespace version means: for any facts, the table in the Check library's document gives both the same closure. It needn't have the same shape, so `a | b | c` may be one union of three or two of two.
 
 RRG4. **Well formed.** The bytecode is [well formed](bytecode.md#well-formed). Bytecode that isn't is bad data, and never reaches the evaluator.
 
@@ -53,7 +53,7 @@ RRG9. **Ends.** Every read gives an answer or an error in bounded time. Only fin
 
 ## Assumptions
 
-RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for whether the caller may ask included.
+RRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them.
 
 RRA2. **A reported revision.** Readers are created at or before a revision the store has reported as its latest, and never at one still to come.
 
@@ -85,7 +85,7 @@ RRE4. **A new rewrite for the same relation.** `viewer` is introduced at 10 as `
 
 RRE5. **Two relations of one namespace, read apart.** Until 20, `viewer` is `this` and `editor` is `viewer`. A version at 20 swaps them: `editor` is `this` and `viewer` is `editor`. A check that got `viewer` from the new version and `editor` from the old would find each defined as the other, and nobody in either. Both must come from one version, though they are read apart. Tests RRG5.
 
-RRE6. **A fact seen, and not its relation.** `team`'s first version is stamped 5, and `team:eng#member@alice` is stamped 7. At 7 the reader must find `member`, or alice would be out. This is E37 of Check's document. Tests RRG6, RRA3.
+RRE6. **A fact seen, and not its relation.** `team`'s first version is stamped 5, and `team:eng#member@alice` is stamped 7. At 7 the reader must find `member`, or alice would be out. This is E37 of the Check library's document. Tests RRG6, RRA3.
 
 RRE7. **A store that is down.** An error, never none. A relation read as none on the excluded side of a `!` would let in everybody it excludes. Tests RRG1, RRG8.
 
@@ -97,7 +97,7 @@ RRE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` l
 
 ## Non-guarantees
 
-- Whether whoever asked may know the answer. The reader doesn't evaluate that, so only Check's own code may reach it.
+- Whether the caller is authorized to know the answer. The reader doesn't evaluate that, so only the Check library's own code may reach it.
 - Why there is none. The `not_defined` in Check's event comes from looking the name up, which isn't this reader's job.
 - The rewrite as somebody wrote it. Read keeps that.
 - Which subjects a relation's constraints admit. They are judged before a fact is stored.
