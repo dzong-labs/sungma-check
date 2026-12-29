@@ -8,6 +8,10 @@ Each part gets a line here: its one job, and what it depends on.
 
 - **Reader ports** (`src/read.rs`, `src/relation.rs`, `src/fact.rs`): the types Check reads, and the [`RelationReader`](docs/relation-reader-assume-guarantee.md) and [`FactReader`](docs/fact-reader-assume-guarantee.md) traits it reads them through. Depends on the bytecode, which a relation holds.
 - **Bytecode** (`src/rewrite.rs`): takes a relation's rewrite only when it is well formed, and walks it from the words, one operator at a time. Depends on the reader ports only for the types of names and errors.
+- **Evaluator** (`src/evaluate.rs`): answers whether a subject is a member of the closure of a subjectset, walking the bytecode depth first on a stack of its own and reading only as it needs to. The limit it takes is on the facts followed in a row. Depends on the reader ports, the bytecode, the reads, the terms and the loop solver.
+- **Reads** (`src/reads.rs`): reads each thing once through the two traits, keeps what came back, and answers from whichever read holds the answer when another has failed. Depends on the reader ports and, for the errors it notes, on the evaluator.
+- **Terms** (`src/term.rs`): what is left of a rewrite once the certain part is applied, and the facts each member answer rests on, both in flat lists so that no depth of either can overflow the stack. Depends on the reader ports for the types a fact holds.
+- **Loop solver** (`src/solve.rs`): gives each subjectset of a loop its value by the [document's bounds](docs/check-assume-guarantee.md#model), visiting a part again only when something it depends on has changed. Depends on the terms.
 - **Testkit** (`src/testkit.rs`, behind the `testkit` feature): both readers in memory, over a history of writes, and a writer of bytecode, for tests. Depends on the reader ports and the bytecode.
 - **Fuzz targets** (`fuzz/`, a crate of its own): run the bytecode reader on arbitrary words. Depends on the bytecode.
 

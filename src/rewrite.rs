@@ -8,7 +8,7 @@ pub struct Bytecode(Arc<[u32]>);
 impl Bytecode {
     pub fn new(words: impl Into<Arc<[u32]>>) -> Result<Self, ReadError> {
         let words = words.into();
-        let (what, from) = match past(&words) {
+        let (what, from) = match past(&words, 1) {
             Ok([]) => return Ok(Self(words)),
             Ok(rest) => ("something is left over", rest),
             Err(fault) => fault,
@@ -24,6 +24,25 @@ impl Bytecode {
 
     pub fn rewrite(&self) -> Result<Rewrite<'_>, ReadError> {
         Rewrite::first(&self.0)
+    }
+
+    #[cfg(test)]
+    #[cfg(feature = "testkit")]
+    pub(crate) fn unchecked(words: &[u32]) -> Self {
+        Self(words.into())
+    }
+
+    pub(crate) fn operator_at(&self, at: usize) -> Result<(Rewrite<'_>, usize), ReadError> {
+        let words = self.0.get(at..).unwrap_or_default();
+        let (rewrite, rest) = Rewrite::read(words).map_err(|(what, _)| bad_data(what))?;
+        Ok((rewrite, self.0.len().saturating_sub(rest.len())))
+    }
+
+    pub(crate) fn move_past(&self, at: &mut usize, rewrites: u32) -> Result<(), ReadError> {
+        let words = self.0.get(*at..).unwrap_or_default();
+        let rest = skip(words, rewrites.into())?;
+        *at = self.0.len().saturating_sub(rest.len());
+        Ok(())
     }
 }
 
@@ -86,6 +105,10 @@ pub struct Operands<'a> {
 }
 
 impl<'a> Operands<'a> {
+    pub(crate) fn remaining(&self) -> u32 {
+        self.left
+    }
+
     fn read(words: &'a [u32]) -> Result<(Self, &'a [u32]), Fault<'a>> {
         let (left, rest) = take(words, "a count is missing")?;
         if left == 0 {
@@ -106,7 +129,7 @@ impl<'a> Iterator for Operands<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         self.left = self.left.checked_sub(1)?;
         if self.given {
-            match skip(self.words) {
+            match skip(self.words, 1) {
                 Ok(rest) => self.words = rest,
                 Err(error) => return Some(Err(error)),
             }
@@ -125,7 +148,7 @@ impl<'a> Exclusion<'a> {
     }
 
     pub fn excluded(self) -> Result<Rewrite<'a>, ReadError> {
-        Rewrite::first(skip(self.0)?)
+        Rewrite::first(skip(self.0, 1)?)
     }
 }
 
@@ -145,12 +168,11 @@ fn name(words: &[u32]) -> Result<(NameId, &[u32]), Fault<'_>> {
     Ok((NameId(name), rest))
 }
 
-fn skip(words: &[u32]) -> Result<&[u32], ReadError> {
-    past(words).map_err(|(what, _)| bad_data(what))
+fn skip(words: &[u32], rewrites: u64) -> Result<&[u32], ReadError> {
+    past(words, rewrites).map_err(|(what, _)| bad_data(what))
 }
 
-fn past(words: &[u32]) -> Result<&[u32], Fault<'_>> {
-    let mut wanted = 1_u64;
+fn past(words: &[u32], mut wanted: u64) -> Result<&[u32], Fault<'_>> {
     let mut rest = words;
     while wanted > 0 {
         let (rewrite, after) = Rewrite::read(rest)?;
