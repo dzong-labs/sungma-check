@@ -45,7 +45,7 @@ These symbols carry over to the Lean statements.
 
   A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
 - A read that fails leaves what it would have returned unknown, and so does one that returns *bad data*, an item Check can't read as what it should be. To allow for that, take the same bounds, and count an unknown answer as putting nobody in a lower bound and everybody in an upper one. The check's reads *decide* `s` when it ends up in the last lower bound, and so in, or outside the last upper bound, and so out. When every read succeeds, they decide every subject that isn't contradictory.
-- A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. Check picks the revision `R`, never before `z` (G4), reads at `R`, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
+- A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. Check takes the latest revision as `R` (G4), reads at it unless `z` is ahead of it, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
 - A *caller* is the service that sends the question to the endpoint. A person asks through a service, and is then the subject and not the caller.
 - A *result* is a *verdict*, member or not member with the revision token of `R`, or an *error*, which says only whether to retry. An error is not a verdict, and a caller must never take one for not member.
 - An *event* holds who asked, the question, the result, `R` when one was read, the grounds of a member verdict, and the *reasons*. For an error they are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. For a verdict there is at most one, `not_defined`, when the question holds a namespace or relation name Sungma has no record of. Sungma keeps no record of resource ids and identities, so it can't say that of them. Each event has an id, the id of the Check process that made it, and that process's next number.
@@ -61,18 +61,15 @@ G2. **Complete.** If Check answers not member at `R`, then `s` is out of the clo
 
 G3. **Grounded.** Check reaches a member verdict from at least one fact, its grounds. The caller isn't given them (G11). Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so at `R`, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The event cites the grounds. They needn't be the fewest facts that would. Rests on A1.
 
-G4. **Never before the floor.** A verdict is at an `R` the store has reported as its latest, and names it.
-- With a floor `z`, `R` is at or after `z`, and takes in every write acknowledged more than `Δ` before the check started. `Δ` is a length of time that the deployment sets. A caller who needs a newer write taken into account sends that write's token. Rests on A5 and A9.
-- With no floor, `R` is at or after the latest the store reports when asked once the check has started, so the verdict takes in every write acknowledged before that. Rests on A5.
-- When `z` is ahead of the latest the store reports, Check gives an error, before it evaluates anything, whether the caller may ask included (G12).
+G4. **At the latest, never before the floor.** Once a check has started, it asks the store for its latest revision, and that is its `R`. A verdict names it. So a verdict takes in every write acknowledged before the check started. When a floor `z` is ahead of `R`, Check gives an error, before it evaluates anything, whether the caller may ask included (G12). Rests on A5.
 
-So Check asks the store for its latest only when there is no floor, when the floor is ahead of the newest revision it knows of, or when it last asked more than `Δ` ago or never has. The age counts from before the store was asked, not from when the answer came. Hearing of a revision in any other way doesn't make the age start again. If the store can't be asked, Check gives an error that says to retry, before it evaluates anything. So when the store is down, Check is down: it never answers from what it remembers.
+Every check asks, and keeps nothing of the answer for the next. If the latest can't be read, Check gives an error before it evaluates anything. So when the store is down, Check is down.
 
 G6. **No guesses.** Check answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of an assumption, or when its event can't be recorded. Rests on no assumption.
 
 G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A1 and A3.
 
-G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, the event is recorded, and the store told it the latest revision if it had to ask (G4). Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on A1.
+G9. **Decides.** Check gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, the event is recorded, and it could read the latest revision (G4). Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a Check that always gave an error would meet every other guarantee. Rests on A1.
 
 G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because Check stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Refusals are recorded too:
 - **From a known caller,** each has an event that says who the caller was, what it asked and why it was refused. When the question broke the grammar or a size limit, or the subject token wasn't valid, the event says only that, and holds nothing of what was sent.
@@ -85,12 +82,12 @@ Rests on A4.
 G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Only a caller who may ask about it gets that far (G12), and nobody may ask about a name with no live relation, so the endpoint refuses that question, whether or not Sungma has a record of the name. Rests on no assumption.
 
 G12. **Asks first.** The endpoint evaluates a question only for a caller who may ask it. Whether they may is a question of its own, evaluated without asking again: for a question about `N:o#r`, whether the caller is in the closure of `sungma.relation:N/r#reader`. So a caller is made a reader of one relation at a time, and no membership lets it ask about everything.
-- `R` is chosen first, by the floor (G4). Both are then evaluated at it, from one view, so nobody gets a verdict at or after the revision that ended their membership in `reader`. When the write that ended it was acknowledged more than `Δ` before the check started, the caller is refused, whatever floor it sends (G4).
+- `R` comes first (G4). Both are then evaluated at it, from one view, so nobody gets a verdict at or after the revision that ended their membership in `reader`. When the write that ended it was acknowledged before the check started, the caller is refused, whatever floor it sends (G4).
 - A reader is a reader of one relation, not of a name. The membership doesn't pass from a retired relation to a later one of the same name, so `N/r` stands for the relation of that name live at `R`, told apart by its epoch. When none is live, it has no readers.
 - Only member lets the caller through. Not member and an error both refuse, and the refusal is the same for both and whether or not the names exist.
 - A question that breaks the grammar or a length limit is refused before that, and the caller may be told why. A name with no live relation isn't a fault of that kind.
 
-Rests on A1, on A5 and A9 for how soon a former reader is refused, and on A6 for who the caller is.
+Rests on A1, on A5 for how soon a former reader is refused, and on A6 for who the caller is.
 
 G14. **Says when to retry.** An error says to retry exactly when a read the check made failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
@@ -139,8 +136,6 @@ A7. **Only Write writes the facts.** Nobody else can change what the store holds
 
 A8. **Private connections.** What passes between a caller, Check and its stores can't be read or changed on the way, and each side knows it has reached the right one. Trusted.
 
-A9. **Check can measure a length of time.** Its timer doesn't run slow, and goes on counting while the machine sleeps, so it knows when `Δ` has passed. It needn't know what time it is. Trusted.
-
 A cycle through an exclusion is not assumed away. Check gives an error when the verdict hangs on one, so G1 and G2 hold whatever the facts are.
 
 | Guarantee | Rests on |
@@ -148,7 +143,7 @@ A cycle through an exclusion is not assumed away. Check gives an error when the 
 | G1 | A1 |
 | G2 | A1 |
 | G3 | A1 |
-| G4 | A5, A9 |
+| G4 | A5 |
 | G5 | A1 |
 | G6 | none |
 | G7 | A1, A3 |
@@ -156,7 +151,7 @@ A cycle through an exclusion is not assumed away. Check gives an error when the 
 | G9 | A1 |
 | G10 | A4 |
 | G11 | none |
-| G12 | A1, A5, A6, A9 |
+| G12 | A1, A5, A6 |
 | G13 | A1 |
 | G14 | none |
 | G15 | A6 |
@@ -173,11 +168,11 @@ What somebody might try against Check, and which statement stops it. When in dou
 | Call Check without being known to it | G15 |
 | Claim to be another service, or use a token held for somebody else as one's own | G15, A6 |
 | Ask about a relation without being one of its readers | G12 |
-| Keep asking after being taken out of `reader` | G12: membership is evaluated for every question, and its end counts within `Δ` |
+| Keep asking after being taken out of `reader` | G12: membership is evaluated for every question, at the latest revision |
 | Ask about somebody who never came to the caller | G16 |
 | Reach a set one may not ask about, by pointing a fact of one's own at it | G16: only for somebody whose token one holds |
 | Learn which names exist, or why somebody isn't a member | G11, and the one refusal of G12 |
-| Get an old answer by sending an old revision token | G4: it is only a floor, and no answer is more than `Δ` behind |
+| Get an old answer by sending an old revision token | G4: it is only a floor, and every check reads at the latest |
 | Make up a revision token | G4: ahead of the latest it gives an error, and otherwise it is only a floor. A token isn't a secret and proves nothing. |
 | Wear Check out with a costly question | G17, G7 |
 | Get member out of a failure | G6 |
@@ -267,9 +262,9 @@ E19. **Two moments in one check.** At 10 alice is removed from `team:eng#member`
 
 E20. **A revision token ahead of the latest.** An error, never a verdict at an older revision. It can happen to a good token while the latest the store reports is behind, and then a retry clears it, so the error says to retry. Tests G4, G8, G14, A5.
 
-E21. **No floor.** The verdict is at the latest revision the store reports once the check has started, or a later one. An admin's removal of bob is acknowledged at 5. A check that starts after that finds him gone, though its caller has never seen the admin's token. Tests G4, A5.
+E21. **No floor.** The verdict is at the latest revision the store reports once the check has started. An admin's removal of bob is acknowledged at 5. A check that starts after that finds him gone, though its caller has never seen the admin's token. Tests G4, A5.
 
-E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and an application keeps that token with the file. He is removed at 20. A check with floor 10, by a Check process that has heard of 30, is at 30 and answers not member. Taken as exact, the token would answer member for good. Tests G4.
+E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and an application keeps that token with the file. He is removed at 20. A check with floor 10, when the latest is 30, is at 30 and answers not member. Taken as exact, the token would answer member for good. Tests G4.
 
 E41. **No caller token.** The request is refused, and nothing is evaluated. The same for one that has expired, one meant for another service, and one signed by another issuer. A header that names a caller changes nothing. Each has an event with its address and what was wrong. The expired one names the identity in it, since the issuer signed it, and the one signed by another issuer doesn't. A million at once are partly counted, and verdicts go on being recorded. Tests G15, G10.
 
@@ -277,7 +272,7 @@ E42. **A reader of one relation.** The billing service is in `sungma.relation:in
 
 E45. **Somebody else's token as one's own.** The billing service holds bob's token, and sends it both as the caller token and as the subject token. It is refused: the token shows that it was issued to billing for bob, so it isn't bob who is calling. The event names both, bob and billing, or it would look as if bob had tried. Tests G15, G10.
 
-E46. **A Check process that stopped hearing.** It last asked the store at noon, and got 10. Bob is removed at 20. An hour later it gets a check with floor 10. More than `Δ` has passed, so it asks the store first, and answers at 20 or later: not member. If the store can't be asked, it gives an error. Tests G4, G12.
+E46. **The latest can't be read.** Bob is removed at 20. A check with floor 10 can't read the latest. It gives an error that says to retry. When what it reads is bad data, the error says not to retry. Tests G4, G14.
 
 E47. **A refused request.** The billing service asks about one relation after another and is refused on each. Each refusal has an event that names the service and what it asked about. Tests G10.
 
@@ -318,7 +313,6 @@ E28. **Recorded, not returned.** Check stops after the event is recorded and bef
 ## Non-guarantees
 
 - Nothing about what membership means. That is the caller's.
-- Not that `R` is the newest when a check has a floor, only what G4 says: never before the floor, and never missing a write acknowledged more than `Δ` before the check started.
 - Not that a verdict is current. It is true at `R`, and later writes may already have changed it.
 - Not that whoever sends a token is the one it was issued to (A6).
 - Not that a resource id still means what it did. Sungma doesn't know when a resource outside it is deleted and its id used again, and facts about the old one count for the new.
@@ -408,5 +402,4 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation Check evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
 - **Asking about somebody who isn't there.** A job that runs at night has no token of bob's, so it can't ask about him (G16). It may need a separate operation, with readers of its own.
 - **Several questions at once.** A check of many questions at one `R` would let a caller guard one piece of work with answers that agree.
-- **How long `Δ` is.** Shorter means that a removal counts sooner, and that the store is asked more often.
 - **How many requests a caller may send.** A limit is a guarantee of the endpoint, and depends on the protocol it speaks: how a caller is told to slow down, and what counts as one caller before its token is known.

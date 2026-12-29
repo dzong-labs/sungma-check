@@ -356,10 +356,10 @@ theorem e15_undecided : ¬ (Reads.of (doc e15)).Decides (viewers file) alice :=
 /-- E20: a floor ahead of the latest the store reports gets an error that says to
 retry, never a verdict at an older revision. -/
 theorem e20_says_retry {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
-    {z : Nat} (floor : c.question.floor = some z) (ahead : ∀ R, c.revision = some R → R < z) :
+    {z R : Nat} (floor : c.question.floor = some z) (at_ : c.revision = some R) (behind : R < z) :
     c.result = .error true :=
   token_ahead_says_retry meets.latest meets.saysWhenToRetry hc
-    fun ⟨R, at_, accepts⟩ => Nat.not_le_of_lt (ahead R at_) (accepts z floor)
+    ⟨R, at_, fun accepts => Nat.not_le_of_lt behind (accepts z floor)⟩
 
 /-- E25: a limit passed gets an error, and with no failed read one that says not
 to retry. -/
@@ -368,7 +368,7 @@ theorem e25_limit_passed {calls : Call → Prop} (meets : Meets calls) {c : Call
       (¬ c.failedRead → c.Accepts → c.recorded → retry = false) := by
   obtain ⟨retry, h⟩ := limit_gets_error meets.noGuesses hc limited
   exact ⟨retry, h, fun reads accepts recorded =>
-    lasting_error_says_no_retry meets.saysWhenToRetry hc reads accepts recorded h⟩
+    lasting_error_says_no_retry meets.saysWhenToRetry hc reads accepts.not_ahead recorded h⟩
 
 /-- E25: when the same question over the same reads gives a verdict twice, in
 whatever order each was evaluated, the verdict is the same one. -/

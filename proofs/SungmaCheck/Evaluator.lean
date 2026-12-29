@@ -1349,6 +1349,7 @@ def call (St : Store) (limit : Nat) (q : Question) (R : Nat) (recorded : Bool) (
   badData := anyBad St (evaluate St limit q R).followed = true
   unknown failed bad :=
     got_of_all_known (Bool.eq_false_iff.2 failed) (Bool.eq_false_iff.2 bad) completes
+  unread := fun none_ => (nomatch none_)
   limited := (evaluate St limit q R).limited = true
   recorded := recorded = true
   result := if recorded then (evaluate St limit q R).result else .error true
@@ -1423,13 +1424,13 @@ theorem meets : Meets Calls := by
     rw [ite_eq_left rec]
     exact sound.decides decides accepts (Bool.eq_false_iff.2 unlimited)
   · rintro _ ⟨St, limit, q, R, recorded, S, completes, rfl⟩ again h
-    rw [call_accepts]
     have sound := says St limit q R (made St (evaluate St limit q R).followed) (made_agrees _ _)
     cases recorded with
     | false =>
       cases h
       exact ⟨fun _ => .inr (.inr Bool.false_ne_true), fun _ => rfl⟩
     | true =>
+      rw [Call.ahead_iff (R := R) rfl]
       refine (sound.retry again h).trans ⟨fun x => x.imp id .inl, fun x => ?_⟩
       rcases x with x | x | x
       · exact .inl x

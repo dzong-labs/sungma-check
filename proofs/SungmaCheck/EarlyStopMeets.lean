@@ -572,6 +572,7 @@ def call (recorded : Bool) (S : Snapshot)
   failedRead := failed St (evaluate St limit fuel q R).reads = true
   badData := bad St (evaluate St limit fuel q R).reads = true
   unknown no_failed no_bad := got_of_all_known no_failed no_bad (completes_got_of_made completes)
+  unread := fun none_ => (nomatch none_)
   limited := (evaluate St limit fuel q R).stopped = some .limit
   recorded := recorded = true
   result := if recorded then (evaluate St limit fuel q R).result else .error true
@@ -607,9 +608,7 @@ theorem meets_but_decides : Guarantees.Sound AnyCalls ∧ Complete AnyCalls ∧ 
   obtain ⟨g1, g2, g3, g4, g6⟩ := meets_of_verdicts facts
   refine ⟨g1, g2, g3, g4, g6, ?_⟩
   rintro _ ⟨St, limit, fuel, q, R, recorded, S, completes, rfl⟩ again h
-  have accepts : (call St limit fuel q R recorded S completes).Accepts ↔ q.Accepts R :=
-    ⟨fun ⟨_, at_, accepts⟩ => by cases at_; exact accepts, fun accepts => ⟨R, rfl, accepts⟩⟩
-  rw [accepts]
+  rw [Call.ahead_iff (R := R) rfl]
   change (again = true ↔ failed St (evaluate St limit fuel q R).reads = true ∨ ¬ q.Accepts R ∨
     ¬ recorded = true)
   change (if recorded then (evaluate St limit fuel q R).result else .error true) = .error again at h

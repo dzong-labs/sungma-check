@@ -711,7 +711,7 @@ theorem e15_gets_error {calls : Call → Prop} (g1 : Sound calls)
   suffices ∃ retry, c.result = .error retry by
     obtain ⟨retry, h⟩ := this
     exact ⟨retry, h, fun reads recorded accepts =>
-      lasting_error_says_no_retry g14 hc reads accepts recorded h⟩
+      lasting_error_says_no_retry g14 hc reads accepts.not_ahead recorded h⟩
   refine contradictory_gets_error g1 g2 hc ?_
   rw [facts, subject]
   rcases set with set | set <;> rw [set]
