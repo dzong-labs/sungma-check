@@ -5,7 +5,7 @@ edition = "2024"
 description = "Sungma's Check service: answers whether a subject holds a relation on an object"
 license = "Apache-2.0"
 repository = "https://github.com/dzong-labs/sungma-check"
-exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/proofs", "/scripts"]
+exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/fuzz", "/proofs", "/scripts"]
 
 [features]
 testkit = []
@@ -14,7 +14,11 @@ testkit = []
 proptest = "1.11.0"
 sungma-check = { path = ".", features = ["testkit"] }
 
-# The published crate loses the dev-dependency above, and its tests with it.
+# The published crate loses the dev-dependency above, and these tests with it.
+[[test]]
+name = "bytecode"
+required-features = ["testkit"]
+
 [[test]]
 name = "readers"
 required-features = ["testkit"]

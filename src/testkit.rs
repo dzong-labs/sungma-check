@@ -1,11 +1,51 @@
-//! In-memory readers for tests.
-
 use std::collections::BTreeMap;
 
 use crate::{
-    Bytecode, FactReader, ReadError, Relation, RelationId, RelationReader, Revision, Subject,
-    Subjectset,
+    Bytecode, FactReader, NameId, ReadError, Relation, RelationId, RelationReader, Revision,
+    Subject, Subjectset,
 };
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Expr {
+    This,
+    Computed(NameId),
+    FactTo { factset: NameId, name: NameId },
+    Union(Vec<Expr>),
+    Intersection(Vec<Expr>),
+    Exclusion(Box<Expr>, Box<Expr>),
+}
+
+impl Expr {
+    #[must_use]
+    pub fn words(&self) -> Vec<u32> {
+        let mut words = Vec::new();
+        self.write(&mut words);
+        words
+    }
+
+    fn write(&self, words: &mut Vec<u32>) {
+        match self {
+            Self::This => words.push(1),
+            Self::Computed(name) => words.extend([2, name.0]),
+            Self::FactTo { factset, name } => words.extend([3, factset.0, name.0]),
+            Self::Union(operands) => write_counted(4, operands, words),
+            Self::Intersection(operands) => write_counted(5, operands, words),
+            Self::Exclusion(base, excluded) => {
+                words.push(6);
+                base.write(words);
+                excluded.write(words);
+            }
+        }
+    }
+}
+
+fn write_counted(operator: u32, operands: &[Expr], words: &mut Vec<u32>) {
+    words.push(operator);
+    words.push(u32::try_from(operands.len()).unwrap_or(u32::MAX));
+    for operand in operands {
+        operand.write(words);
+    }
+}
 
 #[derive(Clone, Debug)]
 enum Change {
@@ -15,8 +55,6 @@ enum Change {
     RetireRelation(RelationId),
 }
 
-/// Every write a test's store holds, added in any order. A relation changes at
-/// most once at a revision, since a namespace has one version there.
 #[derive(Clone, Default, Debug)]
 pub struct History(Vec<(Revision, Change)>);
 
@@ -31,7 +69,6 @@ impl History {
         self.with(at, Change::Retire(set.clone(), subject.clone()))
     }
 
-    /// Introduces the relation, or gives a live one a new rewrite.
     #[must_use]
     pub fn declare(self, at: Revision, id: RelationId, rewrite: Bytecode) -> Self {
         self.with(at, Change::Declare(id, rewrite))
@@ -48,7 +85,6 @@ impl History {
     }
 }
 
-/// Both readers over one view of a [`History`].
 #[derive(Clone, Default, Debug)]
 pub struct MemoryReader {
     relations: BTreeMap<RelationId, Relation>,
@@ -61,7 +97,6 @@ impl MemoryReader {
     #[must_use]
     pub fn new(history: &History, revision: Revision) -> Self {
         let mut changes: Vec<_> = history.0.iter().filter(|(at, _)| *at <= revision).collect();
-        // Of a fact written and retired at one revision, the retirement holds.
         changes.sort_by_key(|(at, change)| (*at, matches!(change, Change::Retire(..))));
         let mut reader = Self::default();
         for (at, change) in changes {
@@ -70,14 +105,12 @@ impl MemoryReader {
         reader
     }
 
-    /// Every read of the relation gives `error`.
     #[must_use]
     pub fn fail_relation(mut self, id: RelationId, error: ReadError) -> Self {
         self.relation_errors.insert(id, error);
         self
     }
 
-    /// Every read of the facts under `set` gives `error`.
     #[must_use]
     pub fn fail_facts(mut self, set: &Subjectset, error: ReadError) -> Self {
         self.fact_errors.insert(set.clone(), error);

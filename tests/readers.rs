@@ -1,6 +1,3 @@
-//! The edge cases of the `RelationReader` and `FactReader` documents, on the
-//! in-memory reader.
-
 use std::{
     pin::pin,
     task::{Context, Poll, Waker},
@@ -27,7 +24,6 @@ const PARENT: NameId = NameId(6);
 
 const THIS: &[u32] = &[1];
 
-/// The in-memory reader never waits, so polling until ready is enough.
 fn block_on<T>(future: impl Future<Output = T>) -> T {
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());
@@ -60,7 +56,7 @@ fn identity(name: &str) -> Subject {
     Subject::Identity(Identity::new(name))
 }
 
-fn code(words: &[u32]) -> Bytecode {
+fn code(words: &[u32]) -> Result<Bytecode, ReadError> {
     Bytecode::new(words)
 }
 
@@ -105,7 +101,7 @@ fn written(
 #[test]
 fn rre1_never_introduced_retired_or_no_namespace() -> TestResult {
     let history = History::default()
-        .declare(Revision(10), id(FILE, VIEWER), code(THIS))
+        .declare(Revision(10), id(FILE, VIEWER), code(THIS)?)
         .retire_relation(Revision(20), id(FILE, VIEWER));
     let reader = at(&history, 25);
     assert_eq!(relation(&reader, id(FILE, EDITOR))?, None);
@@ -117,14 +113,14 @@ fn rre1_never_introduced_retired_or_no_namespace() -> TestResult {
 #[test]
 fn rre2_before_it_was_introduced() -> TestResult {
     let viewer = id(FILE, VIEWER);
-    let history = History::default().declare(Revision(10), viewer, code(THIS));
+    let history = History::default().declare(Revision(10), viewer, code(THIS)?);
     assert_eq!(relation(&at(&history, 9), viewer)?, None);
     assert_eq!(
         relation(&at(&history, 10), viewer)?,
         Some(Relation {
             id: viewer,
             epoch: Revision(10),
-            rewrite: code(THIS),
+            rewrite: code(THIS)?,
         })
     );
     Ok(())
@@ -134,9 +130,9 @@ fn rre2_before_it_was_introduced() -> TestResult {
 fn rre3_retired_then_another_of_the_same_name() -> TestResult {
     let viewer = id(FILE, VIEWER);
     let history = History::default()
-        .declare(Revision(10), viewer, code(THIS))
+        .declare(Revision(10), viewer, code(THIS)?)
         .retire_relation(Revision(20), viewer)
-        .declare(Revision(30), viewer, code(THIS));
+        .declare(Revision(30), viewer, code(THIS)?);
     assert_eq!(epoch(&at(&history, 15), viewer)?, Some(Revision(10)));
     assert_eq!(epoch(&at(&history, 25), viewer)?, None);
     assert_eq!(epoch(&at(&history, 35), viewer)?, Some(Revision(30)));
@@ -146,9 +142,9 @@ fn rre3_retired_then_another_of_the_same_name() -> TestResult {
 #[test]
 fn rre4_a_new_rewrite_for_the_same_relation() -> TestResult {
     let viewer = id(FILE, VIEWER);
-    let this_or_owner = code(&[4, 2, 1, 2, OWNER.0]);
+    let this_or_owner = code(&[4, 2, 1, 2, OWNER.0])?;
     let history = History::default()
-        .declare(Revision(10), viewer, code(THIS))
+        .declare(Revision(10), viewer, code(THIS)?)
         .declare(Revision(20), viewer, this_or_owner.clone());
     let reader = at(&history, 25);
     assert_eq!(rewrite(&reader, viewer)?, Some(this_or_owner));
@@ -160,21 +156,21 @@ fn rre4_a_new_rewrite_for_the_same_relation() -> TestResult {
 fn rre5_two_relations_of_one_namespace_read_apart() -> TestResult {
     let viewer = id(FILE, VIEWER);
     let editor = id(FILE, EDITOR);
-    let computed_viewer = code(&[2, VIEWER.0]);
-    let computed_editor = code(&[2, EDITOR.0]);
+    let computed_viewer = code(&[2, VIEWER.0])?;
+    let computed_editor = code(&[2, EDITOR.0])?;
     let history = History::default()
-        .declare(Revision(10), viewer, code(THIS))
+        .declare(Revision(10), viewer, code(THIS)?)
         .declare(Revision(10), editor, computed_viewer.clone())
         .declare(Revision(20), viewer, computed_editor.clone())
-        .declare(Revision(20), editor, code(THIS));
+        .declare(Revision(20), editor, code(THIS)?);
 
     let before = at(&history, 19);
-    assert_eq!(rewrite(&before, viewer)?, Some(code(THIS)));
+    assert_eq!(rewrite(&before, viewer)?, Some(code(THIS)?));
     assert_eq!(rewrite(&before, editor)?, Some(computed_viewer));
 
     let after = at(&history, 20);
     assert_eq!(rewrite(&after, viewer)?, Some(computed_editor));
-    assert_eq!(rewrite(&after, editor)?, Some(code(THIS)));
+    assert_eq!(rewrite(&after, editor)?, Some(code(THIS)?));
     Ok(())
 }
 
@@ -185,7 +181,7 @@ fn rre6_a_fact_seen_and_its_relation_with_it() -> TestResult {
     let alice = identity("alice");
     let history = History::default()
         .write(Revision(7), &team, &alice)
-        .declare(Revision(5), member, code(THIS));
+        .declare(Revision(5), member, code(THIS)?);
     let reader = at(&history, 7);
     assert_eq!(written(&reader, &team, &alice)?, Some(Revision(7)));
     assert_eq!(epoch(&reader, member)?, Some(Revision(5)));
@@ -193,21 +189,22 @@ fn rre6_a_fact_seen_and_its_relation_with_it() -> TestResult {
 }
 
 #[test]
-fn rre7_a_store_that_is_down() {
+fn rre7_a_store_that_is_down() -> TestResult {
     let viewer = id(FILE, VIEWER);
     let down = ReadError::Failed("down".into());
-    let history = History::default().declare(Revision(10), viewer, code(THIS));
+    let history = History::default().declare(Revision(10), viewer, code(THIS)?);
     let reader = at(&history, 10)
         .fail_relation(viewer, down.clone())
         .fail_relation(id(FILE, BANNED), down.clone());
     assert_eq!(relation(&reader, viewer), Err(down.clone()));
     assert_eq!(relation(&reader, id(FILE, BANNED)), Err(down));
+    Ok(())
 }
 
 #[test]
 fn rre10_a_rewrite_that_names_a_relation_that_is_not_live() -> TestResult {
     let viewer = id(FILE, VIEWER);
-    let through_parent = code(&[3, PARENT.0, VIEWER.0]);
+    let through_parent = code(&[3, PARENT.0, VIEWER.0])?;
     let history = History::default().declare(Revision(10), viewer, through_parent.clone());
     let reader = at(&history, 10);
     assert_eq!(relation(&reader, id(TEAM, VIEWER))?, None);
@@ -248,21 +245,19 @@ fn fre2_retired_and_written_again() -> TestResult {
     Ok(())
 }
 
-/// `file:x#viewer@team:eng#member` written at 12, and `member` retired at 20
-/// (FRE3, FRE4).
-fn orphaned() -> (History, Subjectset, Subjectset) {
+fn orphaned() -> Result<(History, Subjectset, Subjectset), ReadError> {
     let viewers = set(FILE, "x", VIEWER);
     let team = set(TEAM, "eng", MEMBER);
     let history = History::default()
-        .declare(Revision(5), id(TEAM, MEMBER), code(THIS))
+        .declare(Revision(5), id(TEAM, MEMBER), code(THIS)?)
         .write(Revision(12), &viewers, &Subject::Subjectset(team.clone()))
         .retire_relation(Revision(20), id(TEAM, MEMBER));
-    (history, viewers, team)
+    Ok((history, viewers, team))
 }
 
 #[test]
 fn fre3_an_orphaned_fact() -> TestResult {
-    let (history, viewers, team) = orphaned();
+    let (history, viewers, team) = orphaned()?;
     let reader = at(&history, 25);
     assert_eq!(relation(&reader, id(TEAM, MEMBER))?, None);
     assert_eq!(subjectsets(&reader, &viewers)?, [(team, Revision(12))]);
@@ -271,8 +266,8 @@ fn fre3_an_orphaned_fact() -> TestResult {
 
 #[test]
 fn fre4_an_orphaned_fact_and_a_later_relation() -> TestResult {
-    let (history, viewers, team) = orphaned();
-    let history = history.declare(Revision(30), id(TEAM, MEMBER), code(THIS));
+    let (history, viewers, team) = orphaned()?;
+    let history = history.declare(Revision(30), id(TEAM, MEMBER), code(THIS)?);
     let reader = at(&history, 35);
     assert_eq!(epoch(&reader, id(TEAM, MEMBER))?, Some(Revision(30)));
     assert_eq!(
@@ -304,7 +299,6 @@ fn fre5_an_identity_that_looks_like_a_subjectset() -> TestResult {
     Ok(())
 }
 
-/// One subject of each kind under `file:x#viewer`.
 fn mixed() -> (History, Subjectset, [Subject; 3]) {
     let viewers = set(FILE, "x", VIEWER);
     let stored = [
@@ -408,7 +402,6 @@ fn fre11_writes_stored_out_of_order() -> TestResult {
     assert_eq!(subjects(&at(&seven_then_five, 5), &viewers)?, closed);
     assert_eq!(subjects(&at(&all, 5), &viewers)?, closed);
 
-    // 7 isn't closed before the write at 6 is stored, and nothing shows it.
     assert_eq!(written(&at(&seven_then_five, 7), &viewers, &bob)?, None);
     assert_eq!(written(&at(&all, 7), &viewers, &bob)?, Some(Revision(6)));
     Ok(())
@@ -424,7 +417,6 @@ enum Event {
         subject: Subject,
         written: bool,
     },
-    /// `None` retires the relation.
     Relation {
         at: u64,
         id: RelationId,
@@ -436,7 +428,6 @@ fn sets() -> [Subjectset; 2] {
     [set(FILE, "x", VIEWER), set(FILE, "x", EDITOR)]
 }
 
-/// An identity spelled like the subjectset is among them (FRG5).
 fn all_subjects() -> [Subject; 4] {
     [
         identity("alice"),
@@ -457,7 +448,6 @@ const RELATIONS: [RelationId; 2] = [
     },
 ];
 
-/// Events in no particular order, with at most one for a relation at a revision.
 fn events() -> impl Strategy<Value = Vec<Event>> {
     let facts = collection::vec(
         (
@@ -491,30 +481,30 @@ fn events() -> impl Strategy<Value = Vec<Event>> {
         .prop_shuffle()
 }
 
-fn history(events: &[Event]) -> History {
+fn history(events: &[Event]) -> Result<History, ReadError> {
     events
         .iter()
-        .fold(History::default(), |history, event| match event {
-            Event::Fact {
-                at,
-                set,
-                subject,
-                written: true,
-            } => history.write(Revision(*at), set, subject),
-            Event::Fact {
-                at, set, subject, ..
-            } => history.retire(Revision(*at), set, subject),
-            Event::Relation {
-                at,
-                id,
-                rewrite: Some(word),
-            } => history.declare(Revision(*at), *id, code(&[*word])),
-            Event::Relation { at, id, .. } => history.retire_relation(Revision(*at), *id),
+        .try_fold(History::default(), |history, event| {
+            Ok(match event {
+                Event::Fact {
+                    at,
+                    set,
+                    subject,
+                    written: true,
+                } => history.write(Revision(*at), set, subject),
+                Event::Fact {
+                    at, set, subject, ..
+                } => history.retire(Revision(*at), set, subject),
+                Event::Relation {
+                    at,
+                    id,
+                    rewrite: Some(word),
+                } => history.declare(Revision(*at), *id, code(&[2, *word])?),
+                Event::Relation { at, id, .. } => history.retire_relation(Revision(*at), *id),
+            })
         })
 }
 
-/// The document's definition: the latest write by `revision`, unless a
-/// retirement comes at or after it.
 fn expected_written(
     events: &[Event],
     set: &Subjectset,
@@ -540,9 +530,11 @@ fn expected_written(
         .map(Revision)
 }
 
-/// The versions since the last retirement: the first gives the epoch, and the
-/// last the rewrite.
-fn expected_relation(events: &[Event], id: RelationId, revision: u64) -> Option<Relation> {
+fn expected_relation(
+    events: &[Event],
+    id: RelationId,
+    revision: u64,
+) -> Result<Option<Relation>, ReadError> {
     let changes = events.iter().filter_map(|event| match event {
         Event::Relation {
             at,
@@ -561,19 +553,20 @@ fn expected_relation(events: &[Event], id: RelationId, revision: u64) -> Option<
         .iter()
         .filter(|(at, _)| Some(*at) > retired)
         .filter_map(|(at, rewrite)| rewrite.map(|word| (*at, word)));
-    let (epoch, _) = versions.clone().min()?;
-    let (_, word) = versions.max()?;
-    Some(Relation {
+    let (Some((epoch, _)), Some((_, word))) = (versions.clone().min(), versions.max()) else {
+        return Ok(None);
+    };
+    Ok(Some(Relation {
         id,
         epoch: Revision(epoch),
-        rewrite: code(&[word]),
-    })
+        rewrite: code(&[2, word])?,
+    }))
 }
 
 proptest! {
     #[test]
     fn the_reader_gives_what_the_history_says(events in events()) {
-        let history = history(&events);
+        let history = history(&events)?;
         for revision in 0..=9 {
             let reader = at(&history, revision);
             for set in sets() {
@@ -597,7 +590,7 @@ proptest! {
                 prop_assert_eq!(subjectsets(&reader, &set)?, nested);
             }
             for id in RELATIONS {
-                let expected = expected_relation(&events, id, revision);
+                let expected = expected_relation(&events, id, revision)?;
                 prop_assert_eq!(relation(&reader, id)?, expected);
             }
         }
@@ -617,8 +610,9 @@ fn an_error_says_which_kind_it_is() {
 }
 
 #[test]
-fn names_and_bytecode_give_back_what_they_were_built_from() {
+fn names_and_bytecode_give_back_what_they_were_built_from() -> TestResult {
     assert_eq!(Identity::new("team:eng#member").as_str(), "team:eng#member");
     assert_eq!(ResourceId::new("a#b:c").as_str(), "a#b:c");
-    assert_eq!(code(&[2, 5]).words(), [2, 5]);
+    assert_eq!(code(&[2, 5])?.words(), [2, 5]);
+    Ok(())
 }

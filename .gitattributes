@@ -4,3 +4,6 @@
 # Explicit binaries
 *.png binary
 *.pdf binary
+
+# Fuzz seeds are bytes, not text.
+fuzz/seeds/bytecode/* binary
