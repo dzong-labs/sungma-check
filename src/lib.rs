@@ -1,6 +1,6 @@
 mod evaluate;
 mod fact;
-mod latest;
+mod head;
 mod read;
 mod reads;
 mod relation;
@@ -12,7 +12,7 @@ pub mod testkit;
 
 pub use evaluate::{DepthLimit, EvaluationError, Verdict, evaluate};
 pub use fact::{Fact, FactReader, Identity, Resource, ResourceId, Subject, Subjectset};
-pub use latest::{LatestReader, NoRevision, latest_revision};
+pub use head::{HeadReader, NoRevision, head_revision};
 pub use read::{ReadError, Revision};
 pub use relation::{NameId, NamespaceId, Relation, RelationId, RelationReader};
 pub use rewrite::{Bytecode, Exclusion, Operands, Rewrite};
