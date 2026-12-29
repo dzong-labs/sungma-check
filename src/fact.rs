@@ -36,6 +36,15 @@ pub struct Resource {
     pub id: ResourceId,
 }
 
+impl Resource {
+    pub(crate) fn subjectset(&self, relation: NameId) -> Subjectset {
+        Subjectset {
+            resource: self.clone(),
+            relation,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Subjectset {
     pub resource: Resource,
@@ -47,6 +56,12 @@ pub enum Subject {
     Identity(Identity),
     Subjectset(Subjectset),
     ResourceMember(Resource),
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Fact {
+    pub set: Subjectset,
+    pub subject: Subject,
 }
 
 pub trait FactReader {

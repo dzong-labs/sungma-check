@@ -1,60 +1,17 @@
-use std::{
-    pin::pin,
-    task::{Context, Poll, Waker},
-};
+mod common;
 
+use common::{
+    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, block_on, down, id,
+    identity, resource, set,
+};
 use proptest::{collection, prelude::*, sample::select};
 use sungma_check::{
-    Bytecode, FactReader, Identity, NameId, NamespaceId, ReadError, Relation, RelationId,
-    RelationReader, Resource, ResourceId, Revision, Subject, Subjectset,
+    Bytecode, FactReader, Identity, NamespaceId, ReadError, Relation, RelationId, RelationReader,
+    ResourceId, Revision, Subject, Subjectset,
     testkit::{History, MemoryReader},
 };
 
-type TestResult = Result<(), ReadError>;
-
-const FILE: NamespaceId = NamespaceId(1);
-const TEAM: NamespaceId = NamespaceId(2);
-
-const VIEWER: NameId = NameId(1);
-const EDITOR: NameId = NameId(2);
-const OWNER: NameId = NameId(3);
-const BANNED: NameId = NameId(4);
-const MEMBER: NameId = NameId(5);
-const PARENT: NameId = NameId(6);
-
 const THIS: &[u32] = &[1];
-
-fn block_on<T>(future: impl Future<Output = T>) -> T {
-    let mut future = pin!(future);
-    let mut context = Context::from_waker(Waker::noop());
-    loop {
-        if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
-            return output;
-        }
-    }
-}
-
-fn id(namespace: NamespaceId, name: NameId) -> RelationId {
-    RelationId { namespace, name }
-}
-
-fn resource(namespace: NamespaceId, id: &str) -> Resource {
-    Resource {
-        namespace,
-        id: ResourceId::new(id),
-    }
-}
-
-fn set(namespace: NamespaceId, id: &str, relation: NameId) -> Subjectset {
-    Subjectset {
-        resource: resource(namespace, id),
-        relation,
-    }
-}
-
-fn identity(name: &str) -> Subject {
-    Subject::Identity(Identity::new(name))
-}
 
 fn code(words: &[u32]) -> Result<Bytecode, ReadError> {
     Bytecode::new(words)
@@ -191,13 +148,12 @@ fn rre6_a_fact_seen_and_its_relation_with_it() -> TestResult {
 #[test]
 fn rre7_a_store_that_is_down() -> TestResult {
     let viewer = id(FILE, VIEWER);
-    let down = ReadError::Failed("down".into());
     let history = History::default().declare(Revision(10), viewer, code(THIS)?);
     let reader = at(&history, 10)
-        .fail_relation(viewer, down.clone())
-        .fail_relation(id(FILE, BANNED), down.clone());
-    assert_eq!(relation(&reader, viewer), Err(down.clone()));
-    assert_eq!(relation(&reader, id(FILE, BANNED)), Err(down));
+        .fail_relation(viewer, down())
+        .fail_relation(id(FILE, BANNED), down());
+    assert_eq!(relation(&reader, viewer), Err(down()));
+    assert_eq!(relation(&reader, id(FILE, BANNED)), Err(down()));
     Ok(())
 }
 
