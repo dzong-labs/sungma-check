@@ -1,13 +1,13 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     pin::pin,
     sync::{Arc, Mutex, PoisonError},
     task::{Context, Poll, Waker},
 };
 
 use crate::{
-    Bytecode, Event, EventStore, FactReader, NameId, ReadError, Recording, Relation, RelationId,
-    RelationReader, Revision, Subject, Subjectset,
+    Bytecode, Event, EventStore, FactReader, Name, NameId, NameReader, ReadError, Recording,
+    Relation, RelationId, RelationReader, Revision, Subject, Subjectset,
 };
 
 pub fn spin_on<T>(future: impl Future<Output = T>) -> T {
@@ -203,6 +203,57 @@ impl FactReader for MemoryReader {
     ) -> Result<Option<Revision>, ReadError> {
         let stored = self.stored(set)?;
         Ok(stored.and_then(|stored| stored.get(subject)).copied())
+    }
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct MemoryNames {
+    ids: HashMap<Name, NameId>,
+    error: Option<ReadError>,
+    unanswered: Option<Name>,
+    calls: Arc<Mutex<Vec<Vec<Name>>>>,
+}
+
+impl MemoryNames {
+    #[must_use]
+    pub fn record(mut self, name: &str, id: NameId) -> Self {
+        self.ids.insert(Name::new(name), id);
+        self
+    }
+
+    #[must_use]
+    pub fn fail(mut self, error: ReadError) -> Self {
+        self.error = Some(error);
+        self
+    }
+
+    #[must_use]
+    pub fn leave_out(mut self, name: &str) -> Self {
+        self.unanswered = Some(Name::new(name));
+        self
+    }
+
+    #[must_use]
+    pub fn calls(&self) -> Vec<Vec<Name>> {
+        let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        calls.clone()
+    }
+}
+
+impl NameReader for MemoryNames {
+    async fn ids(&self, names: &[Name]) -> Result<HashMap<Name, Option<NameId>>, ReadError> {
+        {
+            let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+            calls.push(names.to_vec());
+        }
+        if let Some(error) = &self.error {
+            return Err(error.clone());
+        }
+        Ok(names
+            .iter()
+            .filter(|name| self.unanswered.as_ref() != Some(*name))
+            .map(|name| (name.clone(), self.ids.get(name).copied()))
+            .collect())
     }
 }
 

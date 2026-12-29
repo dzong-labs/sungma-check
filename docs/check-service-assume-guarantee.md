@@ -49,7 +49,7 @@ G19. **Records refusals.** Refusals are recorded too, as results are ([G10](chec
 
 Rests on [A4](check-assume-guarantee.md#assumptions).
 
-G20. **Keeps names from other callers.** Member shows that a relation exists, and an error that says not to retry shows that something is stored under the name ([G11](check-assume-guarantee.md#guarantees)). Only a reader of the relation gets that far (G12). A name with no live relation has no readers, so the service refuses that question, whether or not Sungma has a record of the name. Rests on no assumption.
+G20. **Keeps names from other callers.** Member shows that a relation exists, and an error can show that something is stored under the name ([G11](check-assume-guarantee.md#guarantees)). Only a reader of the relation gets that far (G12). A name with no live relation has no readers, so the service refuses that question, whether or not Sungma has a record of the name. Rests on no assumption.
 
 G21. **Bounded requests.** A request past a size limit is refused before it is evaluated. What one evaluation may cost is [G17](check-assume-guarantee.md#guarantees). Rests on no assumption.
 

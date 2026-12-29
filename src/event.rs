@@ -1,11 +1,11 @@
 use std::future::Future;
 
-use crate::{Fact, Identity, Revision, Subject, Subjectset};
+use crate::{Fact, Identity, NamedSubject, NamedSubjectset, Revision};
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Question {
-    pub set: Subjectset,
-    pub subject: Subject,
+    pub set: NamedSubjectset,
+    pub subject: NamedSubject,
     pub floor: Option<Revision>,
 }
 
@@ -23,6 +23,7 @@ pub enum Reason {
     TokenAhead,
     Limit,
     Contradictory,
+    NotDefined,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]

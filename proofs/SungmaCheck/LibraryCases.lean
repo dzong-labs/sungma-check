@@ -13,15 +13,15 @@ namespace SungmaCheck.LibraryCases
 
 open Guarantees Evaluator Revision Library Snapshot Timeline TimelineCases Cases
 
-/-- A record of the document's names, and of any relation in `also`. -/
+/-- A record of the document's names, and of any name in `also`. -/
 def names (also : List String := []) : Names :=
-  ⟨["file", "folder", "team"].contains, fun ns r =>
-    (rules ⟨⟨ns, ""⟩, r⟩).isSome || also.contains r⟩
+  fun n => ["file", "folder", "team", "member", "viewer", "owner", "banned", "parent"].contains n ||
+    also.contains n
 
 /-- bob views `file:x`. -/
 def facts : Facts := [(viewers file, bob)]
 
-def moment (R : Nat) (St : Store) : Moment := ⟨.ok R, fun _ => St, names⟩
+def moment (R : Nat) (St : Store) : Moment := ⟨.ok R, fun _ => St, .ok names⟩
 
 def now (R : Nat := 1) : Moment := moment R (store rules facts)
 
@@ -103,15 +103,72 @@ theorem e28_stored_after_giving_up :
 
 /-! ## G11 and E9 -/
 
-/-- E9: `editor` has no live relation. Evaluation gives not member whether or not
-there is a record of the name, and only the reasons say which it was. -/
+/-- E9: `editor` has no live relation. It gets not member whether or not there is a
+record of the name, and only the reasons say which it was. -/
 theorem e9_no_live_relation :
-    let q := (asks (editors file)).question
-    let out := evaluate (store rules facts) 10 q 1
-    out.result = .notMember 1 ∧
-      reasons names (store rules facts) q 1 out = [.notDefined] ∧
-      reasons (names ["editor"]) (store rules facts) q 1 out = [] := by
+    let recorded := { now with names := .ok (names ["editor"]) }
+    (eventOf (asks (editors file))).result = .notMember 1 ∧
+      (eventOf (asks (editors file))).reasons = [.notDefined] ∧
+      (eventOf (asks (editors file)) recorded).result = .notMember 1 ∧
+      (eventOf (asks (editors file)) recorded).reasons = [] := by
   decide
+
+/-! ## Looking the names up -/
+
+/-- A store whose every read fails. -/
+def unreadable : Store := ⟨fun _ => .failed, fun _ => .failed⟩
+
+/-- A lookup that fails is an error that says to retry, and one that reads as bad
+data an error that says not to. Each is at the `R` read, with that one reason. -/
+theorem lookup_unread :
+    let failed := eventOf asks { now with names := .failed }
+    let bad := eventOf asks { now with names := .bad }
+    failed.result = .error true ∧ failed.reasons = [.failedRead] ∧ failed.revision = some 1 ∧
+      bad.result = .error false ∧ bad.reasons = [.badData] ∧ bad.revision = some 1 := by
+  decide
+
+/-- G11: a name with no record, in the set or in the subject, gets not member while
+every read would fail. -/
+theorem unrecorded_while_reads_fail :
+    let of (c : Check) := eventOf c { now with store := fun _ => unreadable }
+    (of (asks (editors file))).result = .notMember 1 ∧
+      (of (asks (viewers file) (.set ⟨eng, "guest"⟩))).result = .notMember 1 ∧
+      (of (asks (viewers file) (.resource ⟨"drive", "d"⟩))).result = .notMember 1 ∧
+      (of (asks (viewers file) (.set ⟨eng, "guest"⟩))).reasons = [.notDefined] ∧
+      (of (asks (viewers file) (.set ⟨eng, "guest"⟩))).grounds = [] := by
+  decide
+
+/-- One table: `team`, a namespace's name, asked about as a relation has a record.
+So the question is evaluated, and the verdict has no reason. -/
+theorem recorded_as_something_else :
+    (eventOf (asks ⟨file, "team"⟩)).result = .notMember 1 ∧
+      (eventOf (asks ⟨file, "team"⟩)).reasons = [] ∧
+      (eventOf (asks ⟨file, "team"⟩) { now with store := fun _ => unreadable }).result =
+        .error true := by
+  decide
+
+/-- The document's rules in the namespaces on record, and these facts. -/
+def recordedDoc : Snapshot :=
+  ⟨fun n => if (names : Names) n.object.ns then rules n else none, (doc facts).facts⟩
+
+theorem names_record : names.Records recordedDoc := by
+  refine ⟨fun n e h => ?_, fun n s h => ?_⟩
+  · simp only [recordedDoc] at h
+    split at h
+    next namespace_ =>
+      unfold rules at h
+      split at h <;> first | cases h | skip
+      all_goals simp [Names.has, namespace_]
+      all_goals simp_all [names]
+    next => cases h
+  · change (n, s) ∈ facts at h
+    simp [facts] at h
+    obtain ⟨_, rfl⟩ := h
+    rfl
+
+/-- So the hypothesis of the not member from the lookup alone can be met. -/
+theorem unrecorded_is_out : recordedDoc.Out (editors file) bob :=
+  Names.out_of_uncovered (q := (asks (editors file)).question) names_record (by decide)
 
 /-- E15, G11: an error that says not to retry is not what a name with no live
 relation gets. So it shows that the name has one, as here, or bad data. -/

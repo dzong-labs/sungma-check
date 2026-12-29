@@ -52,7 +52,7 @@ These symbols carry over to the Lean statements.
 - A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. The library takes the latest revision as `R` (G4), reads at it unless `z` is ahead of it, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
 - A *caller* is whoever calls the library. Its identity is recorded in the event, and has no part in the result.
 - A *result* is a *verdict*, member or not member with the revision token of `R`, or an *error*, which says only whether to retry. An error is not a verdict, and a caller must never take one for not member.
-- An *event* holds the caller's identity, the question, the result, `R` when one was read, the grounds of a member verdict, and the *reasons*. For an error they are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. For a verdict there is at most one, `not_defined`, when the question holds a namespace or relation name Sungma has no record of. Sungma keeps no record of resource ids and identities, so it can't say that of them. Each event has an id, the id of the process that made it, and that process's next number.
+- An *event* holds the caller's identity, the question, the result, `R` when one was read, the grounds of a member verdict, and the *reasons*. For an error they are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. For a verdict there is at most one, `not_defined`, when the question holds a namespace or relation name Sungma has no record of. All such names are in one table, so a name that has a record as anything has one, and a record made after `R` counts. A lookup that fails makes the check an error, with that failure as its reason. Sungma keeps no record of resource ids and identities, so it can't say that of them. Each event has an id, the id of the process that made it, and that process's next number.
 - *Evaluating* a question is what most of this document is about.
 
 ## Guarantees
@@ -73,11 +73,11 @@ G6. **No guesses.** The library answers only when what it read settles the verdi
 
 G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A1 and A3.
 
-G9. **Decides.** The library gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, the event is recorded, and it could read the latest revision (G4). Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a library that always gave an error would meet every other guarantee. Rests on A1.
+G9. **Decides.** The library gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, the event is recorded, it could read the latest revision (G4), and it could look up the question's names. Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a library that always gave an error would meet every other guarantee. Rests on A1.
 
 G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because the library stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Rests on A4.
 
-G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Rests on no assumption.
+G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. While reads fail, one that says to retry can show that every name in the question has a record, since a name with none is answered from the lookup alone. Rests on no assumption.
 
 G14. **Says when to retry.** An error says to retry exactly when a read the check made failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
@@ -102,7 +102,7 @@ A1. **One complete view.** Every read in one check is answered from the view at 
 - **Whole writes.** The view holds all of a write or none of it.
 - **What a write recorded is right.** A relation's epoch is the revision that introduced it, and a fact comes with the revision its span opened at. A fact whose relation had already been retired by then, and wasn't live again, never counts.
 - **Finite.** Only finitely many facts and live relations are in it.
-- **Names too.** Looking up a name is a read. When it finds no id, no namespace version at or before `R` uses the name.
+- **Names too.** Looking up a name is a read. When it finds no id, no namespace version and no fact at or before `R` uses the name. The library looks names up after it has read `R`. It may then find a name first used after `R`, and no relation of that name is live at `R`, so the verdict is the same.
 
 A read that can't give all that the store holds fails. A write that hasn't been stored is another matter: neither the library nor its readers can tell that it's missing. Trusted, except that an item the library can't read as what it should be is bad data.
 
@@ -161,7 +161,7 @@ What the library doesn't stop:
 ## Proofs and tests
 
 - **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result and an event. It is proved to meet G1–G3, G6, G7, G9, G11 and its part of G14 over any store that meets A1 and A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
-- **The rest is a small piece around the evaluator.** It takes the latest revision (G4), evaluates the question at it, and records the event before it returns the result, or returns an error when it can't (G6, G10, G14).
+- **The rest is a small piece around the evaluator.** It takes the latest revision (G4), looks the question's names up, evaluates the question at that revision unless a name has no record (E9), and records the event before it returns the result, or returns an error when it can't (G6, G10, G14).
 - **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed views can give a verdict true at no revision.
 - **Replay** evaluates a recorded question again at its recorded `R`. It gives the same verdict, or an error (G5). It isn't a check, since a caller can't choose a check's `R`.
 - **Property tests** compare the library with a slow reference evaluator that follows the model step by step, on random facts and rewrites, cycles included.
@@ -191,7 +191,7 @@ E8. **Nested exclusions.** `a ! b ! c` is `(a ! b) ! c`, so members of `b` and m
 
 ### Nothing there
 
-E9. **No live relation.** The closure is empty: not a member. If Sungma has no record of the name at all, evaluation still gives not member, with the reason `not_defined`. A retired relation or namespace is one Sungma has a record of. Tests G2, G11.
+E9. **No live relation.** The closure is empty: not a member. If Sungma has no record of the name at all, the library still gives not member, with the reason `not_defined`. A retired relation or namespace is one Sungma has a record of. Tests G2, G11.
 
 E10. **No live relation on the excluded side.** An excluded side with no live relation is empty, so it takes nothing away. Retiring a relation the excluded side draws on can therefore add members to the whole. Tests G1.
 
@@ -343,6 +343,5 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Whether Write warns about a cycle through an exclusion.** The library gives an error when a verdict hangs on one (E15). Write can't refuse every namespace that could form one without refusing models whose facts never do, and because each namespace is written on its own, a later version of one can complete a cycle through another. It could still warn.
 - **Restoring a namespace or a relation.** A retired namespace or relation that is restored is the same one, live again, so the facts that refer to it count again, and facts about a later one of the same name don't. The epoch alone can't tell those apart once an old epoch is back, so restoring needs more than this document's rule for when a fact counts. Nothing here covers a relation that is live twice.
 - **Facts under a relation that stops reading `this` (E32).** A namespace edit can hide them and a later one bring them back, without anyone writing a fact. A relation that starts to read `this` again could count as another relation.
-- **Looking up names for `not_defined`.** Finding out whether Sungma has a record of a name can take a read that the verdict didn't need. What the event says when that read fails, and whether a record made after `R` counts, aren't settled.
 - **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation the library evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
 - **Several questions at once.** A check of many questions at one `R` would let a caller guard one piece of work with answers that agree.

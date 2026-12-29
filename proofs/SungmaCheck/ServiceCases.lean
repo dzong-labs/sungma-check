@@ -53,8 +53,10 @@ def withReaders : Subjectset → Option Rewrite :=
 answers about `file:x#viewer`, and is refused on `file:x#owner` and
 `folder:specs#viewer`. -/
 theorem e42_one_relation :
-    let m := at_ 1 (store withReaders
-      [(relationReaders (asks).question 0, alice), (viewers file, bob)])
+    let m := Service.Moment.both { moment 1 (store withReaders
+      [(relationReaders (asks).question 0, alice), (viewers file, bob)]) with
+      names := .ok (LibraryCases.names ["sungma.relation", "reader", "file/viewer", "file/owner",
+        "folder/viewer"]) }
     answer m asks true relationReaders = some (.member 1) ∧
       answer m (asks (owners file)) true relationReaders = none ∧
       answer m (asks (viewers specs)) true relationReaders = none := by
@@ -64,7 +66,7 @@ theorem e42_one_relation :
 reader and the request is refused, as it is with a record of the name. -/
 theorem e48_unrecorded_name :
     let recorded := Service.Moment.both { moment 1 (store rules facts) with
-      names := LibraryCases.names ["editor"] }
+      names := .ok (LibraryCases.names ["editor"]) }
     answer now (asks (editors file)) = none ∧
       answer recorded (asks (editors file)) = none ∧
       refusedBecause now (asks (editors file)) = some .notReader := by
@@ -74,6 +76,15 @@ theorem e48_unrecorded_name :
 recorded gives the filter an error, and the caller is refused. -/
 theorem unrecorded_filter_refuses :
     answer now asks false = none ∧ refusedBecause now asks false = some .unrecorded := by
+  decide
+
+/-- G12: a lookup that fails in the filter's check refuses, as any error there
+does, and one that fails in the question's check is the caller's error. -/
+theorem lookup_fails_in_one_check :
+    let filter : Service.Moment := ⟨{ now.filter with names := .failed }, now.question, rfl⟩
+    let question : Service.Moment := ⟨now.filter, { now.question with names := .bad }, rfl⟩
+    answer filter asks = none ∧ refusedBecause filter asks = some (.unsettled [.failedRead]) ∧
+      answer question asks = some (.error false) := by
   decide
 
 /-! ## Two checks, each with its own reads -/
@@ -130,9 +141,12 @@ theorem probes_refused (n : Subjectset) (is : n = viewers file ∨ n = owners fi
   refine ⟨asked, ?_⟩
   unfold admit
   rw [asked]
-  dsimp only
-  rw [show (evaluate (now.filter.store 1) 10 (filterAsks n).question 1).result = .notMember 1 from
-    probe_not_member n is]
+  change (match handedBack true (atRevision 10 now.filter (filterAsks n) 1).result with
+    | .member _ => Except.ok (filterAsks n)
+    | .notMember _ => .error Why.notReader
+    | .error _ => .error (Why.unsettled (reasonsAt 10 now.filter (filterAsks n) 1))) = _
+  rw [show (atRevision 10 now.filter (filterAsks n) 1).result = .notMember 1 by
+    rcases is with rfl | rfl <;> decide]
   rfl
 
 /-- G19: the reply is the same, and the refusal says whether the caller was found
@@ -416,7 +430,10 @@ def firstReader (R : Nat) : Store :=
     else (withReaders n).map (·, 0)),
     fun n => .ok (if n = viewerReaders 0 then [(alice, 5)] else [])⟩
 
-def askedAt (R : Nat) : Service.Moment := at_ R (firstReader R)
+def askedAt (R : Nat) : Service.Moment :=
+  Service.Moment.both { moment R (firstReader R) with
+    names := .ok (LibraryCases.names
+      ["sungma.relation", "reader", "file/viewer@0", "file/viewer@30"]) }
 
 /-- G12, E48: she is let through at 15, and refused once the relation is retired
 and once another of its name is declared. -/

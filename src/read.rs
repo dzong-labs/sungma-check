@@ -9,6 +9,15 @@ pub enum ReadError {
     BadData(String),
 }
 
+impl ReadError {
+    pub(crate) fn retry(&self) -> bool {
+        match self {
+            Self::Failed(_) => true,
+            Self::BadData(_) => false,
+        }
+    }
+}
+
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
