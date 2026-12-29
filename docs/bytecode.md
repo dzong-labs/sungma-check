@@ -32,6 +32,18 @@ The order says how the parts nest, so no parentheses are needed.
 - A ⟨count⟩ is from 1 up.
 - Nothing limits how deep rewrites nest, so whatever reads bytecode can't rely on it being shallow.
 
+## Layout
+
+As bytes, bytecode is its integers in order, four bytes each, with the most significant byte first (big-endian). There is no header and no padding, and the integers aren't counted: whatever stores or sends the bytes keeps their length. So `6, 1` is these eight bytes, in hex:
+
+```
+00000006 00000001
+```
+
+Bytes whose number isn't a multiple of four are bad data.
+
+An opcode never changes its meaning, and the number of a retired one isn't used again, since bytecode that is stored outlives the compiler that wrote it. A new opcode gets a new number, and a Check that doesn't know it refuses the bytecode as bad data.
+
 ## Meaning
 
 [Check's model](check-assume-guarantee.md#model) defines what each rewrite means. This says which rewrite each opcode is:
@@ -57,12 +69,12 @@ A name that no live relation has doesn't make bytecode malformed. It has no rule
 
 With `editor` 5, `banned` 9, `parent` 3 and `viewer` 4:
 
-| Rewrite | Bytecode |
-| --- | --- |
-| `this` | `1` |
-| `this \| editor` | `4, 2, 1, 2, 5` |
-| `(this \| editor) ! banned` | `6, 4, 2, 1, 2, 5, 2, 9` |
-| `this \| (parent, viewer)` | `4, 2, 1, 3, 3, 4` |
+| Rewrite | Bytecode | Bytes, in hex |
+| --- | --- | --- |
+| `this` | `1` | `00000001` |
+| `this \| editor` | `4, 2, 1, 2, 5` | `00000004 00000002 00000001 00000002 00000005` |
+| `(this \| editor) ! banned` | `6, 4, 2, 1, 2, 5, 2, 9` | `00000006 00000004 00000002 00000001 00000002 00000005 00000002 00000009` |
+| `this \| (parent, viewer)` | `4, 2, 1, 3, 3, 4` | `00000004 00000002 00000001 00000003 00000003 00000004` |
 
 None of these is well formed:
 
@@ -88,3 +100,12 @@ None of these is well formed:
 A rewrite is a short list, and scanning it costs next to nothing beside a read.
 
 **Reconsider if** rewrites get long enough for the scan to show.
+
+### Which byte comes first
+
+**Chosen:** the most significant.
+
+| Option | For | Against |
+| --- | --- | --- |
+| Least significant first | The order of the processors Check runs on, so no bytes are swapped. | A number in a dump reads backwards, and Sungma's stored keys use the other order. |
+| **Most significant first** | Sungma's stored keys use it, so there is one order to remember. A number in a dump reads as it is written. | Bytes are swapped on reading, which costs next to nothing. |
