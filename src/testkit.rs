@@ -1,12 +1,13 @@
 use std::{
     collections::BTreeMap,
     pin::pin,
+    sync::{Arc, Mutex, PoisonError},
     task::{Context, Poll, Waker},
 };
 
 use crate::{
-    Bytecode, FactReader, NameId, ReadError, Relation, RelationId, RelationReader, Revision,
-    Subject, Subjectset,
+    Bytecode, Event, EventStore, FactReader, NameId, ReadError, Recording, Relation, RelationId,
+    RelationReader, Revision, Subject, Subjectset,
 };
 
 pub fn spin_on<T>(future: impl Future<Output = T>) -> T {
@@ -202,5 +203,46 @@ impl FactReader for MemoryReader {
     ) -> Result<Option<Revision>, ReadError> {
         let stored = self.stored(set)?;
         Ok(stored.and_then(|stored| stored.get(subject)).copied())
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Keeping {
+    #[default]
+    Up,
+    Down,
+    Unacknowledged,
+}
+
+#[derive(Clone, Default, Debug)]
+pub struct MemoryEventStore {
+    events: Arc<Mutex<Vec<Event>>>,
+    keeping: Keeping,
+}
+
+impl MemoryEventStore {
+    #[must_use]
+    pub fn keeping(mut self, keeping: Keeping) -> Self {
+        self.keeping = keeping;
+        self
+    }
+
+    #[must_use]
+    pub fn events(&self) -> Vec<Event> {
+        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+        events.clone()
+    }
+}
+
+impl EventStore for MemoryEventStore {
+    async fn record(&self, event: Event) -> Recording {
+        if self.keeping != Keeping::Down {
+            let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
+            events.push(event);
+        }
+        match self.keeping {
+            Keeping::Up => Recording::Acknowledged,
+            Keeping::Down | Keeping::Unacknowledged => Recording::Failed,
+        }
     }
 }

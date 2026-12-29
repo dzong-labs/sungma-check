@@ -20,6 +20,10 @@ name = "bytecode"
 required-features = ["testkit"]
 
 [[test]]
+name = "closures"
+required-features = ["testkit"]
+
+[[test]]
 name = "evaluator"
 required-features = ["testkit"]
 
