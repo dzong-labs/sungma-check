@@ -20,21 +20,22 @@ def flat (body : Rewrite) (F : Facts) : Snapshot := ⟨flatRules body, fun n s =
 
 /-- The reads of `flat body F` when those of every `lost` subjectset's facts
 fail. -/
-def failing (body : Rewrite) (lost : String) (F : Facts) : Reads :=
-  ⟨fun n => some (flatRules body n),
-    fun n => if n.relation = lost then none else some fun s => (n, s) ∈ F⟩
+def failing (body : Rewrite) (lost : String) (F : Facts) : Reads where
+  rule n := some (flatRules body n)
+  facts n := if n.relation = lost then none else some fun s => (n, s) ∈ F
 
 /-- Whatever the lost reads would have returned, `G`, completes the rest. -/
 theorem failing_completed {body : Rewrite} {lost : String} {F G : Facts}
     (only : ∀ x ∈ G, x.1.relation = lost) : (flat body (G ++ F)).Completes (failing body lost F) := by
-  refine ⟨fun _ _ h => Option.some.inj h, fun n f h => ?_⟩
+  refine ⟨fun _ _ h => Option.some.inj h, fun n f h s => ?_, fun _ _ _ no => nomatch no⟩
   simp only [failing] at h
   split at h
   next => cases h
   next other =>
     cases h
-    funext s
-    exact propext (List.mem_append.trans (or_iff_right fun h => other (only _ h)))
+    have same : (n, s) ∈ G ++ F ↔ (n, s) ∈ F :=
+      List.mem_append.trans (or_iff_right fun h => other (only _ h))
+    exact ⟨same.1, fun k _ => same.2 k⟩
 
 def editorOrOwner : Rewrite := .union (.computed "editor") (.computed "owner")
 def editorAndOwner : Rewrite := .inter (.computed "editor") (.computed "owner")
@@ -51,7 +52,7 @@ theorem e23_failed_read_that_does_not_matter :
   refine ⟨⟨editorOrOwner, rfl, ?_⟩, ?_, ?_⟩
   · rw [← low_upper]
     exact .unionRight (.computed (q := "owner") rfl
-      (.fact ⟨rfl, _, rfl, by simp [e23, owners, viewers]⟩))
+      (.fact ⟨rfl, _, rfl, by simp [e23, owners, viewers], id⟩))
   · rintro (h | ⟨e, hr, up⟩)
     · cases h
     cases hr
@@ -75,7 +76,7 @@ theorem e23_failed_read_that_does_not_matter :
     refine not_upper_excl _ ?_ up
     rw [← low_upper]
     exact .computed (q := "banned") rfl
-      (.fact ⟨rfl, _, rfl, by simp [e23, banned, viewers]⟩)
+      (.fact ⟨rfl, _, rfl, by simp [e23, banned, viewers], id⟩)
 
 /-- E23: so Check answers. -/
 theorem e23_answered {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
@@ -143,11 +144,11 @@ theorem e24_gets_error {calls : Call → Prop} (g6 : NoGuesses calls) (g14 : Say
 
 /-- `viewer` is `this ! (parent, q)`, no resource has a `q`, and the read of the
 `parent` facts fails. -/
-def noSuchParent : Reads :=
-  ⟨fun n => some (if n.relation = "viewer" then some (.excl .this (.via "parent" "q"))
-      else if n.relation = "q" then none else some .this),
-    fun n => if n.relation = "parent" then none
-      else some fun s => (n, s) ∈ [(viewers file, alice)]⟩
+def noSuchParent : Reads where
+  rule n := some (if n.relation = "viewer" then some (.excl .this (.via "parent" "q"))
+      else if n.relation = "q" then none else some .this)
+  facts n := if n.relation = "parent" then none
+      else some fun s => (n, s) ∈ [(viewers file, alice)]
 
 /-- E35: her own fact, which was read, is her grounds in every completion. -/
 theorem e35_grounds :
@@ -155,7 +156,7 @@ theorem e35_grounds :
   refine ⟨by simp [Returned, least, noSuchParent, viewers], fun S c => ?_⟩
   have rule : S.rule (viewers file) = some (.excl .this (.via "parent" "q")) := c.rule _ _ rfl
   have facts : S.facts (viewers file) = fun s => (viewers file, s) ∈ [(viewers file, alice)] :=
-    c.facts _ _ rfl
+    c.facts_eq rfl fun _ => id
   have named : (S.rule (viewers file)).isSome := by rw [rule]; rfl
   refine ⟨?_, _, rule, .excl (.fact ⟨named, List.mem_singleton_self _⟩) fun up => ?_⟩
   · simp [Counted, rule, facts]
@@ -272,7 +273,7 @@ theorem e38_in_every_completion (S : Snapshot) (c : S.Completes (failing eitherW
     S.In (viewers file) alice := by
   have rule : ∀ n, S.rule n = flatRules eitherWay n := fun _ => c.rule _ _ rfl
   have facts : ∀ n, n.relation ≠ "parent" → S.facts n = fun s => (n, s) ∈ e38 :=
-    fun _ h => c.facts _ _ (ite_eq_right h)
+    fun _ h => c.facts_eq (ite_eq_right h) fun _ => id
   have direct : ∀ X q, ⟨file, q⟩ ∈ [editors file, owners file] →
       S.Holds X (viewers file) (.computed q) alice := by
     intro X q h
@@ -336,6 +337,17 @@ theorem e38_gets_error {calls : Call → Prop} (g2 : Complete calls) (g3 : Groun
       exact fun ⟨g, returned, all⟩ =>
         e38_no_grounds_returned g returned (all _ e38Led_completes))
   rw [h, (g14 c hc retry h).2 (.inl failed)]
+
+/-- `file:x#viewer@team:eng#member` taken as counting, with the read of `member`
+unknown. -/
+def countedUnread : Reads where
+  rule n := if n = members eng then none else flatRules .this n
+  facts n := some fun s => (n, s) ∈ [(viewers file, .set (members eng))]
+
+/-- No call has read that, so none answers member on it. -/
+theorem counted_unread_is_no_call (c : Call) : c.got ≠ countedUnread := fun got =>
+  (got ▸ c.judged) (viewers file) _ (.set (members eng)) rfl (List.mem_singleton_self _)
+    (.inr ⟨_, rfl, rfl⟩)
 
 /-- E15: under its facts, with nothing unknown, the reads don't decide alice. -/
 theorem e15_undecided : ¬ (Reads.of (doc e15)).Decides (viewers file) alice :=
