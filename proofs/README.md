@@ -1,6 +1,6 @@
 # Proofs
 
-A Lean 4 model of the closure Check answers about, of the snapshot at a revision and of how Check chooses it, the statements of its main guarantees, a reference evaluator proved to meet them, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/check-assume-guarantee.md) as checked theorems. Nothing here is about the Rust code.
+A Lean 4 model of the closure Check answers about, of the snapshot at a revision and of how Check chooses it, the statements of its main guarantees, a reference evaluator proved to meet them, another that stops early, proved to meet them too, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/check-assume-guarantee.md) as checked theorems. Nothing here is about the Rust code.
 
 | File | Holds |
 |------|-------|
@@ -11,6 +11,14 @@ A Lean 4 model of the closure Check answers about, of the snapshot at a revision
 | `FiniteCases.lean` | The document's rules, with any finite facts, can be listed that way. |
 | `Grounds.lean` | The grounds of G3: facts that count, and alone put a subject in a closure when excluded sides are read from all of the snapshot's upper bounds. A subject is in exactly when it has grounds, which are never empty. A subject the reads decide in has grounds among the facts they returned, good in every completion. G3 over calls, in `Guarantees.lean`, asks for both: returned facts that are grounds in every completion, what the check read included. They needn't be the fewest. |
 | `Evaluator.lean` | The reference evaluator, `evaluate`, and its proofs. It takes a question, the latest revision, a limit and a `Store`, which says what each read gives: a value, a failure or bad data. A value is a relation's rewrite and epoch, or the stored subjects, each with the revision its fact was written at, and the evaluator judges which count. Its calls meet all seven guarantees, over every store (`meets`). |
+| `EarlyStop.lean` | The evaluator that stops early, `EarlyStop.evaluate`. It walks depth first from the question's subjectset, reads as it goes, stops an operator once its answer is certain, and solves each loop when its first subjectset finishes. It takes a limit on the facts followed, and fuel. |
+| `EarlyStopTable.lean` | The document's bounds as one condition for the lower and the upper one, a row of its table, and when a set of rows holds all of a bound. |
+| `EarlyStopTerm.lean` | What is left of a rewrite once the certain part is applied, and that combining two such terms represents their union, intersection or exclusion. |
+| `EarlyStopSolve.lean` | Solving a loop gives each of its subjectsets what the bounds do, and facts that are grounds (`solve_sound`). |
+| `EarlyStopRun.lean` | What every walk keeps, over every store: no read made twice, no subjectset walked twice, only live subjectsets that a path leads to walked, the limit reported only after a path longer than it, fuel enough for a finite store never running out, and an outcome that rests only on the reads made. |
+| `EarlyStopWalk.lean` | Every value the walk remembers is the one the bounds of `Reads.lean` give by the reads made, with grounds for a member one. |
+| `EarlyStopMeets.lean` | The calls of the evaluator that stops early meet all seven guarantees over every finite store (`meets`), and all but G9 over any store with any fuel (`meets_but_decides`). |
+| `EarlyStopCases.lean` | The evaluator that stops early run on cases, each checked by `decide`. |
 | `Guarantees.lean` | Calls, and G1, G2, G3, G4, G6, G9 and G14 on them. From those and A1 (`OneView`) follow G5 and G8, and what gets an error: a contradictory subject, no `R` at or after the floor, a passed limit, an unrecorded event, a subject that is in when no returned facts are grounds in every completion, and one that is contradictory in one completion, or in under one and out under another. `can_be_met` gives calls that meet all seven for any question, revision or none, reads and failures, so the seven aren't vacuous and don't conflict. |
 | `Revision.lean` | Choosing `R` (G4): the floor, `Δ`, what a Check process keeps between checks, and when it asks the store for its latest. `R` is never before the floor, and takes in every write acknowledged more than `Δ` before the check started (A5, A9), or with no floor every write acknowledged before it (A5). `R` is a revision the store has reported, given that the newest one the process knows of is. |
 | `Cases.lean` | E2, E3, E4, E5, E7, E8, E10, E12, E14, E15, E16 and E26, mostly with the document's rules and facts, and unnumbered cases for `&`, a part of an excluded subjectset, and a `parent` fact its own rewrite excludes. |
@@ -51,6 +59,27 @@ Beyond `meets`:
 - `limit_never_passed`: given a finite snapshot with the rules the reads gave and every stored fact they didn't show orphaned, a limit of the length of `Finite.lean`'s reachable list is never passed, so G9 isn't met by always claiming the limit.
 - `completion_has_no_orphan`: no completion of the reads made has a counted fact that refers to a relation with no rule in it.
 - `no_rule_is_not_member`: a name with no rule gets not member (G11). A store says the same of a retired name and of one that never existed, and `Result` has nowhere to put grounds or a reason.
+
+## The evaluator that stops early
+
+`evaluate` in `EarlyStop.lean` takes a question, the latest revision, a limit, fuel and a `Store`. The limit is on the facts followed from the question's subjectset, and passing it ends the check with an error. Fuel bounds the subjectsets being walked at once and only makes the definition total.
+
+A `Finite` store lists every fact that a read of it gives, orphaned ones included, and the relation name of every subjectset it gives a rule. This is A1, said of the reads. `Finite.bound` is then one more than the length of the list of resources, the question's and one for each fact that names one, times the length of the list of relation names. Repeats count.
+
+Beyond `meets`:
+
+- `meets_but_decides`: G1, G2, G3, G4, G6 and G14 hold over any store with any fuel. Only G9 needs the store finite and the fuel enough.
+- `verdicts_from_reads_made`: the grounds of a member verdict are facts the reads it made returned, and either verdict holds whatever any other read would have returned (G3, G6).
+- `completion_has_no_orphan`: no completion of the reads made has a counted fact that refers to a relation with no rule in it.
+- `has_call`: over a finite store, every evaluation with that much fuel makes a call, so `meets` isn't vacuous.
+- `never_stuck`: that much fuel never runs out, so running out is never taken for the limit.
+- `only_reads_made`: a store that gives the same to each read made has the same outcome.
+- `reads_and_walks_once`: no read is made twice and no subjectset is walked twice.
+- `walked_bounded`: over a finite store, no more subjectsets are walked than `Finite.bound`, whatever the number of paths through them.
+- `limited_path`, `limited_path_read`: the limit is reported only when there is a path of more than `limit` fact steps from the question's subjectset, through rules and facts that the reads made gave.
+- `agrees_with_reference`: where it and the reference evaluator both give a verdict, the verdicts are equal, whatever either limit.
+
+The `reads` of its calls completes what the reads made gave. `got` takes a fact to be unjudged when a relation it refers to was read and not known, and counts a relation left unread as giving what `reads` has.
 
 ## The piece around the evaluator
 
@@ -93,9 +122,9 @@ G11 holds mostly by construction: a `Reply` is a refusal or a `Result`, and the 
 - `Call.judged` asks that a fact that refers to a relation whose rule `got` leaves unknown be unjudged. `Reads` holds no epochs, so where the rules are known `Meets` takes `got`'s judgement of a fact on trust: it accepts one that takes an orphaned fact as counting. The evaluator's judgement is its own (`Store.passes`), and `Reflects.counts` ties it to the view.
 - An unknown answer is a subjectset's whole rule or all its facts. One can be known while the other isn't, and facts that are known can be unjudged one by one.
 - The evaluator takes a `Store` as given: that it answers the same however often a subjectset is read is A1, and so is that every subjectset of one relation gives the same rule and epoch. A list of facts is finite, so a read that succeeds returns finitely many. `call` takes `recorded` as given; `returned_is_a_call` takes it from the run.
-- A snapshot's `facts` stands for the facts whose span covers the revision and that refer only to live relations. It may be infinite in the model. Only `Finite.lean` needs it finite. It takes a `Listing` for that, which also needs finitely many relation names with a rule: finitely many facts aren't enough, since a chain of computed relations could go on forever.
-- `grounds`, on a call, is what its event cites. G3 asks that they be facts `got` knows, so none comes from an answer it leaves unknown, and that they be grounds in every completion of `got`, `reads` included. As in G6, that takes in completions Write would refuse. `got` counts a skipped read as known, its facts unjudged only where a relation they refer to couldn't be read, so in `Meets` a fact only a skipped read would have given passes, though the note's G3 wants one a read returned. `verdicts_from_reads_made` shows the evaluator cites none such. `returned_is_a_call` has the recorded event cite them. Nothing is asked of `grounds` without a member verdict.
-- `failedRead`, `badData`, `limited` and `recorded`, on a call, are given. With neither a failed read nor bad data, no answer is unknown. `limited` says a limit was passed before a verdict. The evaluator takes the first three from the reads it made. What a limit should count is an open question of the note.
+- A snapshot's `facts` stands for the facts whose span covers the revision and that refer only to live relations. It may be infinite in the model. `Finite.lean` needs it finite, and `EarlyStopMeets.lean` needs what a `Store` gives finite. `Finite.lean` takes a `Listing` for that, which also needs finitely many relation names with a rule: finitely many facts aren't enough, since a chain of computed relations could go on forever.
+- `grounds`, on a call, is what its event cites. G3 asks that they be facts `got` knows, so none comes from an answer it leaves unknown, and that they be grounds in every completion of `got`, `reads` included. As in G6, that takes in completions Write would refuse. `got` counts a skipped read as known, its facts unjudged only where a relation they refer to couldn't be read, so in `Meets` a fact only a skipped read would have given passes, though the note's G3 wants one a read returned. `verdicts_from_reads_made` shows the reference evaluator cites none such, and `EarlyStop.verdicts_from_reads_made` shows the same of the one that stops early. `returned_is_a_call` has the recorded event cite them. Nothing is asked of `grounds` without a member verdict.
+- `failedRead`, `badData`, `limited` and `recorded`, on a call, are given. With neither a failed read nor bad data, no answer is unknown. `limited` says a limit was passed before a verdict. The evaluator takes the first three from the reads it made. The reference evaluator's limit counts the subjectsets it follows. That of the evaluator that stops early counts the facts followed in a row from the question's subjectset, a depth, however many subjectsets are walked.
 - A completion agrees with every known answer, and has no counted fact that refers to a relation it gives no rule, unless the reads say that fact counts (`Snapshot.Completes`). It takes no epochs, so it may count one unjudged fact and not another in ways no epoch would give.
 - G6 ranges over every snapshot that completes `got`, including ones Write would refuse, so it may forbid a verdict that Write's guarantees would settle.
 
@@ -103,7 +132,8 @@ G11 holds mostly by construction: a `Reply` is a refusal or a `Result`, and the 
 
 - That a real `Store` gives the view at `R` (A1). `Reflects` says what it has to give, and `store_agrees` shows a completion only for the stores of the examples.
 - Restoring a retired namespace or relation.
-- A request refused for its grammar, its size or its subject token, what such an event holds, and G17.
+- A request refused for its grammar, its size or its subject token, and what such an event holds.
+- G17 as a guarantee on calls. Of the evaluator that stops early, `limited_path`, `reads_and_walks_once` and `walked_bounded` say what it asks of an evaluation.
 - That no key or token appears in a result, a refusal, an event or a log (G18).
 - Of the events kept apart: when an attempt is too fast to record, the interval at which counts are given, that a process that stops loses at most one interval's counts, and that the event store has room of their own for them.
 - G13 for readers beyond what `facts` gives (`retired_team_membership_is_not_passed_on` is one case).
