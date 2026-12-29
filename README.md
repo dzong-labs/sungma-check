@@ -13,7 +13,7 @@ Sungma's Check service: answers whether a subject holds a relation on an object
 
 ## Use
 
-`latest_revision` gives the revision a check reads at: the latest that the store reports, through a `LatestReader`. It takes the oldest revision the caller accepts, if it named one, and gives an error when that is ahead of the latest.
+`head_revision` gives the revision a check reads at: the head, which is the latest that the store reports, through a `HeadReader`. It takes the oldest revision the caller accepts, if it named one, and gives an error when that is ahead of the head.
 
 `evaluate` takes a `RelationReader` and a `FactReader` created at one revision, a subjectset, a subject and a `DepthLimit`, and gives a `Verdict`: member, with the facts that show it, or not member. When what it read can't settle the answer, it gives an `EvaluationError`, which must never be taken for not member.
 
