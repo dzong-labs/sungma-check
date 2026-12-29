@@ -15,7 +15,7 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 
 - its *identifier*, the namespace and the name. A retired relation and a later one of the same name share it.
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
-- its *rewrite*, as bytecode.
+- its *rewrite*, as [bytecode](bytecode.md).
 
 A reader is created at a revision `R` and answers only at `R`, so `R` isn't part of any question. A check creates both its readers at the same `R`. This one is asked for the relation with identifier `i`:
 
@@ -29,31 +29,6 @@ What is live at `R` is judged by the *view at `R`*: every write at or before `R`
 
 An error can take the place of either. It is a *failed read* or *bad data*, and says which, because only a failed read is worth retrying (G14).
 
-### Bytecode
-
-A rewrite is a list of 32-bit integers, with each operator before its operands:
-
-```ebnf
-⟨rewrite⟩      ::= ⟨this⟩ | ⟨computed⟩ | ⟨fact-to⟩ | ⟨union⟩ | ⟨intersection⟩ | ⟨exclusion⟩
-⟨this⟩         ::= 1
-⟨computed⟩     ::= 2 ⟨name⟩
-⟨fact-to⟩      ::= 3 ⟨factset⟩ ⟨name⟩
-⟨union⟩        ::= 4 ⟨count⟩ ⟨rewrite⟩ { ⟨rewrite⟩ }     with exactly ⟨count⟩ rewrites
-⟨intersection⟩ ::= 5 ⟨count⟩ ⟨rewrite⟩ { ⟨rewrite⟩ }     with exactly ⟨count⟩ rewrites
-⟨exclusion⟩    ::= 6 ⟨base⟩ ⟨excluded⟩
-⟨base⟩         ::= ⟨rewrite⟩
-⟨excluded⟩     ::= ⟨rewrite⟩
-⟨factset⟩      ::= ⟨name⟩
-```
-
-The order says how the parts nest, so no parentheses are needed. `(this | editor) ! banned`, with `editor` 5 and `banned` 9, is `6, 4, 2, 1, 2, 5, 2, 9`.
-
-A ⟨name⟩ is any 32-bit integer, and a ⟨count⟩ is one from 1 up. Both are unsigned. Nothing limits how deep rewrites nest, so whatever reads bytecode can't rely on it being shallow.
-
-A name in bytecode has no namespace. The name in ⟨computed⟩ and the ⟨factset⟩ belong to the relation's own namespace. The other name in ⟨fact-to⟩ belongs to the namespace of whichever resource a fact leads to.
-
-Bytecode is *well formed* when the whole list is one ⟨rewrite⟩, with nothing left over.
-
 ## Guarantees
 
 RRG stands for relation reader guarantee, RRA for relation reader assumption and RRE for relation reader edge case.
@@ -64,7 +39,7 @@ RRG2. **Its own identifier and epoch.** The relation carries the `i` that was as
 
 RRG3. **The same meaning.** The bytecode means what the rewrite in that namespace version means: for any facts, the table in Check's document gives both the same closure. It needn't have the same shape, so `a | b | c` may be one union of three or two of two.
 
-RRG4. **Well formed.** The bytecode is well formed. Bytecode that isn't is bad data, and never reaches the evaluator.
+RRG4. **Well formed.** The bytecode is [well formed](bytecode.md#well-formed). Bytecode that isn't is bad data, and never reaches the evaluator.
 
 RRG5. **One view.** Every answer the reader gives comes from the view at `R`, and so does every answer of the `FactReader` created with it. In particular, two relations of one namespace come from one version of it (RRE5).
 
@@ -141,7 +116,3 @@ RRE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` l
 | **Create the reader at `R`** | A reader can't answer at another revision. An implementation has somewhere to keep what one check needs. | A reader is made for every check. |
 
 The same `R` doesn't by itself give RRG5. Two reads at `R` can differ if a write at or before `R` is stored between them, which RRA3 rules out.
-
-## Open questions
-
-- **Whether operands carry their length.** A check that stops early in one operand has to scan past the rest of it to reach the next. A length would let it jump, and would be one more thing to get wrong.
