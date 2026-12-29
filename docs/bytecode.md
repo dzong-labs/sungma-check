@@ -34,10 +34,10 @@ The order says how the parts nest, so no parentheses are needed.
 
 ## Layout
 
-As bytes, bytecode is its integers in order, four bytes each, with the most significant byte first (big-endian). There is no header and no padding, and the integers aren't counted: whatever stores or sends the bytes keeps their length. So `6, 1` is these eight bytes, in hex:
+As bytes, bytecode is its integers in order, four bytes each, with the most significant byte first (big-endian). There is no header and no padding, and the integers aren't counted: whatever stores or sends the bytes keeps their length. So `2, 5` is these eight bytes, in hex:
 
 ```
-00000006 00000001
+00000002 00000005
 ```
 
 Bytes whose number isn't a multiple of four are bad data.
