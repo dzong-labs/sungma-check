@@ -7,7 +7,7 @@ status: evolving
 
 # FactReader assume-guarantee
 
-Check creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [Check's own document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
+*Check* here is the Check library. It creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [the Check library's document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
 
 ## Model
 
@@ -62,7 +62,7 @@ FRG11. **Ends.** Every read gives an answer or an error in bounded time. Every l
 
 ## Assumptions
 
-FRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them, those for whether the caller may ask included. The same as RRA1.
+FRA1. **One revision for one check.** A check creates both readers at the same `R`, and makes every read through them. The same as RRA1.
 
 FRA2. **A reported revision.** The reader is created at or before a revision the store has reported as its latest, and never at one still to come. The same as RRA2.
 
@@ -107,7 +107,7 @@ FRE11. **Writes stored out of order.** Writes stamped 5, 6 and 7 are stored in t
 
 ## Non-guarantees
 
-- Whether whoever asked may know the answer. The reader doesn't evaluate that, so only Check's own code may reach it.
+- Whether the caller is authorized to know the answer. The reader doesn't evaluate that, so only the Check library's own code may reach it.
 - Whether a fact counts. Check judges that.
 - Whether the subjectset's relation is live. A retired one can still have facts stored under it.
 - The order of a list.
