@@ -226,6 +226,13 @@ theorem counted_iff {s : Subject} :
   obtain ⟨p, k, _⟩ := test n (.inl rfl)
   exact declared_of_recorded k
 
+/-- A fact of the snapshot refers only to live relations, its subject's included. -/
+theorem subject_live {m : Subjectset} (k : (snapshot h R).facts n (.set m)) :
+    ((snapshot h R).rule m).isSome :=
+  let ⟨_, _, test⟩ := k
+  let ⟨_, recorded, _⟩ := test m (.inr rfl)
+  rule_isSome_iff.2 (declared_of_recorded recorded)
+
 /-- Spans of one fact don't overlap: at most one writing of it covers `R`, so at
 most one counts. -/
 theorem one_writing_counts {w' : Nat} (a : Spans h f w R) (b : Spans h f w' R) : w = w' := by

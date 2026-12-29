@@ -24,15 +24,11 @@ def names (also : List String := []) : Names :=
   ⟨["file", "folder", "team"].contains, fun ns r =>
     (rules ⟨⟨ns, ""⟩, r⟩).isSome || also.contains r⟩
 
-/-- The relations the document's rules give are live, each with epoch 0. -/
-def live : Nat → String → String → Read (Option Nat) :=
-  fun _ ns r => .ok (if (rules ⟨⟨ns, ""⟩, r⟩).isSome then some 0 else none)
-
 /-- alice is a reader, and bob views `file:x`. -/
 def facts : Facts := [(members eng, alice), (viewers file, bob)]
 
 /-- A process that has never asked, so it asks and hears `R`. -/
-def moment (R : Nat) (St : Store) : Moment := ⟨0, .fresh, some R, fun _ => St, live, names⟩
+def moment (R : Nat) (St : Store) : Moment := ⟨0, .fresh, some R, fun _ => St, names⟩
 
 def now (R : Nat := 1) : Moment := moment R (store rules facts)
 
@@ -144,10 +140,10 @@ theorem e15_error_shows_a_rule :
 theorem two_reasons :
     (eventOf (asks (viewers file) alice)
       { now with store := fun _ =>
-          ⟨fun n => .ok (rules n), fun n =>
+          ⟨fun n => .ok ((rules n).map (·, 0)), fun n =>
             if n = viewers file then .failed
             else if n = owners file then .bad
-            else .ok (if n = members eng then [alice] else [])⟩ }).reasons =
+            else .ok (if n = members eng then [(alice, 0)] else [])⟩ }).reasons =
       [.failedRead, .badData] := by
   decide
 
@@ -192,8 +188,9 @@ theorem probes_refused :
 not to be a reader or that couldn't be settled. -/
 theorem refusals_say_why :
     let unread : Moment :=
-      { now with store := fun _ => ⟨fun n => .ok (rules n), fun _ => .failed⟩ }
-    let unknown : Moment := { now with live := fun _ _ _ => .failed }
+      { now with store := fun _ => ⟨fun n => .ok ((rules n).map (·, 0)), fun _ => .failed⟩ }
+    let unknown : Moment :=
+      { now with store := fun _ => ⟨fun _ => .failed, (store rules facts).facts⟩ }
     (probed (viewers file) 100 0).reasons = [.notReader] ∧
       (eventOf (probe (viewers file)) unread).reply = .refused ∧
       (eventOf (probe (viewers file)) unread).reasons = [.failedRead] ∧
@@ -246,13 +243,46 @@ theorem e41_partly_counted :
 def declared (n : Subjectset) : Option Rewrite :=
   if n.object.ns ∈ ["file", "folder", "team"] then rules n else none
 
+/-- The store of `rs` and `F` is completed by a snapshot with those rules and
+facts, when every fact refers only to relations with a rule. -/
+theorem store_completes {rs : Subjectset → Option Rewrite} {F : Facts} {S : Snapshot}
+    (rule : ∀ n, S.rule n = rs n) (holds : ∀ n s, S.facts n s ↔ (n, s) ∈ F)
+    (live : ∀ n s, (n, s) ∈ F → ∀ r ∈ refersTo n s, (rs r).isSome) :
+    S.Completes (store rs F).answers.reads := by
+  refine ⟨fun n r h => ?_, fun n f h s => ?_, fun n m counted none_ => ?_⟩
+  · have : (store rs F).answers.rule n = some (rs n) := by
+      cases k : rs n <;> simp [Store.answers, store, Read.known, k]
+    exact (rule n).trans (Option.some.inj (this.symm.trans h))
+  · obtain ⟨l, read, rfl⟩ := Option.map_eq_some_iff.1 h
+    have all : ∀ g ∈ (F.filter (·.1 == n)).map fun f => (f.2, 0),
+        (store rs F).mayCount n g = true := by
+      intro g hg
+      obtain ⟨f, hf, rfl⟩ := List.mem_map.1 hg
+      obtain ⟨hf, is⟩ := List.mem_filter.1 hf
+      refine List.all_eq_true.2 fun r refers => ?_
+      obtain ⟨x, k⟩ := Option.isSome_iff_exists.1 (live f.1 f.2 hf r (eq_of_beq is ▸ refers))
+      simp [Store.passes, store, Read.known, k]
+    have answered : n.relation ≠ "" := fun no => by
+      simp [Store.answers, store, no, Read.known] at read
+    have listed : (store rs F).answers.facts n = some ((F.filter (·.1 == n)).map (·.2)) := by
+      have : (store rs F).facts n = .ok ((F.filter (·.1 == n)).map fun f => (f.2, 0)) := by
+        simp [store, answered]
+      simp only [Store.answers, this, Read.known, Option.map_some]
+      rw [List.filter_eq_self.2 all, List.map_map]
+      rfl
+    cases listed.symm.trans read
+    have same : s ∈ (F.filter (·.1 == n)).map (·.2) ↔ (n, s) ∈ F := by simp
+    exact ⟨fun k => same.2 ((holds n s).1 k), fun k _ => (holds n s).2 (same.1 k)⟩
+  · obtain ⟨x, k⟩ := Option.isSome_iff_exists.1
+      (live _ _ ((holds _ _).1 counted.2) m (List.mem_cons_of_mem _ (List.mem_singleton_self _)))
+    cases none_.symm.trans ((rule m).trans k)
+
 /-- A store whose reads give `F` agrees with a history's snapshot that holds `F`. -/
 theorem store_agrees {W : List Write} (u : Unchanged W) {R : Nat} {F : Facts}
     (holds : ∀ n s, (snapshot (log W) R).facts n s ↔ (n, s) ∈ F) :
     (snapshot (log W) R).Completes (store declared F).answers.reads := by
-  constructor
-  · intro n r h
-    obtain rfl : declared n = r := Option.some.inj h
+  have rule : ∀ n, (snapshot (log W) R).rule n = declared n := by
+    intro n
     unfold declared
     split
     next known =>
@@ -268,13 +298,13 @@ theorem store_agrees {W : List Write} (u : Unchanged W) {R : Nat} {F : Facts}
       obtain rfl := u.only y hy _ _ m
       simp [genesis] at m
       rcases m with ⟨k, _⟩ | ⟨k, _⟩ | ⟨k, _⟩ <;> simp [k]
-  · intro n f h
-    obtain ⟨l, read, rfl⟩ := Option.map_eq_some_iff.1 h
-    simp only [Store.answers, store] at read
-    split at read <;> cases read
-    funext s
-    refine propext ((holds n s).trans ?_)
-    simp
+  refine store_completes rule holds fun n s mem r refers => ?_
+  have fact := (holds n s).2 mem
+  rw [← rule]
+  rcases List.mem_cons.1 refers with rfl | refers
+  · exact (counted_iff.2 fact).1
+  · cases s <;> simp [Subject.asSet] at refers
+    exact refers ▸ subject_live fact
 
 /-- mallory is a reader from 50 until 101, and bob is added at 102. -/
 def e31 : List Write :=
@@ -352,7 +382,7 @@ there gives. -/
 theorem e31_refused_at_102 (St : Store)
     (c : (snapshot (log e31) 102).Completes St.answers.reads) :
     serve reader 60 10 (moment 102 St) question = none := by
-  refine not_a_reader_is_refused (R := 102) rfl c fun _ _ => not_in_of_this (fun e hr => ?_)
+  refine not_a_reader_is_refused (R := 102) rfl c fun _ _ _ => not_in_of_this (fun e hr => ?_)
     fun u h => ?_
   · exact (Option.some.inj (e31_unchanged.rules_of_rule (fun _ k => k) hr)).symm
   · have := List.mem_singleton.1 ((e31_at_102 _ _).1 h)
@@ -372,7 +402,7 @@ theorem retired_team_membership_is_not_passed_on (St : Store)
     (c : (snapshot (log e18) 35).Completes St.answers.reads) (q : Question) (none_ : q.floor = none) :
     serve reader 60 10 (moment 35 St) ⟨alice, q⟩ = none :=
   not_a_reader_is_refused (R := 35)
-    (by simp [Service.chosen, choose, mustAsk, moment, Memory.fresh, none_]) c fun _ _ isIn =>
+    (by simp [Service.chosen, choose, mustAsk, moment, Memory.fresh, none_]) c fun _ _ _ isIn =>
     Snapshot.not_in_and_out _ _ _ ⟨isIn, e18_refers_to_the_first_relation.2.2⟩
 
 /-! ## Readers of a retired relation -/
@@ -383,18 +413,18 @@ def viewerReaders (p : Nat) : Subjectset :=
 
 def ofViewer : Question → Nat → Subjectset := fun _ p => viewerReaders p
 
-/-- `file` retires `viewer` at 20 and declares another at 30. -/
-def viewerAgain : Nat → String → String → Read (Option Nat) :=
-  fun R _ _ => .ok (if R < 20 then some 0 else if R < 30 then none else some 30)
-
 def withReaders : Subjectset → Option Rewrite :=
   fun n => if n.object.ns = "sungma.relation" then some .this else rules n
 
-/-- The one fact makes alice a reader of the first `viewer`, written at 5. -/
-def firstReader : Store :=
-  ⟨fun n => .ok (withReaders n), fun n => .ok (if n = viewerReaders 0 then [alice] else [])⟩
+/-- `file` retires `viewer` at 20 and declares another at 30. The one fact makes
+alice a reader of the first, written at 5. -/
+def firstReader (R : Nat) : Store :=
+  ⟨fun n => .ok (if n = viewers file then
+      if R < 20 then some (viewer, 0) else if R < 30 then none else some (viewer, 30)
+    else (withReaders n).map (·, 0)),
+    fun n => .ok (if n = viewerReaders 0 then [(alice, 5)] else [])⟩
 
-def askedAt (R : Nat) : Moment := { moment R firstReader with live := viewerAgain }
+def askedAt (R : Nat) : Moment := moment R (firstReader R)
 
 /-- G12: she is let through at 15, and refused once the relation is retired and
 once another of its name is declared. -/
@@ -407,16 +437,44 @@ theorem retired_viewer_reader_is_refused :
 
 /-- The hypotheses of `retired_readers_are_refused` hold together. -/
 theorem retired_readers_instance : serve ofViewer 60 10 (askedAt 35) asks = none := by
-  refine retired_readers_are_refused (p := 0) (k := 30) (R := 35)
-    (S := ⟨withReaders, fun n s => n = viewerReaders 0 ∧ s = alice⟩) rfl ⟨?_, ?_⟩ rfl
+  refine retired_readers_are_refused (p := 0) (k := 30) (x := viewer) (R := 35)
+    (S := ⟨withReaders, fun n s => n = viewerReaders 0 ∧ s = alice⟩) rfl ⟨?_, ?_, ?_⟩ rfl
     (by decide) (fun _ _ h => h.1) fun e h => (Option.some.inj h).symm
   · intro n r h
-    exact Option.some.inj h
-  · intro n f h
+    have : ((askedAt 35).store 35).answers.rule n = some (withReaders n) := by
+      change (firstReader 35).answers.rule n = _
+      by_cases at_ : n = viewers file
+      · subst at_
+        decide
+      · cases k : withReaders n <;> simp [Store.answers, firstReader, Read.known, at_, k]
+    exact Option.some.inj (this.symm.trans h)
+  · intro n f h s
+    have all : ∀ g ∈ (if n = viewerReaders 0 then [(alice, 5)] else []),
+        (firstReader 35).counts n g = true ∧ (firstReader 35).mayCount n g = true := by
+      intro g hg
+      split at hg
+      next eq =>
+        cases List.mem_singleton.1 hg
+        subst eq
+        decide
+      next => cases hg
+    have listed : ((askedAt 35).store 35).answers.facts n =
+        some (if n = viewerReaders 0 then [alice] else []) := by
+      change (firstReader 35).answers.facts n = _
+      have : (firstReader 35).facts n =
+          .ok (if n = viewerReaders 0 then [(alice, 5)] else []) := rfl
+      simp only [Store.answers, this, Read.known, Option.map_some]
+      rw [List.filter_eq_self.2 fun g hg => (all g hg).2]
+      split <;> rfl
+    change (((askedAt 35).store 35).answers.facts n).map (fun l s => s ∈ l) = some f at h
+    rw [listed] at h
     cases h
-    funext s
-    refine propext ?_
-    by_cases at_ : n = viewerReaders 0 <;> simp [at_]
+    have same : s ∈ (if n = viewerReaders 0 then [alice] else []) ↔
+        n = viewerReaders 0 ∧ s = alice := by
+      split <;> simp [*]
+    exact ⟨same.2, fun k _ => same.1 k⟩
+  · intro n m counted
+    cases counted.2.2
 
 /-! ## Former readers, and A1 -/
 
@@ -463,7 +521,7 @@ theorem former_reader_instance :
     (start := 200) (v := 101) (t := 101) (R := 101) (h := log stillAsks)
     (fun _ _ _ => Nat.le_refl _) honest_fresh (fun l h => ?_) (Nat.le_refl _) rfl
     (store_agrees stillAsks_unchanged stillAsks_at_101) ⟨rfl, rfl⟩ (by decide)
-    fun _ _ R' from_ to_ => ?_
+    fun _ _ _ R' from_ to_ => ?_
   · cases h
     exact ⟨200, Nat.le_refl _, fun _ _ h _ => Nat.le_of_eq h.1⟩
   · obtain rfl : R' = 101 := Nat.le_antisymm to_ from_
@@ -488,10 +546,68 @@ theorem retired_fact_instance :
     rcases hx with rfl | rfl | rfl | rfl <;> simp [genesis] at m e <;>
       change 101 < v at later <;> omega
 
-/-- What a store reads of `team:eng#member` once `team` is declared again. -/
+/-- What a store reads of `file:x#viewer` and `team:eng#member` once `team` is
+declared again. alice's fact is stored still. -/
 def teamAt35 : Store :=
-  ⟨fun n => if n = members eng then .ok (some .this) else .failed,
-    fun n => if n = members eng then .ok [] else .failed⟩
+  ⟨fun n => if n = members eng then .ok (some (.this, 30))
+      else if n = viewers file then .ok (some (viewer, 0)) else .failed,
+    fun n => if n = members eng then .ok [(alice, 12)] else .failed⟩
+
+theorem teamAt35_reflects : Reflects teamAt35 (log e18) 35 := by
+  have gives : ∀ (n : Subjectset) {v rels y}, Holding (log e18) n.object.ns 35 v rels →
+      rels n.relation = some y → ∀ x p, some y = some (x, p) ↔
+        ∃ v rels, Holding (log e18) n.object.ns 35 v rels ∧ rels n.relation = some (x, p) := by
+    intro n v rels y holds k x p
+    refine ⟨fun h => ⟨v, rels, holds, k.trans h⟩, fun ⟨_, _, holds', k'⟩ => ?_⟩
+    rw [← gives_of_holding e18_consistent.oneVersion holds holds'] at k'
+    exact k.symm.trans k'
+  have team : Holding (log e18) "team" 35 30 (record 30 (nsRules "team")) := by
+    refine ⟨stored_log (x := back "team") (by simp [e18]) (.head _), by omega,
+      fun v _ ⟨x, hx, at_, _⟩ _ => ?_⟩
+    simp [log, e18] at hx
+    rcases hx with rfl | rfl | rfl | rfl <;> simp [genesis, gone, back] at at_ <;> omega
+  have file_ : Holding (log e18) "file" 35 0 (record 0 (nsRules "file")) := by
+    refine ⟨stored_log e18_recreated.first file_version, by omega,
+      fun v _ ⟨x, hx, at_, m⟩ _ => ?_⟩
+    simp [log, e18] at hx
+    rcases hx with rfl | rfl | rfl | rfl <;>
+      simp [genesis, gone, back, Change.retireNamespace] at at_ m
+    omega
+  constructor
+  · intro n a read
+    simp only [teamAt35] at read
+    split at read
+    next eq =>
+      cases read
+      subst eq
+      exact gives (members eng) team rfl
+    next =>
+      split at read <;> cases read
+      next eq =>
+        subst eq
+        exact gives (viewers file) file_ rfl
+  · intro n l read s w
+    simp only [teamAt35] at read
+    split at read <;> cases read
+    next eq =>
+      subst eq
+      constructor
+      · intro mem
+        cases List.mem_singleton.1 mem
+        refine ⟨stored_log (x := ⟨12, [.add aliceMember]⟩) (by simp [e18]) (.head _), by omega,
+          fun r lo _ => ⟨fun ⟨x, hx, _, m⟩ => ?_, fun later ⟨x, hx, at_, m⟩ => ?_⟩⟩
+        · simp [log, e18] at hx
+          rcases hx with rfl | rfl | rfl | rfl <;>
+            simp [genesis, gone, back, Change.retireNamespace] at m
+        · simp [log, e18] at hx
+          rcases hx with rfl | rfl | rfl | rfl <;>
+            simp [genesis, gone, back, Change.retireNamespace] at m at_
+          omega
+      · rintro ⟨⟨x, hx, rfl, m⟩, _⟩
+        simp [log, e18] at hx
+        rcases hx with rfl | rfl | rfl | rfl <;>
+          simp [genesis, gone, back, Change.retireNamespace, aliceMember] at m ⊢
+        exact m
 
 /-- A reader lost by namespace versions: `team` is retired at 20, which is
 acknowledged at instant 20, and alice asks at 200. -/
@@ -499,24 +615,11 @@ theorem namespace_former_reader_is_refused :
     serve reader 60 10 { moment 35 teamAt35 with now := 200 } asks = none := by
   refine former_reader_is_refused (acked := fun r t => r = 20 ∧ t = 20) (timer := id)
     (start := 200) (v := 20) (t := 20) (R := 35) (h := log e18)
-    (fun _ _ _ => Nat.le_refl _) honest_fresh (fun l h => ?_) (Nat.le_refl _) rfl ⟨?_, ?_⟩
-    ⟨rfl, rfl⟩ (by decide) fun _ _ R' from_ _ => ?_
+    (fun _ _ _ => Nat.le_refl _) honest_fresh (fun l h => ?_) (Nat.le_refl _) rfl
+    (teamAt35_reflects.completes e18_consistent.oneVersion) ⟨rfl, rfl⟩ (by decide)
+    fun _ _ _ R' from_ _ => ?_
   · cases h
     exact ⟨200, Nat.le_refl _, fun _ _ h _ => h.1 ▸ by decide⟩
-  · intro n r h
-    change (teamAt35.rule n).known = some r at h
-    simp only [teamAt35] at h
-    split at h <;> cases h
-    next eq => exact eq ▸ e18_recreated.rule team_version 35
-  · intro n f h
-    obtain ⟨l, read, rfl⟩ := Option.map_eq_some_iff.1 h
-    change (teamAt35.facts n).known = some l at read
-    simp only [teamAt35] at read
-    split at read <;> cases read
-    next eq =>
-      subst eq
-      funext s
-      exact propext ⟨fun h => (e18_orphaned 35 (by omega) s h).elim, fun h => (nomatch h)⟩
   · refine not_in_of_this (fun e hr => ?_) fun u h => (e18_orphaned R' from_ u h).elim
     exact (Option.some.inj (e18_recreated.rules_of_rule hr)).symm
 
@@ -528,15 +631,9 @@ theorem one_view_is_met :
   have m := Service.meets
   let calls : Call → Prop := fun c => Service.Calls c ∧ ∀ R, c.revision = some R → c.reads = doc facts
   have completes : (doc facts).Completes (store rules facts).answers.reads := by
-    constructor
-    · intro n r h
-      exact Option.some.inj h
-    · intro n f h
-      obtain ⟨l, read, rfl⟩ := Option.map_eq_some_iff.1 h
-      simp only [Store.answers, store] at read
-      split at read <;> cases read
-      funext s
-      simp [doc]
+    refine store_completes (fun _ => rfl) (fun _ _ => Iff.rfl) fun n s mem => ?_
+    simp [facts] at mem
+    rcases mem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
   let c := call (store rules facts) 10 (asks).question 1 true (doc facts)
     (completes_of_reads completes _)
   refine ⟨calls, ⟨fun c h => m.sound c h.1, fun c h => m.complete c h.1,

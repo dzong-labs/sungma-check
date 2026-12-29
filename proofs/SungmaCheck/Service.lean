@@ -91,9 +91,6 @@ structure Moment where
   reply : Option Nat
   /-- What reads at each revision give. -/
   store : Nat → Store
-  /-- What a read at each revision gives of the relation of a namespace and
-  relation name that is live then: its epoch, or `none` when none is. -/
-  live : Nat → String → String → Read (Option Nat)
   names : Names
 
 /-! ## The endpoint -/
@@ -102,7 +99,8 @@ structure Moment where
 def chosen (Δ : Nat) (m : Moment) (r : Request) : Choice :=
   choose Δ m.now r.question.floor m.memory m.reply
 
-/-- With no `R`, an error before anything is evaluated, whether the caller is a reader included. -/
+/-- With no `R`, an error before anything is evaluated, the check of whether the
+caller is a reader included. -/
 def unevaluated : Outcome := ⟨.error true, [], [], false⟩
 
 section
@@ -117,8 +115,8 @@ def readerCheck (m : Moment) (r : Request) (R p : Nat) : Outcome :=
 /-- Why the caller isn't let through at `R`, or `none` if it is: it was found not
 to be a reader, or that couldn't be settled, and then each cause. -/
 def refusal (m : Moment) (r : Request) (R : Nat) : Option (List Reason) :=
-  match m.live R r.question.set.object.ns r.question.set.relation with
-  | .ok (some p) =>
+  match (m.store R).rule r.question.set with
+  | .ok (some (_, p)) =>
     match (readerCheck reader limit m r R p).result with
     | .member _ => none
     | .notMember _ => some [.notReader]
@@ -170,7 +168,7 @@ inductive Action where
   /-- An event, with the next number, is sent to the event store. -/
   | attempt (e : Event)
   | acked (e : Event)
-  /-- Recording failed, or Check gave up. The event reader be stored all the same. -/
+  /-- Recording failed, or Check gave up. The event may be stored all the same. -/
   | gaveUp (e : Event)
   /-- A result goes to the caller, for the request whose event has this number. -/
   | returned (number : Nat) (request : Request) (result : Result)
@@ -380,6 +378,160 @@ theorem gap_is_unrecorded {kept : Event → Prop} (run : Run reader Δ limit pro
 
 end
 
+/-! ## The store at a view -/
+
+/-- A1: what `St` gives of a read that succeeds is what the view at `R` holds: the
+relation with its rewrite and epoch, or the facts whose span covers `R`, each
+with the revision it was written at. -/
+structure Reflects (St : Store) (h : Timeline.History) (R : Nat) : Prop where
+  rule : ∀ n a, St.rule n = .ok a → ∀ x p, a = some (x, p) ↔
+    ∃ v rels, Timeline.Holding h n.object.ns R v rels ∧ rels n.relation = some (x, p)
+  facts : ∀ n l, St.facts n = .ok l → ∀ s w, (s, w) ∈ l ↔ Timeline.Spans h (n, s) w R
+
+section
+variable {St : Store} {h : Timeline.History} {R : Nat}
+
+theorem Read.known_eq {α : Type} {x : Read α} {a : α} (k : x.known = some a) : x = .ok a := by
+  cases x <;> cases k
+  rfl
+
+theorem Reflects.rule_known (reflects : Reflects St h R)
+    (one : ∀ r ns a b, Timeline.Stored h r (.version ns a) →
+      Timeline.Stored h r (.version ns b) → a = b)
+    {n : Subjectset} {r : Option Rewrite} (known : St.answers.rule n = some r) :
+    (Timeline.snapshot h R).rule n = r := by
+  obtain ⟨a, read, rfl⟩ := Option.map_eq_some_iff.1 known
+  have gives := reflects.rule n a (Read.known_eq read)
+  cases a with
+  | some y =>
+    obtain ⟨v, rels, holds, k⟩ := (gives y.1 y.2).1 rfl
+    rw [Timeline.rule_of_holding one holds, k]
+  | none =>
+    refine Option.eq_none_iff_forall_ne_some.2 fun x rule => ?_
+    obtain ⟨v, rels, p, holds, k⟩ := Timeline.declares_of_rule rule
+    cases (gives x p).2 ⟨v, rels, holds, k⟩
+
+theorem Reflects.passes (reflects : Reflects St h R) {w : Nat} {r : Subjectset} {b : Bool}
+    (known : St.passes w r = some b) :
+    b = true ↔ ∃ p, Timeline.Recorded h R r p ∧ p ≤ w := by
+  obtain ⟨a, read, rfl⟩ := Option.map_eq_some_iff.1 known
+  have gives := reflects.rule r a (Read.known_eq read)
+  constructor
+  · intro passed
+    cases a with
+    | none => cases passed
+    | some y =>
+      obtain ⟨v, rels, holds, k⟩ := (gives y.1 y.2).1 rfl
+      exact ⟨y.2, ⟨v, rels, y.1, holds, k⟩, of_decide_eq_true passed⟩
+  · rintro ⟨p, ⟨v, rels, x, holds, k⟩, early⟩
+    rw [(gives x p).2 ⟨v, rels, holds, k⟩]
+    exact decide_eq_true early
+
+/-- A fact the store's answers say counts is in the snapshot at `R`. -/
+theorem Reflects.counts (reflects : Reflects St h R) {n : Subjectset} {s : Subject} {w : Nat}
+    (spans : Timeline.Spans h (n, s) w R) (counts : St.counts n (s, w) = true) :
+    (Timeline.snapshot h R).facts n s := by
+  refine ⟨w, spans, fun r refers => ?_⟩
+  have listed : r ∈ refersTo n s := by
+    rcases refers with rfl | set
+    · exact List.mem_cons_self
+    · change s = .set r at set
+      subst set
+      exact List.mem_cons_of_mem _ (List.mem_singleton_self _)
+  have := List.all_eq_true.1 counts r listed
+  exact (reflects.passes (beq_iff_eq.1 this)).1 rfl
+
+/-- A fact in the snapshot at `R` isn't known to be orphaned. -/
+theorem Reflects.mayCount (reflects : Reflects St h R) {n : Subjectset} {s : Subject} {w : Nat}
+    (passes : Timeline.Passes h (n, s) w R) : St.mayCount n (s, w) = true := by
+  refine List.all_eq_true.2 fun r listed => ?_
+  have refers : Timeline.Fact.RefersTo (n, s) r := by
+    rcases List.mem_cons.1 listed with rfl | listed
+    · exact .inl rfl
+    · cases s <;> simp [Subject.asSet] at listed
+      exact .inr (by rw [listed])
+  cases known : St.passes w r with
+  | none => rfl
+  | some b => rw [(reflects.passes known).2 (passes.2 r refers)]; rfl
+
+/-- The view at `R` completes the judged answers, whichever reads failed. -/
+theorem Reflects.completes (reflects : Reflects St h R)
+    (one : ∀ r ns a b, Timeline.Stored h r (.version ns a) →
+      Timeline.Stored h r (.version ns b) → a = b) :
+    (Timeline.snapshot h R).Completes St.answers.reads := by
+  refine ⟨fun n r known => reflects.rule_known one known, fun n f known s => ?_,
+    fun n m counted none_ => ?_⟩
+  · obtain ⟨l, listed, rfl⟩ := Option.map_eq_some_iff.1 known
+    obtain ⟨stored, read, rfl⟩ := Option.map_eq_some_iff.1 listed
+    have gives := reflects.facts n stored (Read.known_eq read)
+    constructor
+    · rintro ⟨w, passes⟩
+      exact List.mem_map.2 ⟨(s, w),
+        List.mem_filter.2 ⟨(gives s w).2 passes.1, reflects.mayCount passes⟩, rfl⟩
+    · intro mem judged
+      obtain ⟨g, hg, rfl⟩ := List.mem_map.1 mem
+      have may : (stored.filter (St.mayCount n)).any (·.1 == g.1) = true :=
+        List.any_eq_true.2 ⟨g, hg, beq_self_eq_true _⟩
+      have counted : stored.any (fun f => f.1 == g.1 && St.counts n f) = true := by
+        refine Classical.not_not.1 fun no => judged ?_
+        simp only [Store.answers, Answers.reads, read, Option.getD_some, may, Bool.true_and,
+          Bool.not_eq_true']
+        exact Bool.eq_false_iff.2 no
+      obtain ⟨f, hf, counts⟩ := List.any_eq_true.1 counted
+      obtain ⟨is, counts⟩ := Bool.and_eq_true_iff.1 counts
+      rw [← eq_of_beq is]
+      exact reflects.counts ((gives f.1 f.2).1 hf) counts
+  · cases none_ ▸ Timeline.subject_live counted.2
+
+/-- When every read succeeds, the judged facts are exactly `facts` of the
+snapshot at `R`, with nothing left unjudged. -/
+theorem Reflects.judged (reflects : Reflects St h R)
+    (one : ∀ r ns a b, Timeline.Stored h r (.version ns a) →
+      Timeline.Stored h r (.version ns b) → a = b)
+    (rules : ∀ n, ∃ a, St.rule n = .ok a) (facts : ∀ n, ∃ l, St.facts n = .ok l) :
+    St.answers.reads = .of (Timeline.snapshot h R) := by
+  have known : ∀ w r, ∃ b, St.passes w r = some b := by
+    intro w r
+    obtain ⟨a, read⟩ := rules r
+    exact Option.isSome_iff_exists.1 (by simp [Store.passes, read, Read.known])
+  have same : ∀ n f, St.mayCount n f = St.counts n f := by
+    intro n f
+    unfold Store.mayCount Store.counts
+    congr 1
+    funext r
+    obtain ⟨b, k⟩ := known f.2 r
+    rw [k]
+    cases b <;> rfl
+  have judged : ∀ n s, St.answers.unjudged n s = false := by
+    intro n s
+    simp only [Store.answers, show St.mayCount n = St.counts n from funext (same n),
+      List.any_filter, Bool.and_comm, Bool.and_not_self]
+  unfold Answers.reads Reads.of
+  congr 1
+  · funext n
+    obtain ⟨a, read⟩ := rules n
+    have rule : St.answers.rule n = some (a.map Prod.fst) := by
+      simp [Store.answers, read, Read.known]
+    rw [rule, reflects.rule_known one rule]
+  · funext n
+    obtain ⟨stored, read⟩ := facts n
+    have gives := reflects.facts n stored read
+    have listed : St.answers.facts n = some ((stored.filter (St.mayCount n)).map Prod.fst) := by
+      simp [Store.answers, read, Read.known]
+    simp only [listed, Option.map_some]
+    congr 1
+    funext s
+    refine propext ⟨fun mem => ?_, fun ⟨w, passes⟩ => ?_⟩
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 mem
+      obtain ⟨hg, may⟩ := List.mem_filter.1 hg
+      exact reflects.counts ((gives g.1 g.2).1 hg) (same n g ▸ may)
+    · exact List.mem_map.2 ⟨(s, w),
+        List.mem_filter.2 ⟨(gives s w).2 passes.1, reflects.mayCount passes⟩, rfl⟩
+  · funext n s
+    simp [judged]
+
+end
+
 /-! ## The endpoint's guarantees -/
 
 /-- Under a rewrite that is only `this`, a subject listed by no fact, with no
@@ -400,15 +552,15 @@ variable {reader : Question → Nat → Subjectset} {Δ limit process : Nat} {m 
 /-- G12: a caller let through is a member of the readers of the relation live at
 `R`. -/
 theorem let_through (h : refusal reader limit m r R = none) :
-    ∃ p, m.live R r.question.set.object.ns r.question.set.relation = .ok (some p) ∧
+    ∃ x p, (m.store R).rule r.question.set = .ok (some (x, p)) ∧
       (readerCheck reader limit m r R p).result = .member R := by
   unfold refusal at h
   split at h
-  next p live =>
+  next x p live =>
     split at h
     next T member =>
       have := (says (m.store R) limit _ R _ (made_agrees _ _)).member T member
-      exact ⟨p, live, this.1 ▸ member⟩
+      exact ⟨x, p, live, this.1 ▸ member⟩
     next => cases h
     next => cases h
   next => cases h
@@ -482,52 +634,52 @@ theorem served_verdict_was_reported {Reported : Nat → Prop}
 agrees with what the store's reads at `R` give. A1 makes the view at `R` one. -/
 theorem one_snapshot (at_ : chosen Δ m r = .read R) (h : serve reader Δ limit m r = some out)
     (c : S.Completes (m.store R).answers.reads) :
-    (∃ p, m.live R r.question.set.object.ns r.question.set.relation = .ok (some p) ∧
+    (∃ x p, (m.store R).rule r.question.set = .ok (some (x, p)) ∧
         S.In (reader r.question p) r.asker) ∧
       (∀ T, out.result = .member T → S.In r.question.set r.question.subject) ∧
       (∀ T, out.result = .notMember T → S.Out r.question.set r.question.subject) := by
   obtain ⟨rfl, through⟩ := serve_at at_ h
-  obtain ⟨p, live, member⟩ := let_through through
+  obtain ⟨x, p, live, member⟩ := let_through through
   have asked := verdicts_from_reads_made (m.store R) limit ⟨reader r.question p, r.asker, none⟩ R
   have question := verdicts_from_reads_made (m.store R) limit r.question R
-  exact ⟨⟨p, live, (asked.1 _ member).2 S (completes_of_reads c _)⟩,
+  exact ⟨⟨x, p, live, (asked.1 _ member).2 S (completes_of_reads c _)⟩,
     fun T h => (question.1 T h).2 S (completes_of_reads c _),
     fun T h => question.2 T h S (completes_of_reads c _)⟩
 
 /-- G12: a caller that isn't a reader, by what the reads give, is refused. -/
 theorem not_a_reader_is_refused (at_ : chosen Δ m r = .read R)
     (c : S.Completes (m.store R).answers.reads)
-    (no : ∀ p, m.live R r.question.set.object.ns r.question.set.relation = .ok (some p) →
+    (no : ∀ x p, (m.store R).rule r.question.set = .ok (some (x, p)) →
       ¬ S.In (reader r.question p) r.asker) :
     serve reader Δ limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
-    let ⟨p, live, isIn⟩ := (one_snapshot at_ h c).1
-    no p live isIn
+    let ⟨x, p, live, isIn⟩ := (one_snapshot at_ h c).1
+    no x p live isIn
 
 /-- G12: when no relation of the name is live at `R`, or that can't be read,
 nobody is let through. -/
 theorem refused_unless_live (at_ : chosen Δ m r = .read R)
-    (no : ∀ p, m.live R r.question.set.object.ns r.question.set.relation ≠ .ok (some p)) :
+    (no : ∀ x p, (m.store R).rule r.question.set ≠ .ok (some (x, p))) :
     serve reader Δ limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
-    let ⟨p, live, _⟩ := let_through (serve_at at_ h).2
-    no p live
+    let ⟨x, p, live, _⟩ := let_through (serve_at at_ h).2
+    no x p live
 
 /-- G12: the readers of a retired relation aren't readers of a later one of the
 same name. `p` is the retired relation's epoch and `k` the live one's. The two
 have different reader subjectsets, and every fact is written for the retired
 one's. -/
-theorem retired_readers_are_refused {p k : Nat} (at_ : chosen Δ m r = .read R)
+theorem retired_readers_are_refused {p k : Nat} {x : Rewrite} (at_ : chosen Δ m r = .read R)
     (c : S.Completes (m.store R).answers.reads)
-    (live : m.live R r.question.set.object.ns r.question.set.relation = .ok (some k))
+    (live : (m.store R).rule r.question.set = .ok (some (x, k)))
     (apart : reader r.question p ≠ reader r.question k)
     (only : ∀ n s, S.facts n s → n = reader r.question p)
     (this : ∀ e, S.rule (reader r.question k) = some e → e = .this) :
     serve reader Δ limit m r = none := by
-  refine not_a_reader_is_refused at_ c fun k' live' => ?_
+  refine not_a_reader_is_refused at_ c fun _ k' live' => ?_
   obtain rfl : k = k' := by
     rw [live] at live'
-    exact Option.some.inj (Read.ok.inj live')
+    exact (Prod.mk.inj (Option.some.inj (Read.ok.inj live'))).2
   exact not_in_of_this this fun u f => (apart (only _ _ f).symm).elim
 
 /-- G12: somebody who stopped being a reader in a write acknowledged more than `Δ`
@@ -540,11 +692,11 @@ theorem former_reader_is_refused {acked : Acks} {timer : Nat → Nat} {start v t
     (a5 : ∀ l, m.reply = some l → ∃ q, start ≤ q ∧ Covers acked l q) (later : timer start ≤ m.now)
     (at_ : chosen Δ m r = .read R) (a1 : (Timeline.snapshot h R).Completes (m.store R).answers.reads)
     (ack : acked v t) (old : t + Δ < start)
-    (gone : ∀ p, m.live R r.question.set.object.ns r.question.set.relation = .ok (some p) →
+    (gone : ∀ x p, (m.store R).rule r.question.set = .ok (some (x, p)) →
       ∀ R', v ≤ R' → R' ≤ R → ¬ (Timeline.snapshot h R').In (reader r.question p) r.asker) :
     serve reader Δ limit m r = none :=
-  not_a_reader_is_refused at_ a1 fun p live =>
-    gone p live R (takes_in_older_writes a9 honest a5 later at_ ack old) (Nat.le_refl _)
+  not_a_reader_is_refused at_ a1 fun x p live =>
+    gone x p live R (takes_in_older_writes a9 honest a5 later at_ ack old) (Nat.le_refl _)
 
 /-- Of a fact retired by such a write, and not added again up to `R`: the check
 doesn't read it. Rests on A5 and A9. -/
@@ -629,6 +781,8 @@ def unevaluatedCall (q : Question) (unreachable recorded : Bool) (S : Snapshot) 
   reads := S
   got := .of S
   completes := S.completes_of
+  judged n _ _ _ _ unknown := by
+    rcases unknown with h | ⟨_, _, h⟩ <;> cases h
   failedRead := unreachable = true
   badData := False
   unknown _ _ := rfl

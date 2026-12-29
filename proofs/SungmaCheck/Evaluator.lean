@@ -6,7 +6,8 @@ import SungmaCheck.Guarantees
 
 An evaluator that follows `docs/check-assume-guarantee.md` step by step, to compare
 others with, and the proofs that its calls meet the guarantees. It follows the
-subjectsets the question's leads to, then takes the document's bounds over them.
+subjectsets the question's leads to, judging which stored facts count, then takes
+the document's bounds over them.
 -/
 
 namespace SungmaCheck
@@ -17,10 +18,12 @@ inductive Read (α : Type) where
   | failed
   | bad
 
-/-- What reading each subjectset at `R` gives, whether or not it is read. -/
+/-- What reading each subjectset at `R` gives, whether or not it is read: its
+relation's rewrite and epoch, and the subjects stored under it, each with the
+revision its fact was written at. -/
 structure Store where
-  rule : Subjectset → Read (Option Rewrite)
-  facts : Subjectset → Read (List Subject)
+  rule : Subjectset → Read (Option (Rewrite × Nat))
+  facts : Subjectset → Read (List (Subject × Nat))
 
 def Read.known {α : Type} : Read α → Option α
   | .ok value => some value
@@ -34,27 +37,55 @@ def Read.isBad {α : Type} : Read α → Bool
   | .bad => true
   | _ => false
 
-/-- The answers, `none` being one left unknown. -/
+def Subject.asSet : Subject → Option Subjectset
+  | .set m => some m
+  | _ => none
+
+/-- The relations a fact under `n` refers to, each named by a subjectset of it. -/
+def refersTo (n : Subjectset) (s : Subject) : List Subjectset := n :: s.asSet.toList
+
+/-- The epoch test on one relation, for a fact written at `w`. `none` when the
+relation couldn't be read. -/
+def Store.passes (St : Store) (w : Nat) (r : Subjectset) : Option Bool :=
+  (St.rule r).known.map fun a => a.any fun x => decide (x.2 ≤ w)
+
+def Store.counts (St : Store) (n : Subjectset) (f : Subject × Nat) : Bool :=
+  (refersTo n f.1).all fun r => St.passes f.2 r == some true
+
+def Store.mayCount (St : Store) (n : Subjectset) (f : Subject × Nat) : Bool :=
+  (refersTo n f.1).all fun r => St.passes f.2 r != some false
+
+/-- The answers judged, `none` being one left unknown. `facts` leaves out the
+orphaned ones, `unjudged` says which of the rest aren't known to count, and
+`named` holds every subjectset stored, whose relation is read to judge. -/
 structure Answers where
   rule : Subjectset → Option (Option Rewrite)
   facts : Subjectset → Option (List Subject)
+  unjudged : Subjectset → Subject → Bool
+  named : Subjectset → List Subjectset
 
-def Store.answers (St : Store) : Answers :=
-  ⟨fun n => (St.rule n).known, fun n => (St.facts n).known⟩
+def Store.answers (St : Store) : Answers where
+  rule n := (St.rule n).known.map (·.map Prod.fst)
+  facts n := (St.facts n).known.map fun l => (l.filter (St.mayCount n)).map Prod.fst
+  unjudged n s :=
+    let l := (St.facts n).known.getD []
+    (l.filter (St.mayCount n)).any (·.1 == s) && !l.any fun f => f.1 == s && St.counts n f
+  named n := ((St.facts n).known.getD []).filterMap (·.1.asSet)
 
 def Answers.reads (A : Answers) : Reads :=
-  ⟨A.rule, fun n => (A.facts n).map fun l s => s ∈ l⟩
+  ⟨A.rule, fun n => (A.facts n).map fun l s => s ∈ l, fun n s => A.unjudged n s = true⟩
 
 /-- `n`'s rule, when the answer is known and there is one. -/
 def Answers.rewrite (A : Answers) (n : Subjectset) : Option Rewrite := (A.rule n).join
 
-/-- `A` with nothing behind an unknown answer. -/
+/-- `A` with nothing behind an unknown answer or an unjudged fact. -/
 def Answers.least (A : Answers) : Answers :=
-  ⟨fun n => some (A.rewrite n), fun n => some ((A.facts n).getD [])⟩
+  ⟨fun n => some (A.rewrite n),
+    fun n => some (((A.facts n).getD []).filter (!A.unjudged n ·)), fun _ _ => false, A.named⟩
 
 /-- `A` with only the facts in `g`. -/
 def Answers.only (A : Answers) (g : List (Subjectset × Subject)) : Answers :=
-  ⟨A.rule, fun n => (A.facts n).map (·.filter fun x => g.contains (n, x))⟩
+  ⟨A.rule, fun n => (A.facts n).map (·.filter fun x => g.contains (n, x)), A.unjudged, A.named⟩
 
 /-- A rewrite and everything inside it. -/
 def Rewrite.parts : Rewrite → List Rewrite
@@ -62,10 +93,6 @@ def Rewrite.parts : Rewrite → List Rewrite
   | .inter a b => .inter a b :: (a.parts ++ b.parts)
   | .excl a b => .excl a b :: (a.parts ++ b.parts)
   | e => [e]
-
-def Subject.asSet : Subject → Option Subjectset
-  | .set m => some m
-  | _ => none
 
 namespace Evaluator
 
@@ -110,13 +137,17 @@ def sources (A : Answers) (V : List Subjectset) : List Subjectset :=
     | .via t _ => some ⟨m.object, t⟩
     | _ => none
 
-def ruleReads (A : Answers) (V : List Subjectset) : List Subjectset := V ++ sources A V
-
 /-- Facts are read where a followed rule has `this`, and under `t` in `(t, q)`
 unless `t` has no rule. -/
 def factReads (A : Answers) (V : List Subjectset) : List Subjectset :=
   V.filter (fun m => (A.rewrite m).any (·.parts.contains .this)) ++
     (sources A V).filter (A.rule · != some none)
+
+def judgeReads (A : Answers) (V : List Subjectset) : List Subjectset :=
+  (factReads A V).flatMap A.named
+
+def ruleReads (A : Answers) (V : List Subjectset) : List Subjectset :=
+  V ++ sources A V ++ judgeReads A V
 
 /-! ## The bounds -/
 
@@ -153,11 +184,12 @@ def closureHas (H : List Pair) (m : Subjectset) : Bool :=
   | some none => false
   | some (some e) => H.contains (m, e)
 
-/-- Whether a fact under `m` passes `f`, unknown facts counting as above. -/
+/-- Whether a fact under `m` passes `f`, unknown and unjudged facts counting as
+above. -/
 def anyFact (m : Subjectset) (f : Subject → Bool) : Bool :=
   match A.facts m with
   | none => high
-  | some l => l.any f
+  | some l => l.any fun u => (high || !A.unjudged m u) && f u
 
 /-- One row of the document's table, with `H` for what is in so far and the
 excluded side of a `!` read from `X`. -/
@@ -192,7 +224,9 @@ abbrev FactList := List (Subjectset × Subject)
 /-- The facts the reads returned that count. -/
 def returned (A : Answers) (V : List Subjectset) : FactList :=
   ((factReads A V).flatMap fun m =>
-    if (A.rewrite m).isSome then ((A.facts m).getD []).map (m, ·) else []).eraseDups
+    if (A.rewrite m).isSome then
+      (((A.facts m).getD []).filter (!A.unjudged m ·)).map (m, ·)
+    else []).eraseDups
 
 /-- Whether the facts `g` alone put `s` in `n`, excluded sides read from the
 upper bounds `H`. -/
@@ -337,7 +371,8 @@ theorem anyFact_mono {m : Subjectset} {f g : Subject → Bool} (le : ∀ u, f u 
   · next known =>
     rw [known] at h
     obtain ⟨u, hu, hf⟩ := List.any_eq_true.1 h
-    exact List.any_eq_true.2 ⟨u, hu, le u hf⟩
+    rw [Bool.and_eq_true] at hf
+    exact List.any_eq_true.2 ⟨u, hu, Bool.and_eq_true_iff.2 ⟨hf.1, le u hf.2⟩⟩
 
 theorem row_mono {X Y H K : List Pair} (guess : ∀ x ∈ Y, x ∈ X) (le : ∀ x ∈ H, x ∈ K)
     (a : Pair) (h : row A s high X H a = true) : row A s high Y K a = true := by
@@ -412,6 +447,7 @@ structure Closed (A : Answers) (n : Subjectset) (V : List Subjectset) : Prop whe
 structure Agrees (Q : Reads) (A : Answers) (V : List Subjectset) : Prop where
   rule : ∀ m ∈ ruleReads A V, Q.rule m = A.rule m
   facts : ∀ m ∈ factReads A V, Q.facts m = A.reads.facts m
+  unjudged : ∀ m ∈ factReads A V, Q.unjudged m = A.reads.unjudged m
 
 theorem rewrite_eq_some {A : Answers} {n : Subjectset} {e : Rewrite} :
     A.rewrite n = some e ↔ A.rule n = some (some e) :=
@@ -429,10 +465,15 @@ theorem mem_table {A : Answers} {V : List Subjectset} {n : Subjectset} {e : Rewr
 section
 variable {A : Answers} {Q : Reads} {V : List Subjectset} {root : Subjectset}
 
-/-- Facts are read only with the rule that says they count. -/
+theorem followed_read {m : Subjectset} (h : m ∈ V) : m ∈ ruleReads A V :=
+  List.mem_append_left _ (List.mem_append_left _ h)
+
+theorem source_read {m : Subjectset} (h : m ∈ sources A V) : m ∈ ruleReads A V :=
+  List.mem_append_left _ (List.mem_append_right _ h)
+
 theorem rule_read {m : Subjectset} (h : m ∈ factReads A V) : m ∈ ruleReads A V :=
-  (List.mem_append.1 h).elim (fun h => List.mem_append_left _ (List.mem_filter.1 h).1)
-    fun h => List.mem_append_right _ (List.mem_filter.1 h).1
+  (List.mem_append.1 h).elim (fun h => followed_read (List.mem_filter.1 h).1)
+    fun h => source_read (List.mem_filter.1 h).1
 
 theorem table_part {n : Subjectset} {a b : Rewrite} (h : (n, a) ∈ table A V)
     (part : b ∈ a.parts) : (n, b) ∈ table A V := by
@@ -454,7 +495,7 @@ theorem table_leads (closed : Closed A root V) {n m : Subjectset} {e : Rewrite}
 theorem table_this {n : Subjectset} (h : (n, .this) ∈ table A V) :
     n ∈ ruleReads A V ∧ n ∈ factReads A V ∧ ∃ r, A.rule n = some (some r) := by
   obtain ⟨hn, r, hr, he⟩ := mem_table.1 h
-  refine ⟨List.mem_append_left _ hn, List.mem_append_left _ (List.mem_filter.2 ⟨hn, ?_⟩),
+  refine ⟨followed_read hn, List.mem_append_left _ (List.mem_filter.2 ⟨hn, ?_⟩),
     r, rewrite_eq_some.1 hr⟩
   simpa [hr] using he
 
@@ -465,7 +506,7 @@ theorem table_via {n : Subjectset} {t q : String} (h : (n, .via t q) ∈ table A
   have source : ⟨n.object, t⟩ ∈ sources A V :=
     List.mem_flatMap.2 ⟨n, hn, List.mem_flatMap.2
       ⟨r, by simpa using hr, List.mem_filterMap.2 ⟨_, he, rfl⟩⟩⟩
-  exact ⟨List.mem_append_right _ source,
+  exact ⟨source_read source,
     fun live => List.mem_append_right _ (List.mem_filter.2 ⟨source, by simpa using live⟩)⟩
 
 theorem table_sides {n : Subjectset} {e a b : Rewrite} (h : (n, e) ∈ table A V)
@@ -480,7 +521,7 @@ include closed agrees
 
 omit closed in
 theorem followed_rule {m : Subjectset} (hm : m ∈ V) : Q.rule m = A.rule m :=
-  agrees.rule m (List.mem_append_left _ hm)
+  agrees.rule m (followed_read hm)
 
 omit closed in
 theorem closureHas_iff {H : List Pair} {m : Subjectset} (hm : m ∈ V) :
@@ -512,7 +553,7 @@ theorem row_this {s : Subject} {X H : List Pair} {n : Subjectset} (h : (n, .this
   have inside : ∀ m, .set m ∈ l → m ∈ V := fun m hm => table_leads closed h (by
     simp only [leads, known]
     exact List.mem_filterMap.2 ⟨_, hm, rfl⟩)
-  simp only [List.any_eq_true, Bool.or_eq_true, beq_iff_eq]
+  simp only [List.any_eq_true, Bool.true_or, Bool.true_and, Bool.or_eq_true, beq_iff_eq]
   refine ⟨⟨?_, ?_⟩, fun m hm => .inr (inside m (by simpa using hm))⟩
   · rintro ⟨u, hu, rfl | hit⟩
     · simp [hu]
@@ -546,7 +587,7 @@ theorem row_via {s : Subject} {X H : List Pair} {n : Subjectset} {t q : String}
     table_leads closed h (by
       simp only [leads, ite_eq_right live, known]
       exact List.mem_map.2 ⟨p, List.mem_filterMap.2 ⟨u, hu, hp⟩, rfl⟩)
-  simp only [List.any_eq_true]
+  simp only [List.any_eq_true, Bool.true_or, Bool.true_and]
   refine ⟨and_congr_right fun _ => ⟨?_, ?_⟩,
     fun u p hu hp => .inr (inside u (by simpa using hu.2) p hp)⟩
   · rintro ⟨u, hu, hit⟩
@@ -654,7 +695,7 @@ theorem low_iff (s : Subject) (Y : Guess) (X : List Pair)
         simp [closureHas, Answers.least, Answers.rewrite, h]
     have any : anyFact A false = anyFact A.least true := by
       funext m f
-      cases h : A.facts m <;> simp [anyFact, Answers.least, h]
+      cases h : A.facts m <;> simp [anyFact, Answers.least, h, List.any_filter]
     funext H ⟨n, e⟩
     cases e <;> simp only [row, has, any]
     case via t q =>
@@ -665,21 +706,41 @@ theorem low_iff (s : Subject) (Y : Guess) (X : List Pair)
     simp only [children, List.mem_flatMap] at hx ⊢
     obtain ⟨r, hr, e, he, lead⟩ := hx
     refine ⟨r, hr, e, he, ?_⟩
-    cases e <;> simp only [leads, Answers.least] at lead ⊢ <;> try exact lead
+    have kept : ∀ n u, u ∈ (A.least.facts n).getD [] → u ∈ (A.facts n).getD [] :=
+      fun _ _ h => (List.mem_filter.1 h).1
+    cases e <;> simp only [leads] at lead ⊢ <;> try exact lead
+    · simp only [List.mem_filterMap] at lead ⊢
+      exact lead.imp fun _ h => ⟨kept _ _ h.1, h.2⟩
     case via t q =>
-      rcases h : A.rule ⟨m.object, t⟩ with _ | _ | r <;>
-        simp_all [Answers.rewrite]
+      split at lead
+      · cases lead
+      next no =>
+        have : A.rule ⟨m.object, t⟩ ≠ some none := fun h =>
+          no (by simp [Answers.least, Answers.rewrite, h])
+        rw [ite_eq_right this]
+        simp only [List.mem_map, List.mem_filterMap] at lead ⊢
+        exact lead.imp fun _ h => ⟨h.1.imp fun _ h => ⟨kept _ _ h.1, h.2⟩, h.2⟩
+  have same_sources : sources A.least V = sources A V := rfl
+  have read : ∀ m ∈ factReads A.least V, m ∈ factReads A V := by
+    refine fun m hm => (List.mem_append.1 hm).elim (List.mem_append_left _) fun h => ?_
+    obtain ⟨source, live⟩ := List.mem_filter.1 h
+    refine List.mem_append_right _ (List.mem_filter.2 ⟨source, ?_⟩)
+    simp only [bne_iff_ne] at live ⊢
+    exact fun no => live (by simp [Answers.least, Answers.rewrite, no])
   have agrees' : Agrees (.of Q.least) A.least V := by
-    refine ⟨fun m hm => ?_, fun m hm => ?_⟩
-    · exact congrArg (some ·.join) (agrees.rule m hm)
-    · have hf : m ∈ factReads A V := by
-        refine (List.mem_append.1 hm).elim (List.mem_append_left _) fun h => ?_
-        obtain ⟨source, live⟩ := List.mem_filter.1 h
-        refine List.mem_append_right _ (List.mem_filter.2 ⟨source, ?_⟩)
-        simp only [bne_iff_ne] at live ⊢
-        exact fun no => live (by simp [Answers.least, Answers.rewrite, no])
+    refine ⟨fun m hm => ?_, fun m hm => ?_, fun m _ => ?_⟩
+    · have : m ∈ ruleReads A V := by
+        rcases List.mem_append.1 hm with h | h
+        · exact List.mem_append_left _ (same_sources ▸ h)
+        · obtain ⟨x, hx, named⟩ := List.mem_flatMap.1 h
+          exact List.mem_append_right _ (List.mem_flatMap.2 ⟨x, read x hx, named⟩)
+      exact congrArg (some ·.join) (agrees.rule m this)
+    · have hf := read m hm
+      have judged := agrees.unjudged m hf
       rcases facts_eq agrees hf with ⟨known, facts⟩ | ⟨l, known, facts⟩ <;>
-        simp [Reads.of, Reads.least, Answers.reads, Answers.least, known, facts]
+        simp [Reads.of, Reads.least, Answers.reads, Answers.least, known, facts, judged]
+    · funext s
+      simp [Reads.of, Answers.reads, Answers.least]
   have closed' : Closed A.least root V :=
     ⟨closed.root, fun m hm x hx => closed.children m hm x (fewer m x hx)⟩
   have := high_iff closed' agrees' s Y X same h
@@ -738,7 +799,7 @@ theorem decided_iff (s : Subject) :
 
 /-- `Q` with only the facts in `g`. -/
 def onlyReads (Q : Reads) (g : FactList) : Reads :=
-  ⟨Q.rule, fun n => (Q.facts n).map fun f s => f s ∧ (n, s) ∈ g⟩
+  ⟨Q.rule, fun n => (Q.facts n).map fun f s => f s ∧ (n, s) ∈ g, Q.unjudged⟩
 
 /-- What `derives` tests, by `Q`'s answers. -/
 theorem derives_iff (s : Subject) (g : FactList) :
@@ -763,7 +824,7 @@ theorem derives_iff (s : Subject) (g : FactList) :
         simp only [List.mem_map, List.mem_filterMap] at lead ⊢
         exact lead.imp fun _ h => ⟨h.1.imp fun _ h => ⟨kept _ _ h.1, h.2⟩, h.2⟩
   have agrees' : Agrees (onlyReads Q g) (A.only g) V := by
-    refine ⟨agrees.rule, fun m hm => ?_⟩
+    refine ⟨agrees.rule, fun m hm => ?_, agrees.unjudged⟩
     rcases facts_eq agrees hm with ⟨known, facts⟩ | ⟨l, known, facts⟩ <;>
       simp [onlyReads, Answers.reads, Answers.only, known, facts]
   have low : ∀ e, (root, e) ∈ table A V → ((root, e) ∈ bound (A.only g) s false (table A V)
@@ -787,10 +848,12 @@ theorem grounds_of_derives (s : Subject) (g : FactList) (sub : ∀ f ∈ g, f �
     split at inM
     next on =>
       obtain ⟨u, hu, rfl⟩ := List.mem_map.1 inM
+      obtain ⟨hu, judged⟩ := List.mem_filter.1 hu
       refine ⟨by simpa [Reads.least, agrees.rule m (rule_read hm), Answers.rewrite] using on, ?_⟩
       rcases facts_eq agrees hm with ⟨known, facts⟩ | ⟨l, known, facts⟩
       · simp [known] at hu
-      · exact ⟨_, facts, by simpa [known] using hu⟩
+      · exact ⟨_, facts, by simpa [known] using hu,
+          by simpa [agrees.unjudged m hm, Answers.reads] using judged⟩
     next => cases inM
   obtain ⟨e, hr, holds⟩ := (derives_iff closed agrees s g).1 derived
   refine ⟨fun f hf => (least f hf).2, fun S c => ?_⟩
@@ -799,7 +862,7 @@ theorem grounds_of_derives (s : Subject) (g : FactList) (sub : ∀ f ∈ g, f �
     (fun _ _ => Reads.rule_of_least c) (fun m t h => ?_) (Reads.upper_le_upper c) holds
   obtain ⟨on, f, hf, inF⟩ := h
   obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.1 hf
-  exact ⟨(Reads.counted_of_least c (least (m, t) inF.2)).1, inF.2⟩
+  exact ⟨(Reads.counted_of_least c (least (m, t) inF.1.2)).1, inF.1.2⟩
 
 omit closed agrees in
 /-- All the returned facts that count `derives` what the reads decide. -/
@@ -810,17 +873,18 @@ theorem derives_returned (s : Subject)
   let H := uppers A s U
   let K := bound (A.only (returned A V)) s false U H
   have whole : ∀ m ∈ factReads A V, (A.rewrite m).isSome →
-      (A.only (returned A V)).facts m = A.facts m := by
-    intro m hm on
+      ∀ f, anyFact (A.only (returned A V)) false m f = anyFact A false m f := by
+    intro m hm on f
     cases hl : A.facts m with
-    | none => simp [Answers.only, hl]
+    | none => simp [anyFact, Answers.only, hl]
     | some l =>
-      simp only [Answers.only, hl, Option.map_some]
-      congr 1
-      refine List.filter_eq_self.2 fun u hu => List.contains_iff_mem.2 ?_
-      refine List.mem_eraseDups.2 (List.mem_flatMap.2 ⟨m, hm, ?_⟩)
+      simp only [anyFact, Answers.only, hl, Option.map_some, List.any_filter, Bool.false_or]
+      rw [Bool.eq_iff_iff]
+      simp only [List.any_eq_true, Bool.and_eq_true, Bool.not_eq_true']
+      refine exists_congr fun u => and_congr_right fun hu => and_iff_right_of_imp fun h => ?_
+      refine List.contains_iff_mem.2 (List.mem_eraseDups.2 (List.mem_flatMap.2 ⟨m, hm, ?_⟩))
       rw [ite_eq_left on, hl]
-      exact List.mem_map.2 ⟨u, hu, rfl⟩
+      exact List.mem_map.2 ⟨u, List.mem_filter.2 ⟨hu, by simpa using h.1⟩, rfl⟩
   have sub : ∀ x ∈ bound A s false U H, x ∈ K := by
     refine least_le (row_monotone H) K fun a ha step => (mem_bound a).2 ⟨ha, ?_⟩
     obtain ⟨m, f⟩ := a
@@ -828,8 +892,7 @@ theorem derives_returned (s : Subject)
     cases f with
     | this =>
       obtain ⟨_, hf, r, hr⟩ := table_this ha
-      have eq := whole m hf (by simp [rewrite_eq_some.2 hr])
-      simp only [row, anyFact, eq] at step ⊢
+      simp only [row, whole m hf (by simp [rewrite_eq_some.2 hr])] at step ⊢
       exact step
     | via t q =>
       simp only [row, Bool.and_eq_true] at step ⊢
@@ -840,8 +903,7 @@ theorem derives_returned (s : Subject)
         · simp [ha] at on
         · simp [ha] at on
         · exact ⟨r, rfl⟩
-      have eq := whole _ ((table_via ha).2 (by simp [rule])) (by simp [rewrite_eq_some.2 rule])
-      simp only [anyFact, eq]
+      rw [whole _ ((table_via ha).2 (by simp [rule])) (by simp [rewrite_eq_some.2 rule])]
       exact step
     | computed q => exact step
     | union a b => exact step
@@ -933,55 +995,160 @@ theorem search_spec (St : Store) (limit : Nat) (q : Question) (R : Nat) :
 bad data or was skipped. -/
 def made (St : Store) (V : List Subjectset) : Reads :=
   ⟨fun n => if n ∈ ruleReads St.answers V then St.answers.rule n else none,
-    fun n => if n ∈ factReads St.answers V then St.answers.reads.facts n else none⟩
+    fun n => if n ∈ factReads St.answers V then St.answers.reads.facts n else none,
+    St.answers.reads.unjudged⟩
 
 theorem made_agrees (St : Store) (V : List Subjectset) : Agrees (made St V) St.answers V :=
-  ⟨fun _ h => ite_eq_left h, fun _ h => ite_eq_left h⟩
+  ⟨fun _ h => ite_eq_left h, fun _ h => ite_eq_left h, fun _ _ => rfl⟩
 
 /-- `made`, with a skipped read counting as what it would have returned, `S`, as
 `Call.got` has it. -/
 def got (St : Store) (V : List Subjectset) (S : Snapshot) : Reads :=
   ⟨fun n => if n ∈ ruleReads St.answers V then St.answers.rule n else some (S.rule n),
     fun n => if n ∈ factReads St.answers V then St.answers.reads.facts n
-      else some (S.facts n)⟩
+      else some (S.facts n),
+    fun n s => if n ∈ factReads St.answers V then St.answers.reads.unjudged n s
+      else ∃ r ∈ refersTo n s, r ∈ ruleReads St.answers V ∧ St.answers.rule r = none⟩
 
 theorem got_agrees (St : Store) (V : List Subjectset) (S : Snapshot) :
     Agrees (got St V S) St.answers V :=
-  ⟨fun _ h => ite_eq_left h, fun _ h => ite_eq_left h⟩
+  ⟨fun _ h => ite_eq_left h, fun _ h => ite_eq_left h,
+    fun _ h => funext fun _ => ite_eq_left h⟩
+
+/-- A fact the store's answers say counts refers only to relations they say are
+live. -/
+theorem judged_live {St : Store} {n : Subjectset} {s : Subject} {l : List Subject}
+    (read : St.answers.facts n = some l) (mem : s ∈ l)
+    (judged : St.answers.unjudged n s = false) :
+    (∀ r ∈ refersTo n s, ∃ e, St.answers.rule r = some (some e)) ∧
+      ∀ m ∈ s.asSet.toList, m ∈ St.answers.named n := by
+  obtain ⟨stored, known, rfl⟩ := Option.map_eq_some_iff.1 read
+  obtain ⟨f, hf, is⟩ := List.mem_map.1 mem
+  have listed : (stored.filter (St.mayCount n)).any (·.1 == s) = true :=
+    List.any_eq_true.2 ⟨f, hf, by simpa using is⟩
+  have unjudged : St.answers.unjudged n s = !stored.any fun g => g.1 == s && St.counts n g := by
+    simp only [Store.answers, known, Option.getD_some, listed, Bool.true_and]
+  rw [unjudged] at judged
+  simp only [Bool.not_eq_false', List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at judged
+  obtain ⟨g, hg, is, counts⟩ := judged
+  refine ⟨fun r refers => ?_, fun m subject => ?_⟩
+  · have := List.all_eq_true.1 counts r (is ▸ refers)
+    simp only [Store.passes, beq_iff_eq, Option.map_eq_some_iff] at this
+    obtain ⟨a, read, passed⟩ := this
+    cases a with
+    | none => cases passed
+    | some x => exact ⟨x.1, by simp [Store.answers, read]⟩
+  · simp only [Store.answers, known, Option.getD_some]
+    exact List.mem_filterMap.2 ⟨g, hg, is ▸ Option.mem_toList.1 subject⟩
+
+/-- A subjectset's own relation and its subject's, one with no rule being one of
+them. -/
+theorem refers_unknown {α : Type} {rule : Subjectset → Option α} {n : Subjectset} {s : Subject}
+    (unknown : rule n = none ∨ ∃ m, s = .set m ∧ rule m = none) :
+    ∃ r ∈ refersTo n s, rule r = none := by
+  rcases unknown with h | ⟨m, rfl, h⟩
+  · exact ⟨n, List.mem_cons_self, h⟩
+  · exact ⟨m, List.mem_cons_of_mem _ (List.mem_singleton_self _), h⟩
+
+theorem made_judged (St : Store) (V : List Subjectset) : (made St V).Judged := by
+  intro n f s h mem unknown
+  obtain ⟨r, refers, none_⟩ := refers_unknown unknown
+  simp only [made] at h
+  split at h
+  next read =>
+    obtain ⟨l, known, rfl⟩ := Option.map_eq_some_iff.1 h
+    refine Classical.not_not.1 fun judged => ?_
+    have live := judged_live known mem (Bool.eq_false_iff.2 judged)
+    obtain ⟨e, is⟩ := live.1 r refers
+    have : r ∈ ruleReads St.answers V := by
+      rcases List.mem_cons.1 refers with rfl | refers
+      · exact rule_read read
+      · exact List.mem_append_right _ (List.mem_flatMap.2
+          ⟨n, read, live.2 r refers⟩)
+    simp only [made, ite_eq_left this, is] at none_
+    cases none_
+  next => cases h
+
+theorem got_judged (St : Store) (V : List Subjectset) (S : Snapshot) : (got St V S).Judged := by
+  intro n f s h mem unknown
+  by_cases read : n ∈ factReads St.answers V
+  · have same : (got St V S).unjudged n s = (made St V).unjudged n s :=
+      congrFun ((got_agrees St V S).unjudged n read) s
+    rw [same]
+    refine made_judged St V n f s ?_ mem ?_
+    · simpa only [got, made, ite_eq_left read] using h
+    · have rules : ∀ r, (got St V S).rule r = none → (made St V).rule r = none := by
+        intro r none_
+        simp only [got, made] at none_ ⊢
+        split at none_
+        next k => rwa [ite_eq_left k]
+        next => cases none_
+      exact unknown.imp (rules _) fun ⟨m, set, k⟩ => ⟨m, set, rules m k⟩
+  · obtain ⟨r, refers, none_⟩ := refers_unknown unknown
+    simp only [got, ite_eq_right read]
+    refine ⟨r, refers, ?_⟩
+    simp only [got] at none_
+    split at none_
+    next k => exact ⟨k, none_⟩
+    next => cases none_
 
 section
 variable {St : Store} {V : List Subjectset} {S : Snapshot}
 
 theorem completes_got (c : S.Completes (made St V)) : S.Completes (got St V S) := by
-  constructor
-  · intro n r h
-    simp only [got] at h
+  refine ⟨fun n r h => ?_, fun n f h s => ?_, fun n m counted none_ => ?_⟩
+  · simp only [got] at h
     split at h
     next read => exact c.rule n r (by simp only [made, ite_eq_left read, h])
     next => exact Option.some.inj h
-  · intro n f h
-    simp only [got] at h
+  · simp only [got] at h
     split at h
-    next read => exact c.facts n f (by simp only [made, ite_eq_left read, h])
-    next => exact Option.some.inj h
-
-theorem completes_made (c : S.Completes (got St V S)) : S.Completes (made St V) := by
-  constructor
-  · intro n r h
+    next read =>
+      have := c.facts n f (by simp only [made, ite_eq_left read, h]) s
+      exact ⟨this.1, fun k judged => this.2 k fun u => judged (by simpa only [got, ite_eq_left read])⟩
+    next => cases h; exact ⟨id, fun k _ => k⟩
+  · obtain ⟨f, h, mem, judged⟩ := c.live n m counted none_
     simp only [made] at h
     split at h
-    next read => exact c.rule n r (by simp only [got, ite_eq_left read, h])
-    next => cases h
-  · intro n f h
-    simp only [made] at h
-    split at h
-    next read => exact c.facts n f (by simp only [got, ite_eq_left read, h])
+    next read =>
+      exact ⟨f, by simp only [got, ite_eq_left read, h], mem,
+        fun u => judged (by simp only [got, ite_eq_left read] at u; exact u)⟩
     next => cases h
 
+/-- What the store's answers give, short of the reads not made. -/
 theorem completes_of_reads (c : S.Completes St.answers.reads) (V : List Subjectset) :
     S.Completes (made St V) := by
-  constructor <;> intro n x h <;> simp only [made] at h <;> split at h <;>
-    first | exact c.rule n x h | exact c.facts n x h | cases h
+  refine ⟨fun n r h => ?_, fun n f h s => ?_, fun n m counted none_ => ?_⟩
+  · simp only [made] at h
+    split at h
+    · exact c.rule n r h
+    · cases h
+  · simp only [made] at h
+    split at h
+    · exact c.facts n f h s
+    · cases h
+  · obtain ⟨f, h, mem, judged⟩ := c.live n m counted none_
+    obtain ⟨l, read, rfl⟩ := Option.map_eq_some_iff.1 h
+    obtain ⟨e, live⟩ := (judged_live read mem (Bool.eq_false_iff.2 judged)).1 m
+      (List.mem_cons_of_mem _ (List.mem_singleton_self _))
+    cases none_.symm.trans (c.rule m _ live)
+
+/-- No completion of the reads made has a counted fact that refers to a relation
+with no rule in it. -/
+theorem completion_has_no_orphan (c : S.Completes (made St V)) {n m : Subjectset}
+    (counted : S.Counted n (.set m)) : (S.rule m).isSome := by
+  refine Option.isSome_iff_ne_none.2 fun none_ => ?_
+  obtain ⟨f, h, mem, judged⟩ := c.live n m counted none_
+  simp only [made] at h
+  split at h
+  next read =>
+    obtain ⟨l, known, rfl⟩ := Option.map_eq_some_iff.1 h
+    have judged := judged_live known mem (Bool.eq_false_iff.2 judged)
+    obtain ⟨e, live⟩ := judged.1 m (List.mem_cons_of_mem _ (List.mem_singleton_self _))
+    have : m ∈ ruleReads St.answers V :=
+      List.mem_append_right _ (List.mem_flatMap.2 ⟨n, read, judged.2 m (List.mem_singleton_self _)⟩)
+    cases none_.symm.trans (c.rule m (some e) (by simp only [made, ite_eq_left this, live]))
+  next => cases h
 
 theorem got_of_all_known (failed : anyFailed St V = false) (bad : anyBad St V = false)
     (c : S.Completes (made St V)) : got St V S = .of S := by
@@ -992,23 +1159,55 @@ theorem got_of_all_known (failed : anyFailed St V = false) (bad : anyBad St V = 
     | ok v => exact ⟨v, rfl⟩
     | failed => exact (f rfl).elim
     | bad => exact (b rfl).elim
+  have judged : ∀ n ∈ factReads St.answers V, ∀ s, St.answers.unjudged n s = false := by
+    intro n read s
+    have all : ∀ f ∈ (St.facts n).known.getD [], St.mayCount n f = true →
+        St.counts n f = true := by
+      intro f hf may
+      refine List.all_eq_true.2 fun r hr => ?_
+      have rule : r ∈ ruleReads St.answers V := by
+        rcases List.mem_cons.1 hr with rfl | hr
+        · exact rule_read read
+        refine List.mem_append_right _ (List.mem_flatMap.2 ⟨n, read, ?_⟩)
+        exact List.mem_filterMap.2 ⟨f, hf, Option.mem_toList.1 hr⟩
+      obtain ⟨a, h⟩ := known _ (failed.1 r rule) (bad.1 r rule)
+      have := List.all_eq_true.1 may r hr
+      simp only [Store.passes, h, Option.map_some] at this ⊢
+      revert this
+      cases a.any fun x => decide (x.2 ≤ f.2) <;> simp
+    refine Bool.eq_false_iff.2 fun h => ?_
+    simp only [Store.answers, Bool.and_eq_true, List.any_eq_true, Bool.not_eq_true',
+      List.any_eq_false, List.mem_filter] at h
+    obtain ⟨⟨f, ⟨hf, may⟩, is⟩, none_⟩ := h
+    exact none_ f hf ⟨is, all f hf may⟩
   unfold got Reads.of
   congr 1
   · funext n
     split
     next read =>
       obtain ⟨v, h⟩ := known _ (failed.1 n read) (bad.1 n read)
-      have : St.answers.rule n = some v := h
-      rw [this, c.rule n v (by simp only [made, ite_eq_left read, this])]
+      have : St.answers.rule n = some (v.map Prod.fst) := by simp [Store.answers, h]
+      rw [this, c.rule n (v.map Prod.fst) (by simp only [made, ite_eq_left read, this])]
     next => rfl
   · funext n
     split
     next read =>
       obtain ⟨v, h⟩ := known _ (failed.2 n read) (bad.2 n read)
-      have : St.answers.reads.facts n = some fun s => s ∈ v := by
-        simp [Answers.reads, Store.answers, h]
-      rw [this, c.facts n (fun s => s ∈ v) (by simp only [made, ite_eq_left read, this])]
+      obtain ⟨l, facts⟩ : ∃ l, St.answers.facts n = some l :=
+        Option.isSome_iff_exists.1 (by simp [Store.answers, h])
+      have : St.answers.reads.facts n = some fun s => s ∈ l := by simp [Answers.reads, facts]
+      rw [this, c.facts_eq (n := n) (f := fun s => s ∈ l)
+        (by simp only [made, ite_eq_left read, this])
+        fun s => by simp [made, Answers.reads, judged n read s]]
     next => rfl
+  · funext n s
+    refine propext ⟨fun u => ?_, False.elim⟩
+    split at u
+    next read => simp [Answers.reads, judged n read s] at u
+    next =>
+      obtain ⟨r, _, read, none_⟩ := u
+      obtain ⟨v, h⟩ := known _ (failed.1 r read) (bad.1 r read)
+      simp [Store.answers, h] at none_
 
 end
 
@@ -1145,6 +1344,7 @@ def call (St : Store) (limit : Nat) (q : Question) (R : Nat) (recorded : Bool) (
   reads := S
   got := got St (evaluate St limit q R).followed S
   completes := completes_got completes
+  judged := got_judged _ _ _
   failedRead := anyFailed St (evaluate St limit q R).followed = true
   badData := anyBad St (evaluate St limit q R).followed = true
   unknown failed bad :=
@@ -1262,13 +1462,15 @@ theorem contradictory_of_error {St : Store} {limit : Nat} {q : Question} {R : Na
     accepts limited
   rcases answered with a | a <;> cases a.symm.trans error
 
-/-- G7: at most `limit` subjectsets are followed, none twice, and each costs at
-most a read of its rule and one of its facts, and as many again for each `(t, q)`
-in its rule. -/
+/-- G7: at most `limit` subjectsets are followed, none twice. Following each
+costs at most a read of its rule and one of its facts, and as many again for each
+`(t, q)` in its rule. Judging adds at most a read of a rule for each subjectset in
+the facts read. -/
 theorem reads_bounded (St : Store) (limit : Nat) (q : Question) (R : Nat) (k : Nat)
     (vias : ∀ n ∈ (evaluate St limit q R).followed, (sources St.answers [n]).length ≤ k) :
     let V := (evaluate St limit q R).followed
-    V.Nodup ∧ V.length ≤ limit ∧ (ruleReads St.answers V).length ≤ limit * (k + 1) ∧
+    V.Nodup ∧ V.length ≤ limit ∧
+      (ruleReads St.answers V).length ≤ limit * (k + 1) + (judgeReads St.answers V).length ∧
       (factReads St.answers V).length ≤ limit * (k + 1) := by
   have spec := search_spec St limit q R
   simp only at spec
@@ -1297,6 +1499,12 @@ theorem reads_bounded (St : Store) (limit : Nat) (q : Question) (R : Nat) (k : N
     simp only [factReads, List.length_append]
     omega
 
+/-- Judging reads no more rules under a subjectset than facts were read there. -/
+theorem named_le (St : Store) {n : Subjectset} {l : List (Subject × Nat)}
+    (read : St.facts n = .ok l) : (St.answers.named n).length ≤ l.length := by
+  simp only [Store.answers, read, Read.known, Option.getD_some]
+  exact List.length_filterMap_le _ _
+
 /-- The limit is passed only if every closed set of subjectsets is larger. -/
 theorem limited_only_when_passed (St : Store) (limit : Nat) (q : Question) (R : Nat)
     (h : (evaluate St limit q R).limited = true) (W : List Subjectset)
@@ -1308,7 +1516,9 @@ theorem limited_only_when_passed (St : Store) (limit : Nat) (q : Question) (R : 
 /-- With finitely many facts and relations, a limit of the number of subjectsets
 `Finite.lean` lists as reachable is never passed. -/
 theorem limit_never_passed (St : Store) (S : Snapshot) (L : S.Listing)
-    (completes : S.Completes St.answers.reads) (q : Question) (R : Nat) (limit : Nat)
+    (rules : ∀ n r, St.answers.rule n = some r → S.rule n = r)
+    (stored : ∀ n l, St.answers.facts n = some l → ∀ u ∈ l, S.facts n u)
+    (q : Question) (R : Nat) (limit : Nat)
     (enough : (L.reachable q.set).length ≤ limit) :
     (evaluate St limit q R).limited = false := by
   have step : ∀ m, m ∈ L.reachable q.set ∧ m.object ∈ q.set.object :: L.named →
@@ -1317,12 +1527,10 @@ theorem limit_never_passed (St : Store) (S : Snapshot) (L : S.Listing)
     rintro m ⟨_, object⟩ x hx
     simp only [children, List.mem_flatMap, Option.mem_toList] at hx
     obtain ⟨r, hr, e, he, lead⟩ := hx
-    have rule : S.rule m = some r := completes.rule _ _ (rewrite_eq_some.1 hr)
+    have rule : S.rule m = some r := rules _ _ (rewrite_eq_some.1 hr)
     have facts : ∀ n l, St.answers.facts n = some l → ∀ u ∈ l, (n, u) ∈ L.facts := by
       intro n l hl u hu
-      refine L.mem_facts n u ?_
-      rw [completes.facts n (fun s => s ∈ l) (by simp [Answers.reads, hl])]
-      exact hu
+      exact L.mem_facts n u (stored n l hl u hu)
     have dep : x ∈ L.dependencies m e ∧ x.object ∈ m.object :: L.named := by
       cases e with
       | this =>
@@ -1390,13 +1598,15 @@ theorem limit_never_passed (St : Store) (S : Snapshot) (L : S.Listing)
 structure Same (A B : Answers) (V : List Subjectset) : Prop where
   rule : ∀ m ∈ ruleReads A V, B.rule m = A.rule m
   facts : ∀ m ∈ factReads A V, B.facts m = A.facts m
+  unjudged : ∀ m ∈ factReads A V, B.unjudged m = A.unjudged m
+  named : ∀ m ∈ factReads A V, B.named m = A.named m
 
 section
 variable {A B : Answers} {V : List Subjectset}
 
 theorem Same.rewrite (same : Same A B V) {m : Subjectset} (hm : m ∈ V) :
     B.rewrite m = A.rewrite m :=
-  congrArg Option.join (same.rule m (List.mem_append_left _ hm))
+  congrArg Option.join (same.rule m (followed_read hm))
 
 theorem Same.children (same : Same A B V) {m : Subjectset} (hm : m ∈ V) :
     children B m = children A m := by
@@ -1420,14 +1630,18 @@ theorem Same.children (same : Same A B V) {m : Subjectset} (hm : m ∈ V) :
 theorem Same.sources (same : Same A B V) : sources B V = sources A V :=
   congrArg List.flatten (List.map_congr_left fun m hm => by rw [same.rewrite hm])
 
-theorem Same.ruleReads (same : Same A B V) : ruleReads B V = ruleReads A V := by
-  simp only [Evaluator.ruleReads, same.sources]
-
 theorem Same.factReads (same : Same A B V) : factReads B V = factReads A V := by
   simp only [Evaluator.factReads, same.sources]
   congr 1
   · exact List.filter_congr fun m hm => by rw [same.rewrite hm]
-  · exact List.filter_congr fun m hm => by rw [same.rule m (List.mem_append_right _ hm)]
+  · exact List.filter_congr fun m hm => by rw [same.rule m (source_read hm)]
+
+theorem Same.ruleReads (same : Same A B V) : ruleReads B V = ruleReads A V := by
+  have judge : judgeReads B V = judgeReads A V := by
+    unfold judgeReads
+    rw [same.factReads]
+    exact congrArg List.flatten (List.map_congr_left same.named)
+  simp only [Evaluator.ruleReads, same.sources, judge]
 
 theorem Same.table (same : Same A B V) : table B V = table A V :=
   congrArg List.flatten (List.map_congr_left fun m hm => by rw [same.rewrite hm])
@@ -1437,18 +1651,24 @@ theorem Same.returned (same : Same A B V) : returned B V = returned A V := by
   refine congrArg (fun l : List FactList => l.flatten.eraseDups)
     (List.map_congr_left fun m hm => ?_)
   have rewrite : B.rewrite m = A.rewrite m := congrArg Option.join (same.rule m (rule_read hm))
-  rw [rewrite, same.facts m hm]
+  rw [rewrite, same.facts m hm, same.unjudged m hm]
 
 theorem Same.of_cons {m : Subjectset} (same : Same A B (m :: V)) : Same A B V := by
-  constructor <;> intro x hx
-  · refine same.rule x ?_
-    simp only [Evaluator.ruleReads, Evaluator.sources, List.flatMap_cons, List.mem_append,
-      List.mem_cons] at hx ⊢
-    grind
-  · refine same.facts x ?_
-    simp only [Evaluator.factReads, Evaluator.sources, List.flatMap_cons, List.mem_append,
-      List.mem_filter, List.mem_cons] at hx ⊢
-    grind
+  have source : ∀ x ∈ Evaluator.sources A V, x ∈ Evaluator.sources A (m :: V) := by
+    intro x hx
+    simp only [Evaluator.sources, List.flatMap_cons, List.mem_append]
+    exact .inr hx
+  have read : ∀ x ∈ Evaluator.factReads A V, x ∈ Evaluator.factReads A (m :: V) := by
+    intro x hx
+    simp only [Evaluator.factReads, List.mem_append, List.mem_filter] at hx ⊢
+    exact hx.imp (fun h => ⟨List.mem_cons_of_mem _ h.1, h.2⟩) fun h => ⟨source x h.1, h.2⟩
+  refine ⟨fun x hx => same.rule x ?_, fun x hx => same.facts x (read x hx),
+    fun x hx => same.unjudged x (read x hx), fun x hx => same.named x (read x hx)⟩
+  simp only [Evaluator.ruleReads, Evaluator.judgeReads, List.mem_append, List.mem_flatMap] at hx ⊢
+  rcases hx with (h | h) | ⟨y, hy, named⟩
+  · exact .inl (.inl (List.mem_cons_of_mem _ h))
+  · exact .inl (.inr (source x h))
+  · exact .inr ⟨y, read y hy, named⟩
 
 theorem Same.next (same : Same A B V) (n : Subjectset) : next B n V = next A n V := by
   unfold Evaluator.next needed
@@ -1480,8 +1700,49 @@ theorem only_reads_made (St Tt : Store) (limit : Nat) (q : Question) (R : Nat)
     (facts : ∀ n ∈ factReads St.answers (evaluate St limit q R).followed,
       Tt.facts n = St.facts n) :
     evaluate Tt limit q R = evaluate St limit q R := by
-  have same : Same St.answers Tt.answers (evaluate St limit q R).followed :=
-    ⟨fun n h => congrArg Read.known (rule n h), fun n h => congrArg Read.known (facts n h)⟩
+  have same : Same St.answers Tt.answers (evaluate St limit q R).followed := by
+    have rules : ∀ n ∈ ruleReads St.answers (evaluate St limit q R).followed,
+        ∀ w, Tt.passes w n = St.passes w n := by
+      intro n h w
+      simp only [Store.passes, rule n h]
+    have judged : ∀ n ∈ factReads St.answers (evaluate St limit q R).followed,
+        ∀ f ∈ (St.facts n).known.getD [],
+          Tt.counts n f = St.counts n f ∧ Tt.mayCount n f = St.mayCount n f := by
+      intro n h f hf
+      have each : ∀ r ∈ refersTo n f.1, Tt.passes f.2 r = St.passes f.2 r := by
+        intro r hr
+        refine rules r ?_ _
+        rcases List.mem_cons.1 hr with rfl | hr
+        · exact rule_read h
+        · exact List.mem_append_right _ (List.mem_flatMap.2
+            ⟨n, h, List.mem_filterMap.2 ⟨f, hf, Option.mem_toList.1 hr⟩⟩)
+      have every : ∀ test : Option Bool → Bool,
+          ((refersTo n f.1).all fun r => test (Tt.passes f.2 r)) =
+            (refersTo n f.1).all fun r => test (St.passes f.2 r) := by
+        intro test
+        rw [Bool.eq_iff_iff]
+        simp only [List.all_eq_true]
+        exact forall_congr' fun r => forall_congr' fun hr => by rw [each r hr]
+      exact ⟨every (· == some true), every (· != some false)⟩
+    have may : ∀ n ∈ factReads St.answers (evaluate St limit q R).followed,
+        ((St.facts n).known.getD []).filter (Tt.mayCount n) =
+          ((St.facts n).known.getD []).filter (St.mayCount n) :=
+      fun n h => List.filter_congr fun f hf => (judged n h f hf).2
+    refine ⟨fun n h => ?_, fun n h => ?_, fun n h => ?_, fun n h => ?_⟩
+    · simp only [Store.answers, rule n h]
+    · have eq := may n h
+      simp only [Store.answers, facts n h]
+      cases known : (St.facts n).known with
+      | none => rfl
+      | some l => simp only [known, Option.getD_some] at eq; simp only [Option.map_some, eq]
+    · funext s
+      have counted : (((St.facts n).known.getD []).any fun f => f.1 == s && Tt.counts n f) =
+          ((St.facts n).known.getD []).any fun f => f.1 == s && St.counts n f := by
+        rw [Bool.eq_iff_iff]
+        simp only [List.any_eq_true]
+        exact exists_congr fun f => and_congr_right fun hf => by rw [(judged n h f hf).1]
+      simp only [Store.answers, facts n h, may n h, counted]
+    · simp only [Store.answers, facts n h]
   have closes := (search_spec St limit q R).2.2.1
   rw [(followed_eq St limit q R).1] at rule facts same
   have searched : search Tt limit q R = search St limit q R := by
@@ -1508,10 +1769,12 @@ theorem only_reads_made (St Tt : Store) (limit : Nat) (q : Question) (R : Nat)
   generalize (search St limit q R).1 = V at same closed
   have closed' : Closed Tt.answers q.set V :=
     ⟨closed.root, fun m hm => same.children hm ▸ closed.children m hm⟩
-  have agrees : Agrees St.answers.reads St.answers V := ⟨fun _ _ => rfl, fun _ _ => rfl⟩
+  have agrees : Agrees St.answers.reads St.answers V :=
+    ⟨fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
   have agrees' : Agrees St.answers.reads Tt.answers V :=
     ⟨fun m hm => (same.rule m (same.ruleReads ▸ hm)).symm, fun m hm => by
-      simp only [Answers.reads, same.facts m (same.factReads ▸ hm)]⟩
+      simp only [Answers.reads, same.facts m (same.factReads ▸ hm)], fun m hm => by
+      simp only [Answers.reads, same.unjudged m (same.factReads ▸ hm)]⟩
   have decided := decided_iff closed agrees q.subject
   have decided' := decided_iff closed' agrees' q.subject
   have isIn := Bool.eq_iff_iff.2 (decided'.1.trans decided.1.symm)

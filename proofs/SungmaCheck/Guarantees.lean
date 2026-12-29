@@ -46,6 +46,7 @@ structure Call where
   unknown when its read failed or returned bad data. -/
   got : Reads
   completes : reads.Completes got
+  judged : got.Judged
   /-- A read failed, the one for the latest revision included. -/
   failedRead : Prop
   badData : Prop

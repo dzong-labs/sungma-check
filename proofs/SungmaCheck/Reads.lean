@@ -4,24 +4,37 @@ import SungmaCheck.Closure
 # Failed reads
 
 The bounds of `docs/check-assume-guarantee.md` when some reads fail or return bad
-data.
+data. An answer can be unknown whole, or fact by fact, when a fact was read and a
+relation it refers to wasn't.
 -/
 
 namespace SungmaCheck
 
 /-- What a check's reads gave at one revision. `none` is an answer left unknown,
-by a read that failed or returned bad data. -/
+by a read that failed or returned bad data. `facts` are those read and not known
+to be orphaned, and `unjudged` those of them not known to count. -/
 structure Reads where
   rule : Subjectset → Option (Option Rewrite)
   facts : Subjectset → Option (Subject → Prop)
+  unjudged : Subjectset → Subject → Prop := fun _ _ => False
 
 /-- The reads that gave all of `S`. -/
-def Reads.of (S : Snapshot) : Reads := ⟨fun n => some (S.rule n), fun n => some (S.facts n)⟩
+def Reads.of (S : Snapshot) : Reads :=
+  { rule := fun n => some (S.rule n), facts := fun n => some (S.facts n) }
 
-/-- `S` agrees with every answer that is known. -/
+/-- `S` agrees with every answer that is known, and supposes no orphaned fact:
+a counted subjectset whose relation has no rule is one the reads say counts. -/
 structure Snapshot.Completes (S : Snapshot) (P : Reads) : Prop where
   rule : ∀ n r, P.rule n = some r → S.rule n = r
-  facts : ∀ n f, P.facts n = some f → S.facts n = f
+  facts : ∀ n f, P.facts n = some f → ∀ s, (S.facts n s → f s) ∧ (f s → ¬ P.unjudged n s → S.facts n s)
+  live : ∀ n m, S.Counted n (.set m) → S.rule m = none →
+    ∃ f, P.facts n = some f ∧ f (.set m) ∧ ¬ P.unjudged n (.set m)
+
+/-- An answer with nothing left to judge is what `S` holds. -/
+theorem Snapshot.Completes.facts_eq {S : Snapshot} {P : Reads} (c : S.Completes P)
+    {n : Subjectset} {f : Subject → Prop} (h : P.facts n = some f) (judged : ∀ s, ¬ P.unjudged n s) :
+    S.facts n = f :=
+  funext fun s => propext ⟨(c.facts n f h s).1, fun k => (c.facts n f h s).2 k (judged s)⟩
 
 /-- `Holds` carries over to a snapshot with more rules and counted facts, and to a
 smaller guess. -/
@@ -69,10 +82,18 @@ inductive HighHolds (X : Guess) : Subjectset → Rewrite → Subject → Prop wh
   | inter {n a b s} : HighHolds X n a s → HighHolds X n b s → HighHolds X n (.inter a b) s
   | excl {n a b s} : HighHolds X n a s → ¬ X n b s → HighHolds X n (.excl a b) s
 
-/-- The completion that puts nobody behind an unknown answer. -/
-def least : Snapshot := ⟨fun n => (P.rule n).join, fun n s => ∃ f, P.facts n = some f ∧ f s⟩
+/-- A fact that refers to a relation whose rule is unknown is unjudged. -/
+def Judged : Prop :=
+  ∀ n f s, P.facts n = some f → f s →
+    (P.rule n = none ∨ ∃ m, s = .set m ∧ P.rule m = none) → P.unjudged n s
 
-/-- A read gave the fact. A skipped read counts as giving what it would have. -/
+/-- The completion that puts nobody behind an unknown answer or an unjudged
+fact. -/
+def least : Snapshot :=
+  ⟨fun n => (P.rule n).join, fun n s => ∃ f, P.facts n = some f ∧ f s ∧ ¬ P.unjudged n s⟩
+
+/-- A read gave the fact, and it is known to count if its subjectset is live. A
+skipped read counts as giving what it would have. -/
 def Returned (n : Subjectset) (s : Subject) : Prop := P.least.facts n s
 
 def low (X : Guess) : Guess := P.least.gamma X
@@ -88,7 +109,8 @@ theorem low_antitone {X Y : Guess} (le : X ≤ Y) : P.low Y ≤ P.low X :=
   P.least.gamma_antitone le
 
 theorem least_completes : P.least.Completes P :=
-  ⟨fun _ _ h => by simp [least, h], fun _ _ h => by funext s; simp [least, h]⟩
+  ⟨fun _ _ h => by simp [least, h], fun _ _ h _ => by simp +contextual [least, h],
+    fun _ _ h _ => h.2⟩
 
 theorem high_antitone {X Y : Guess} (le : X ≤ Y) : P.high Y ≤ P.high X := by
   intro n e s h
@@ -149,7 +171,7 @@ theorem counted_of_least (c : S.Completes P) {n : Subjectset} {s : Subject}
     (h : P.least.Counted n s) : S.Counted n s := by
   obtain ⟨hr, f, hf, h⟩ := h
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.1 hr
-  exact ⟨by rw [rule_of_least c he]; rfl, by rw [c.facts _ _ hf]; exact h⟩
+  exact ⟨by rw [rule_of_least c he]; rfl, (c.facts _ _ hf _).2 h.1 h.2⟩
 
 theorem low_le_gamma (c : S.Completes P) {X Y : Guess} (le : Y ≤ X) : P.low X ≤ S.gamma Y :=
   fun _ _ _ h =>
@@ -158,7 +180,7 @@ theorem low_le_gamma (c : S.Completes P) {X Y : Guess} (le : Y ≤ X) : P.low X 
 theorem gamma_le_high (c : S.Completes P) {X Y : Guess} (le : X ≤ Y) : S.gamma Y ≤ P.high X := by
   have counted : ∀ n s, S.Counted n s → P.Maybe n s := by
     intro n s h
-    refine ⟨fun hr => ?_, fun f hf => c.facts _ _ hf ▸ h.2⟩
+    refine ⟨fun hr => ?_, fun f hf => (c.facts _ _ hf _).1 h.2⟩
     have := h.1
     rw [c.rule _ _ hr] at this
     cases this
@@ -232,7 +254,8 @@ namespace Snapshot
 variable (S : Snapshot)
 
 theorem completes_of : S.Completes (.of S) :=
-  ⟨fun _ _ h => Option.some.inj h, fun _ _ h => Option.some.inj h⟩
+  ⟨fun _ _ h => Option.some.inj h, fun _ _ h _ => by cases h; exact ⟨id, fun k _ => k⟩,
+    fun _ _ h _ => ⟨_, rfl, h.2, id⟩⟩
 
 theorem low_of (X : Guess) : (Reads.of S).low X = S.gamma X := by
   have : (Reads.of S).least = S := by
