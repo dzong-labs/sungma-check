@@ -60,12 +60,11 @@ def admit (m : Moment) (r : Check) (R : Nat) (recorded : Bool) : Except Why Chec
   match filterCheck reader m r R with
   | .error why => .error why
   | .ok c =>
-    let found := evaluate (m.filter.store R) limit c.question R
-    match handedBack recorded found.result with
+    match handedBack recorded (atRevision limit m.filter c R).result with
     | .member _ => .ok c
     | .notMember _ => .error .notReader
     | .error _ => .error (if recorded then
-        .unsettled (reasons m.filter.names (m.filter.store R) c.question R found) else .unrecorded)
+        .unsettled (reasonsAt limit m.filter c R) else .unrecorded)
 
 /-- What the question's check finds, or `none` for a refusal. With nothing to
 read at, the caller gets that error, and neither question is evaluated. -/
@@ -215,25 +214,26 @@ variable {reader : Question → Nat → Subjectset} {limit process : Nat} {m : M
 theorem let_through (h : admit reader limit m r R recorded = .ok c) :
     ∃ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) ∧
       filterCheck reader m r R = .ok c ∧ c = asksReader reader r p ∧
-      (evaluate (m.filter.store R) limit c.question R).result = .member R ∧ recorded = true := by
+      (evaluate (m.filter.store R) limit c.question R).result = .member R ∧ recorded = true ∧
+      ∃ N, m.filter.names = .ok N ∧ N.cover c.question = true := by
   unfold admit at h
   split at h
   next => cases h
   next c' made_ =>
-    dsimp only at h
     split at h
     next T member =>
       cases h
       cases recorded with
       | false => cases member
       | true =>
-        have := (says (m.filter.store R) limit _ R _ (made_agrees _ _)).member T member
+        obtain ⟨N, read, covered, evaluated⟩ := member_was_evaluated member
+        have := (says (m.filter.store R) limit _ R _ (made_agrees _ _)).member T evaluated
         have made' := made_
         unfold filterCheck at made'
         split at made'
         next x p live =>
           cases made'
-          exact ⟨x, p, live, made_, rfl, this.1 ▸ member, rfl⟩
+          exact ⟨x, p, live, made_, rfl, this.1 ▸ evaluated, rfl, N, read, covered⟩
         next => cases made'
         next => cases made'
         next => cases made'
@@ -252,16 +252,37 @@ theorem served_is_the_librarys (h : serve reader limit m r recorded = some out) 
     next => cases h
   next => exact (Option.some.inj h).symm
 
-/-- G12: the question is evaluated only for a reader, at the same revision. -/
+/-- G12: the question reaches its check only for a reader, at the same revision,
+and is evaluated when the lookup succeeds and each of its names has a record. -/
 theorem serve_at (at_ : chosen m r = .read R)
     (h : serve reader limit m r recorded = some out) :
     ∃ c, admit reader limit m r R recorded = .ok c ∧
-      out = evaluate (m.question.store R) limit r.question R := by
+      out = atRevision limit m.question r R ∧
+      ∀ N, m.question.names = .ok N → N.cover r.question = true →
+        out = evaluate (m.question.store R) limit r.question R := by
   have is := (served_is_the_librarys h).trans (evaluation_at ((chosen_question m r).trans at_))
   simp only [serve, at_] at h
   split at h
-  next c through => exact ⟨c, through, is⟩
+  next c through =>
+    exact ⟨c, through, is, fun N read covered => is.trans (looked_up read covered).1⟩
   next => cases h
+
+/-- G12: a filter whose lookup fails lets nobody through. -/
+theorem failed_lookup_refuses (at_ : chosen m r = .read R)
+    (failed : ∀ N, m.filter.names ≠ .ok N) : serve reader limit m r recorded = none :=
+  Option.eq_none_iff_forall_ne_some.2 fun _ h =>
+    let ⟨_, through, _⟩ := serve_at at_ h
+    let ⟨_, _, _, _, _, _, _, N, read, _⟩ := let_through through
+    failed N read
+
+/-- G12: a filter whose question holds a name with no record lets nobody through. -/
+theorem unrecorded_name_refuses (at_ : chosen m r = .read R)
+    (unrecorded : ∀ c N, filterCheck reader m r R = .ok c → m.filter.names = .ok N →
+      N.cover c.question = false) : serve reader limit m r recorded = none :=
+  Option.eq_none_iff_forall_ne_some.2 fun _ h =>
+    let ⟨c, through, _⟩ := serve_at at_ h
+    let ⟨_, _, _, asked, _, _, _, N, read, covered⟩ := let_through through
+    Bool.false_ne_true ((unrecorded c N asked read).symm.trans covered)
 
 /-- G4, G14: with nothing to read at, the error is given before anything is
 evaluated, and says not to retry only of a latest that read as bad data. -/
@@ -294,13 +315,15 @@ theorem let_through_is_a_reader (at_ : chosen m r = .read R)
     (completes : S.Completes (m.filter.store R).answers.reads) :
     ∃ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) ∧
       S.In (reader r.question p) r.caller := by
-  obtain ⟨x, p, live, _, rfl, member, _⟩ := let_through through
+  obtain ⟨x, p, live, _, rfl, member, _, N, read, covered⟩ := let_through through
   have asked : Library.chosen m.filter (asksReader reader r p) = .read R := at_
-  exact ⟨x, p, live, (verdict_holds (limit := limit) asked completes).1 R
-    ((congrArg Outcome.result (evaluation_at asked)).trans member)⟩
+  exact ⟨x, p, live, member_holds (limit := limit) asked completes
+    ((congrArg Outcome.result ((evaluation_at asked).trans (looked_up read covered).1)).trans
+      member)⟩
 
 /-- G12: the caller is a reader and the verdict holds in one snapshot, any that
-agrees with what the two checks' reads at `R` give. A1 makes the view at `R` one. -/
+agrees with what the two checks' reads at `R` give. A1 makes the view at `R` one. A
+not member from the lookup alone rests on A1's names. -/
 theorem one_snapshot (at_ : chosen m r = .read R)
     (h : serve reader limit m r recorded = some out)
     (c₁ : S.Completes (m.filter.store R).answers.reads)
@@ -308,7 +331,9 @@ theorem one_snapshot (at_ : chosen m r = .read R)
     (∃ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) ∧
         S.In (reader r.question p) r.caller) ∧
       (∀ T, out.result = .member T → S.In r.question.set r.question.subject) ∧
-      (∀ T, out.result = .notMember T → S.Out r.question.set r.question.subject) := by
+      (∀ T, out.result = .notMember T →
+        (∀ N, m.question.names = .ok N → N.cover r.question = false → N.Records S) →
+        S.Out r.question.set r.question.subject) := by
   obtain ⟨_, through, _⟩ := serve_at at_ h
   obtain rfl := served_is_the_librarys h
   exact ⟨let_through_is_a_reader at_ through c₁,
@@ -370,29 +395,42 @@ theorem former_reader_is_refused {acked : Acks} {start v t : Nat} {h : Timeline.
 
 /-- The same request with other records of names. -/
 def Moment.withNames (m : Moment) (N M : Names) : Moment :=
-  ⟨{ m.filter with names := N }, { m.question with names := M }, m.one_latest⟩
+  ⟨{ m.filter with names := .ok N }, { m.question with names := .ok M }, m.one_latest⟩
 
-/-- G11: what the service makes of a request takes nothing from the record of
-names, whether it refuses or evaluates. -/
-theorem reply_ignores_names (N M : Names) :
-    serve reader limit (m.withNames N M) r recorded = serve reader limit m r recorded := by
-  have same : ∀ R, (admit reader limit (m.withNames N M) r R recorded).toOption =
-      (admit reader limit m r R recorded).toOption := by
-    intro R
-    unfold admit
-    rw [show filterCheck reader (m.withNames N M) r R = filterCheck reader m r R from rfl]
+/-- G11: what the service makes of a request is the same under two pairs of records
+when, for each check, both have or both lack a name of its question. -/
+theorem reply_ignores_names {N N' M M' : Names}
+    (filter : ∀ R c, chosen m r = .read R → filterCheck reader m r R = .ok c →
+      N.cover c.question = N'.cover c.question)
+    (question : M.cover r.question = M'.cover r.question) :
+    serve reader limit (m.withNames N M) r recorded =
+      serve reader limit (m.withNames N' M') r recorded := by
+  have asked : (evaluation limit (m.withNames N M).question r) =
+      evaluation limit (m.withNames N' M').question r := by
+    unfold evaluation
+    rw [show Library.chosen (m.withNames N M).question r =
+      Library.chosen (m.withNames N' M').question r from rfl]
     split
+    next R _ => exact (atRevision_names (m := m.question) question).1
     next => rfl
-    next =>
-      dsimp only [Moment.withNames]
-      split <;> rfl
+  have same : ∀ R, chosen m r = .read R →
+      admit reader limit (m.withNames N M) r R recorded =
+        admit reader limit (m.withNames N' M') r R recorded := by
+    intro R at_
+    unfold admit
+    rw [show filterCheck reader (m.withNames N M) r R = filterCheck reader m r R from rfl,
+      show filterCheck reader (m.withNames N' M') r R = filterCheck reader m r R from rfl]
+    cases made_ : filterCheck reader m r R with
+    | error why => rfl
+    | ok c =>
+      have both := atRevision_names (limit := limit) (m := m.filter) (R := R)
+        (filter R c at_ made_)
+      simp only [Moment.withNames, both.1, both.2]
   unfold serve
-  rw [show chosen (m.withNames N M) r = chosen m r from rfl]
+  rw [show chosen (m.withNames N M) r = chosen m r from rfl,
+    show chosen (m.withNames N' M') r = chosen m r from rfl, asked]
   split
-  next R _ =>
-    specialize same R
-    cases a : admit reader limit (m.withNames N M) r R recorded <;>
-      cases b : admit reader limit m r R recorded <;> simp [a, b, Except.toOption] at same ⊢ <;> rfl
+  next R at_ => rw [same R at_]
   next => rfl
 
 /-- G19: a refusal's event is of a caller not let through at a chosen `R`, and
@@ -418,15 +456,15 @@ theorem question_only_for_a_reader {e : Event} {before after : List (Action Entr
   obtain rfl := event_check made_
   refine ⟨m, made_, fun R at_ => ?_⟩
   obtain ⟨recorded, c, admitted, filtered⟩ := through R at_
-  obtain ⟨_, _, _, asked, is, member, rfl⟩ := let_through admitted
+  obtain ⟨_, _, _, asked, is, member, rfl, N, read, covered⟩ := let_through admitted
   have floor : Library.chosen m.filter c = .read R := is ▸ at_
   obtain ⟨f, own, _, acked, returned⟩ := filtered c asked
   have found : f.result = .member R := by
     have agrees := (event_agrees (limit := limit) (m := m.filter) (c := c) (id := f.id)
       (process := process) (number := f.number)).1
     rw [← own] at agrees
-    exact agrees.trans ((congrArg Outcome.result (evaluation_at floor)).trans
-      member)
+    exact agrees.trans ((congrArg Outcome.result
+      ((evaluation_at floor).trans (looked_up read covered).1)).trans member)
   refine ⟨c, f, admitted, own, acked.1 rfl, ?_⟩
   change .reply (.result ⟨f.number, c, f.result⟩) ∈ before at returned
   exact found ▸ returned
@@ -440,7 +478,8 @@ theorem returned_is_a_call {t : List (Action Entry Reply)}
       f = Library.event limit m c f.id process k ∧ .attempt e ∈ t ∧
       (recorded = true ↔ .acked e ∈ t) ∧ (recorded = false → .gaveUp e ∈ t) ∧
       ∀ S : Snapshot, (∀ R, Library.chosen m c = .read R →
-          S.Completes (made (m.store R) (evaluate (m.store R) limit c.question R).followed)) →
+          S.Completes (made (m.store R) (evaluation limit m c).followed)) →
+        (∀ N, m.names = .ok N → N.cover c.question = false → N.Records S) →
         ∃ call, Library.Calls call ∧ call.question = c.question ∧ call.result = result ∧
           call.reads = S ∧ call.recorded = (recorded = true) ∧ call.revision = f.revision ∧
           call.grounds = f.grounds := by

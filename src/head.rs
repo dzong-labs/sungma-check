@@ -16,8 +16,8 @@ impl NoRevision {
     #[must_use]
     pub fn retry(&self) -> bool {
         match self {
-            Self::FloorAhead { .. } | Self::HeadUnread(ReadError::Failed(_)) => true,
-            Self::HeadUnread(ReadError::BadData(_)) => false,
+            Self::FloorAhead { .. } => true,
+            Self::HeadUnread(error) => error.retry(),
         }
     }
 }

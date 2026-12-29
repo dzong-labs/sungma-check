@@ -9,8 +9,8 @@ use sungma_check::{
 
 pub type TestResult = Result<(), ReadError>;
 
-pub const FILE: NamespaceId = NamespaceId(1);
-pub const TEAM: NamespaceId = NamespaceId(2);
+pub const FILE: NamespaceId = NamespaceId(7);
+pub const TEAM: NamespaceId = NamespaceId(8);
 
 pub const VIEWER: NameId = NameId(1);
 pub const EDITOR: NameId = NameId(2);

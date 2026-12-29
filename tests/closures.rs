@@ -1,6 +1,7 @@
 mod common;
 
 use std::{
+    collections::HashMap,
     future::{self, Future},
     pin::{Pin, pin},
     sync::{
@@ -12,15 +13,16 @@ use std::{
 };
 
 use common::{
-    BANNED, EDITOR, FILE, MEMBER, OWNER, TEAM, TestResult, VIEWER, any_error, computed, declare,
-    down, excl, file, garbled, id, identity, set,
+    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, any_error, computed,
+    declare, down, excl, file, garbled, id, identity, resource, set,
 };
 use proptest::prelude::*;
 use sungma_check::{
     CheckResult, Closures, DepthLimit, Event, EventId, EventStore, Fact, HeadReader, Identity,
-    ProcessId, Question, ReadError, ReaderFactory, Reason, Recording, Revision, Subject,
+    Name, NameId, NameReader, NamedResource, NamedSubject, NamedSubjectset, ProcessId, Question,
+    ReadError, ReaderFactory, Reason, Recording, Resource, ResourceId, Revision, Subject,
     Subjectset, Verdict,
-    testkit::{Expr, History, Keeping, MemoryEventStore, MemoryReader, spin_on},
+    testkit::{Expr, History, Keeping, MemoryEventStore, MemoryNames, MemoryReader, spin_on},
 };
 
 const PROCESS: ProcessId = ProcessId(7);
@@ -40,11 +42,36 @@ impl Future for Yield {
     }
 }
 
-struct Head(Result<Revision, ReadError>);
+type Log = Arc<Mutex<Vec<&'static str>>>;
+
+fn note(log: &Log, call: &'static str) {
+    log.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(call);
+}
+
+struct Head {
+    reply: Result<Revision, ReadError>,
+    log: Log,
+}
 
 impl HeadReader for Head {
     async fn head(&self) -> Result<Revision, ReadError> {
-        self.0.clone()
+        Yield(3).await;
+        note(&self.log, "head");
+        self.reply.clone()
+    }
+}
+
+struct Names {
+    table: MemoryNames,
+    log: Log,
+}
+
+impl NameReader for Names {
+    async fn ids(&self, names: &[Name]) -> Result<HashMap<Name, Option<NameId>>, ReadError> {
+        note(&self.log, "lookup");
+        self.table.ids(names).await
     }
 }
 
@@ -53,6 +80,7 @@ struct Views {
     history: History,
     fact_errors: Vec<(Subjectset, ReadError)>,
     created: Arc<Mutex<Vec<Revision>>>,
+    log: Log,
 }
 
 impl ReaderFactory for Views {
@@ -60,6 +88,7 @@ impl ReaderFactory for Views {
     type Facts = MemoryReader;
 
     fn readers(&self, revision: Revision) -> (MemoryReader, MemoryReader) {
+        note(&self.log, "readers");
         self.created
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -73,7 +102,26 @@ impl ReaderFactory for Views {
 }
 
 type Ids = Box<dyn Fn() -> EventId + Send + Sync>;
-type Started<E> = Closures<Head, Views, E, Ids>;
+type Started<E> = Closures<Head, Names, Views, E, Ids>;
+
+const RECORDED: [(&str, u32); 8] = [
+    ("viewer", VIEWER.0),
+    ("editor", EDITOR.0),
+    ("owner", OWNER.0),
+    ("banned", BANNED.0),
+    ("member", MEMBER.0),
+    ("parent", PARENT.0),
+    ("file", FILE.0),
+    ("team", TEAM.0),
+];
+
+fn table() -> MemoryNames {
+    RECORDED
+        .iter()
+        .fold(MemoryNames::default(), |table, (name, id)| {
+            table.record(name, NameId(*id))
+        })
+}
 
 fn start_at<E: EventStore + Sync>(
     reply: Result<Revision, ReadError>,
@@ -81,9 +129,25 @@ fn start_at<E: EventStore + Sync>(
     events: E,
     limit: u32,
 ) -> Started<E> {
+    start_with(table(), reply, views, events, limit)
+}
+
+fn start_with<E: EventStore + Sync>(
+    table: MemoryNames,
+    reply: Result<Revision, ReadError>,
+    views: Views,
+    events: E,
+    limit: u32,
+) -> Started<E> {
+    let log = views.log.clone();
+    let head = Head {
+        reply,
+        log: log.clone(),
+    };
+    let names = Names { table, log };
     let issued = AtomicU64::new(100);
     let ids: Ids = Box::new(move || EventId(u128::from(issued.fetch_add(1, Ordering::Relaxed))));
-    Closures::new(PROCESS, Head(reply), views, events, ids, DepthLimit(limit))
+    Closures::new(PROCESS, head, names, views, events, ids, DepthLimit(limit))
 }
 
 fn start<E: EventStore + Sync>(head: u64, views: Views, events: E) -> Started<E> {
@@ -94,12 +158,44 @@ fn name(subject: &str) -> Identity {
     Identity::new(subject)
 }
 
-fn question(subjectset: &Subjectset, subject: &str) -> Question {
+fn text(id: u32) -> &'static str {
+    let recorded = RECORDED.iter().find(|(_, held)| *held == id);
+    recorded.map_or("unrecorded", |(name, _)| *name)
+}
+
+fn named_resource(namespace: &str, id: &str) -> NamedResource {
+    NamedResource {
+        namespace: Name::new(namespace),
+        id: ResourceId::new(id),
+    }
+}
+
+fn named_set(namespace: &str, id: &str, relation: &str) -> NamedSubjectset {
+    NamedSubjectset {
+        resource: named_resource(namespace, id),
+        relation: Name::new(relation),
+    }
+}
+
+fn named(subjectset: &Subjectset) -> NamedSubjectset {
+    let Resource { namespace, id } = &subjectset.resource;
+    named_set(text(namespace.0), id.as_str(), text(subjectset.relation.0))
+}
+
+fn asking(set: NamedSubjectset, subject: NamedSubject) -> Question {
     Question {
-        set: subjectset.clone(),
-        subject: identity(subject),
+        set,
+        subject,
         floor: None,
     }
+}
+
+fn person(subject: &str) -> NamedSubject {
+    NamedSubject::Identity(name(subject))
+}
+
+fn question(subjectset: &Subjectset, subject: &str) -> Question {
+    asking(named(subjectset), person(subject))
 }
 
 fn write(history: History, at: u64, subjectset: &Subjectset, subject: &str) -> History {
@@ -177,8 +273,7 @@ fn a_member_is_recorded_with_its_grounds() -> TestResult {
         reasons: Vec::new(),
     };
     assert_eq!(events.events(), [expected]);
-    let made = factory.created.lock().map(|made| made.clone());
-    assert!(made.is_ok_and(|made| made == [Revision(10)]));
+    assert_eq!(created(&factory), [Revision(10)]);
     Ok(())
 }
 
@@ -209,14 +304,16 @@ fn with_no_revision_nothing_is_evaluated_and_the_event_says_why() {
     for (head, reply, revision, reason) in cases {
         let events = MemoryEventStore::default();
         let factory = Views::default();
-        let closures = start_at(head, factory.clone(), events.clone(), 100);
+        let names = table();
+        let closures = start_with(names.clone(), head, factory.clone(), events.clone(), 100);
         let asked = Question {
             floor: Some(Revision(11)),
             ..question(&file(VIEWER), "alice")
         };
         assert_eq!(spin_on(closures.probe(name("service"), asked)), reply);
         assert_eq!(told(only(&events)), Some((reply, revision, vec![reason])));
-        assert!(factory.created.lock().is_ok_and(|made| made.is_empty()));
+        assert!(created(&factory).is_empty());
+        assert!(names.calls().is_empty());
     }
 }
 
@@ -282,7 +379,9 @@ fn e28_recorded_not_returned() -> TestResult {
         let request = closures.probe(name("service"), question(&file(VIEWER), "alice"));
         let mut request = pin!(request);
         let mut context = Context::from_waker(Waker::noop());
-        assert!(request.as_mut().poll(&mut context).is_pending());
+        for _ in 0..8 {
+            assert!(request.as_mut().poll(&mut context).is_pending());
+        }
     }
     assert_eq!(only(&stopped).map(|event| event.result), Some(member));
     Ok(())
@@ -402,6 +501,220 @@ fn a_request_can_move_between_threads() -> TestResult {
     Ok(())
 }
 
+fn sorted_calls(names: &MemoryNames) -> Vec<Vec<String>> {
+    let sorted = |call: Vec<Name>| {
+        let mut texts: Vec<_> = call.iter().map(|name| name.as_str().to_owned()).collect();
+        texts.sort();
+        texts
+    };
+    names.calls().into_iter().map(sorted).collect()
+}
+
+fn created(factory: &Views) -> Vec<Revision> {
+    factory
+        .created
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+#[test]
+fn names_reach_the_evaluator_as_their_ids() -> TestResult {
+    let same_text = NameId(TEAM.0);
+    let history = declare(rules()?, 1, id(FILE, PARENT), &Expr::This)?;
+    let history = declare(history, 1, id(TEAM, same_text), &Expr::This)?;
+    let folder = resource(TEAM, "specs");
+    let cases = [
+        (
+            set(TEAM, "eng", same_text),
+            identity("alice"),
+            named_set("team", "eng", "team"),
+            person("alice"),
+        ),
+        (
+            file(VIEWER),
+            Subject::Subjectset(team()),
+            named_set("file", "x", "viewer"),
+            NamedSubject::Subjectset(named_set("team", "eng", "member")),
+        ),
+        (
+            file(PARENT),
+            Subject::ResourceMember(folder),
+            named_set("file", "x", "parent"),
+            NamedSubject::ResourceMember(named_resource("team", "specs")),
+        ),
+    ];
+    for (set, subject, asked_set, asked_subject) in cases {
+        let events = MemoryEventStore::default();
+        let history = history.clone().write(Revision(3), &set, &subject);
+        let closures = start(10, views(history), events.clone());
+        let asked = asking(asked_set, asked_subject);
+        let reply = spin_on(closures.probe(name("service"), asked));
+        assert_eq!(reply, CheckResult::Member(Revision(10)));
+        let grounds = only(&events).map(|event| event.grounds);
+        assert_eq!(grounds, Some(vec![Fact { set, subject }]));
+    }
+    Ok(())
+}
+
+#[test]
+fn one_lookup_holds_each_name_once() -> TestResult {
+    let cases = [
+        (
+            asking(
+                named_set("team", "eng", "member"),
+                NamedSubject::Subjectset(named_set("team", "ops", "member")),
+            ),
+            vec!["member", "team"],
+        ),
+        (
+            asking(
+                named_set("file", "x", "viewer"),
+                NamedSubject::Subjectset(named_set("team", "eng", "member")),
+            ),
+            vec!["file", "member", "team", "viewer"],
+        ),
+        (
+            asking(
+                named_set("team", "eng", "team"),
+                NamedSubject::ResourceMember(named_resource("team", "specs")),
+            ),
+            vec!["team"],
+        ),
+    ];
+    for (asked, held) in cases {
+        let names = table();
+        let closures = start_with(
+            names.clone(),
+            Ok(Revision(10)),
+            views(rules()?),
+            MemoryEventStore::default(),
+            100,
+        );
+        spin_on(closures.probe(name("service"), asked));
+        assert_eq!(sorted_calls(&names), [held]);
+    }
+    Ok(())
+}
+
+#[test]
+fn names_are_looked_up_after_the_head_is_read() -> TestResult {
+    let factory = views(rules()?);
+    let closures = start(10, factory.clone(), MemoryEventStore::default());
+    ask(&closures, &file(VIEWER), "alice");
+    let log = factory.log.lock().map(|log| log.clone());
+    assert!(log.is_ok_and(|log| log == ["head", "lookup", "readers"]));
+    Ok(())
+}
+
+#[test]
+fn a_lookup_that_fails_is_an_error() -> TestResult {
+    let cases = [
+        (table().fail(down()), RETRY, Reason::FailedRead),
+        (table().fail(garbled()), NO_RETRY, Reason::BadData),
+        (table().leave_out("file"), NO_RETRY, Reason::BadData),
+        (table().leave_out("viewer"), NO_RETRY, Reason::BadData),
+    ];
+    for (names, reply, reason) in cases {
+        let events = MemoryEventStore::default();
+        let factory = views(write(rules()?, 3, &file(VIEWER), "alice"));
+        let closures = start_with(
+            names,
+            Ok(Revision(10)),
+            factory.clone(),
+            events.clone(),
+            100,
+        );
+        let asked = question(&file(VIEWER), "alice");
+        assert_eq!(
+            spin_on(closures.probe(name("service"), asked.clone())),
+            reply
+        );
+        let event = only(&events);
+        assert!(event.as_ref().is_some_and(|event| event.question == asked));
+        assert!(event.as_ref().is_some_and(|event| event.grounds.is_empty()));
+        assert_eq!(told(event), Some((reply, Some(Revision(10)), vec![reason])));
+        assert!(created(&factory).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_name_with_no_record_is_not_defined() -> TestResult {
+    let viewer = || named_set("file", "x", "viewer");
+    let cases = [
+        asking(named_set("folder", "x", "viewer"), person("alice")),
+        asking(named_set("file", "x", "reader"), person("alice")),
+        asking(
+            viewer(),
+            NamedSubject::Subjectset(named_set("group", "eng", "member")),
+        ),
+        asking(
+            viewer(),
+            NamedSubject::Subjectset(named_set("team", "eng", "admin")),
+        ),
+        asking(
+            viewer(),
+            NamedSubject::ResourceMember(named_resource("folder", "specs")),
+        ),
+    ];
+    for asked in cases {
+        let events = MemoryEventStore::default();
+        let factory = views(write(rules()?, 3, &file(VIEWER), "alice"));
+        let closures = start(10, factory.clone(), events.clone());
+        let reply = spin_on(closures.probe(name("service"), asked.clone()));
+        assert_eq!(reply, CheckResult::NotMember(Revision(10)));
+        let event = only(&events);
+        assert!(event.as_ref().is_some_and(|event| event.question == asked));
+        assert!(event.as_ref().is_some_and(|event| event.grounds.is_empty()));
+        assert_eq!(
+            told(event),
+            Some((reply, Some(Revision(10)), vec![Reason::NotDefined]))
+        );
+        assert!(created(&factory).is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_recorded_name_with_no_live_relation_has_no_reason() -> TestResult {
+    let events = MemoryEventStore::default();
+    let factory = views(rules()?);
+    let closures = start_with(
+        table().record("reader", NameId(20)),
+        Ok(Revision(10)),
+        factory.clone(),
+        events.clone(),
+        100,
+    );
+    let asked = asking(named_set("file", "x", "reader"), person("alice"));
+    let reply = spin_on(closures.probe(name("service"), asked));
+    assert_eq!(reply, CheckResult::NotMember(Revision(10)));
+    assert_eq!(
+        told(only(&events)),
+        Some((reply, Some(Revision(10)), vec![]))
+    );
+    assert_eq!(created(&factory), [Revision(10)]);
+    Ok(())
+}
+
+#[test]
+fn an_identity_is_never_looked_up() -> TestResult {
+    let names = table();
+    let history = rules()?.write(Revision(3), &file(VIEWER), &Subject::Subjectset(team()));
+    let closures = start_with(
+        names.clone(),
+        Ok(Revision(10)),
+        views(history),
+        MemoryEventStore::default(),
+        100,
+    );
+    let reply = ask(&closures, &file(VIEWER), "team:eng#member");
+    assert_eq!(reply, CheckResult::NotMember(Revision(10)));
+    assert_eq!(sorted_calls(&names), [["file", "viewer"]]);
+    Ok(())
+}
+
 fn team() -> Subjectset {
     set(TEAM, "eng", MEMBER)
 }
@@ -458,7 +771,7 @@ proptest! {
             let (relations, facts) = factory.readers(revision);
             let limit = DepthLimit::default();
             let evaluated = spin_on(sungma_check::evaluate(
-                &relations, &facts, &asked.set, &asked.subject, limit,
+                &relations, &facts, &file(VIEWER), &identity("alice"), limit,
             ));
             prop_assert_eq!(
                 matches!(evaluated, Ok(Verdict::Member(_))),

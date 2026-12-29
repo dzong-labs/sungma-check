@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{
     CheckResult, DepthLimit, EvaluationError, Event, EventId, EventStore, Fact, FactReader,
-    HeadReader, Identity, NoRevision, ProcessId, Question, ReadError, Reason, Recording,
-    RelationReader, Revision, Verdict, evaluate, head_revision,
+    HeadReader, Identity, NameReader, NoRevision, ProcessId, Question, ReadError, Reason,
+    Recording, RelationReader, Revision, Subject, Subjectset, Verdict, evaluate, head_revision,
+    name::look_up,
 };
 
 pub trait ReaderFactory {
@@ -13,9 +14,10 @@ pub trait ReaderFactory {
     fn readers(&self, revision: Revision) -> (Self::Relations, Self::Facts);
 }
 
-pub struct Closures<H, F, E, I> {
+pub struct Closures<H, N, F, E, I> {
     process: ProcessId,
     head: H,
+    names: N,
     factory: F,
     events: E,
     ids: I,
@@ -58,21 +60,28 @@ fn causes(met: EvaluationError) -> Vec<Reason> {
     .collect()
 }
 
+fn read_reason(error: &ReadError) -> Reason {
+    match error {
+        ReadError::Failed(_) => Reason::FailedRead,
+        ReadError::BadData(_) => Reason::BadData,
+    }
+}
+
 fn unread(none: NoRevision) -> (Option<Revision>, Finding) {
     let result = CheckResult::Error {
         retry: none.retry(),
     };
     let (head, reason) = match none {
         NoRevision::FloorAhead { head } => (Some(head), Reason::TokenAhead),
-        NoRevision::HeadUnread(ReadError::Failed(_)) => (None, Reason::FailedRead),
-        NoRevision::HeadUnread(ReadError::BadData(_)) => (None, Reason::BadData),
+        NoRevision::HeadUnread(error) => (None, read_reason(&error)),
     };
     (head, Finding::without_grounds(result, vec![reason]))
 }
 
-impl<H, F, E, I> Closures<H, F, E, I>
+impl<H, N, F, E, I> Closures<H, N, F, E, I>
 where
     H: HeadReader + Sync,
+    N: NameReader + Sync,
     F: ReaderFactory + Sync,
     E: EventStore + Sync,
     I: Fn() -> EventId + Sync,
@@ -80,6 +89,7 @@ where
     pub fn new(
         process: ProcessId,
         head: H,
+        names: N,
         factory: F,
         events: E,
         ids: I,
@@ -88,6 +98,7 @@ where
         Self {
             process,
             head,
+            names,
             factory,
             events,
             ids,
@@ -120,8 +131,22 @@ where
     }
 
     async fn find(&self, question: &Question, revision: Revision) -> Finding {
+        match look_up(&self.names, &question.set, &question.subject).await {
+            Ok(Some((set, subject))) => self.probe_ids(&set, &subject, revision).await,
+            Ok(None) => {
+                Finding::without_grounds(CheckResult::NotMember(revision), vec![Reason::NotDefined])
+            }
+            Err(error) => {
+                let result = CheckResult::Error {
+                    retry: error.retry(),
+                };
+                Finding::without_grounds(result, vec![read_reason(&error)])
+            }
+        }
+    }
+
+    async fn probe_ids(&self, set: &Subjectset, subject: &Subject, revision: Revision) -> Finding {
         let (relations, facts) = self.factory.readers(revision);
-        let Question { set, subject, .. } = question;
         match evaluate(&relations, &facts, set, subject, self.limit).await {
             Ok(Verdict::Member(grounds)) => Finding {
                 result: CheckResult::Member(revision),
