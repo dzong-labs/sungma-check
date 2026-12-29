@@ -6,6 +6,7 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+use proptest::{collection, prelude::*, sample::select};
 use sungma_check::{
     Bytecode, FactReader, Identity, NameId, NamespaceId, ReadError, Relation, RelationId,
     RelationReader, Resource, ResourceId, Revision, Subject, Subjectset,
@@ -411,6 +412,196 @@ fn fre11_writes_stored_out_of_order() -> TestResult {
     assert_eq!(written(&at(&seven_then_five, 7), &viewers, &bob)?, None);
     assert_eq!(written(&at(&all, 7), &viewers, &bob)?, Some(Revision(6)));
     Ok(())
+}
+
+const REVISIONS: std::ops::RangeInclusive<u64> = 1..=8;
+
+#[derive(Clone, Debug)]
+enum Event {
+    Fact {
+        at: u64,
+        set: Subjectset,
+        subject: Subject,
+        written: bool,
+    },
+    /// `None` retires the relation.
+    Relation {
+        at: u64,
+        id: RelationId,
+        rewrite: Option<u32>,
+    },
+}
+
+fn sets() -> [Subjectset; 2] {
+    [set(FILE, "x", VIEWER), set(FILE, "x", EDITOR)]
+}
+
+/// An identity spelled like the subjectset is among them (FRG5).
+fn all_subjects() -> [Subject; 4] {
+    [
+        identity("alice"),
+        identity("team:eng#member"),
+        Subject::Subjectset(set(TEAM, "eng", MEMBER)),
+        Subject::ResourceMember(resource(TEAM, "eng")),
+    ]
+}
+
+const RELATIONS: [RelationId; 2] = [
+    RelationId {
+        namespace: FILE,
+        name: VIEWER,
+    },
+    RelationId {
+        namespace: TEAM,
+        name: VIEWER,
+    },
+];
+
+/// Events in no particular order, with at most one for a relation at a revision.
+fn events() -> impl Strategy<Value = Vec<Event>> {
+    let facts = collection::vec(
+        (
+            REVISIONS,
+            select(sets().to_vec()),
+            select(all_subjects().to_vec()),
+            any::<bool>(),
+        ),
+        0..24,
+    );
+    let relations = collection::btree_map(
+        (REVISIONS, select(RELATIONS.to_vec())),
+        proptest::option::of(any::<u32>()),
+        0..12,
+    );
+    (facts, relations)
+        .prop_map(|(facts, relations)| {
+            let facts = facts
+                .into_iter()
+                .map(|(at, set, subject, written)| Event::Fact {
+                    at,
+                    set,
+                    subject,
+                    written,
+                });
+            let relations = relations
+                .into_iter()
+                .map(|((at, id), rewrite)| Event::Relation { at, id, rewrite });
+            facts.chain(relations).collect::<Vec<_>>()
+        })
+        .prop_shuffle()
+}
+
+fn history(events: &[Event]) -> History {
+    events
+        .iter()
+        .fold(History::default(), |history, event| match event {
+            Event::Fact {
+                at,
+                set,
+                subject,
+                written: true,
+            } => history.write(Revision(*at), set, subject),
+            Event::Fact {
+                at, set, subject, ..
+            } => history.retire(Revision(*at), set, subject),
+            Event::Relation {
+                at,
+                id,
+                rewrite: Some(word),
+            } => history.declare(Revision(*at), *id, code(&[*word])),
+            Event::Relation { at, id, .. } => history.retire_relation(Revision(*at), *id),
+        })
+}
+
+/// The document's definition: the latest write by `revision`, unless a
+/// retirement comes at or after it.
+fn expected_written(
+    events: &[Event],
+    set: &Subjectset,
+    subject: &Subject,
+    revision: u64,
+) -> Option<Revision> {
+    let latest = |wanted: bool| {
+        let times = events.iter().filter_map(|event| match event {
+            Event::Fact {
+                at,
+                set: of,
+                subject: bound,
+                written,
+            } if *at <= revision && of == set && bound == subject && *written == wanted => {
+                Some(*at)
+            }
+            _ => None,
+        });
+        times.max()
+    };
+    latest(true)
+        .filter(|written| latest(false) < Some(*written))
+        .map(Revision)
+}
+
+/// The versions since the last retirement: the first gives the epoch, and the
+/// last the rewrite.
+fn expected_relation(events: &[Event], id: RelationId, revision: u64) -> Option<Relation> {
+    let changes = events.iter().filter_map(|event| match event {
+        Event::Relation {
+            at,
+            id: of,
+            rewrite,
+        } if *at <= revision && *of == id => Some((*at, *rewrite)),
+        _ => None,
+    });
+    let changes: Vec<_> = changes.collect();
+    let retired = changes
+        .iter()
+        .filter(|(_, rewrite)| rewrite.is_none())
+        .map(|(at, _)| *at)
+        .max();
+    let versions = changes
+        .iter()
+        .filter(|(at, _)| Some(*at) > retired)
+        .filter_map(|(at, rewrite)| rewrite.map(|word| (*at, word)));
+    let (epoch, _) = versions.clone().min()?;
+    let (_, word) = versions.max()?;
+    Some(Relation {
+        id,
+        epoch: Revision(epoch),
+        rewrite: code(&[word]),
+    })
+}
+
+proptest! {
+    #[test]
+    fn the_reader_gives_what_the_history_says(events in events()) {
+        let history = history(&events);
+        for revision in 0..=9 {
+            let reader = at(&history, revision);
+            for set in sets() {
+                let mut expected = Vec::new();
+                for subject in all_subjects() {
+                    let when = expected_written(&events, &set, &subject, revision);
+                    prop_assert_eq!(written(&reader, &set, &subject)?, when);
+                    expected.extend(when.map(|when| (subject, when)));
+                }
+                let nested: Vec<_> = expected
+                    .iter()
+                    .filter_map(|(subject, when)| match subject {
+                        Subject::Subjectset(nested) => Some((nested.clone(), *when)),
+                        _ => None,
+                    })
+                    .collect();
+                let mut given = subjects(&reader, &set)?;
+                given.sort();
+                expected.sort();
+                prop_assert_eq!(given, expected);
+                prop_assert_eq!(subjectsets(&reader, &set)?, nested);
+            }
+            for id in RELATIONS {
+                let expected = expected_relation(&events, id, revision);
+                prop_assert_eq!(relation(&reader, id)?, expected);
+            }
+        }
+    }
 }
 
 #[test]

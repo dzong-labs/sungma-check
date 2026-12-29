@@ -11,6 +11,7 @@ exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/proofs", "/scripts"]
 testkit = []
 
 [dev-dependencies]
+proptest = "1.11.0"
 sungma-check = { path = ".", features = ["testkit"] }
 
 # The published crate loses the dev-dependency above, and its tests with it.
