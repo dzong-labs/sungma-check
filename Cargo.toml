@@ -20,7 +20,7 @@ name = "bytecode"
 required-features = ["testkit"]
 
 [[test]]
-name = "check"
+name = "closures"
 required-features = ["testkit"]
 
 [[test]]

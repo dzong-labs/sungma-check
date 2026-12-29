@@ -17,7 +17,7 @@ use common::{
 };
 use proptest::prelude::*;
 use sungma_check::{
-    CheckResult, Checker, DepthLimit, Event, EventId, EventStore, Fact, HeadReader, Identity,
+    CheckResult, Closures, DepthLimit, Event, EventId, EventStore, Fact, HeadReader, Identity,
     ProcessId, Question, ReadError, ReaderFactory, Reason, Recording, Revision, Subject,
     Subjectset, Verdict,
     testkit::{Expr, History, Keeping, MemoryEventStore, MemoryReader, spin_on},
@@ -73,7 +73,7 @@ impl ReaderFactory for Views {
 }
 
 type Ids = Box<dyn Fn() -> EventId + Send + Sync>;
-type Started<E> = Checker<Head, Views, E, Ids>;
+type Started<E> = Closures<Head, Views, E, Ids>;
 
 fn start_at<E: EventStore + Sync>(
     reply: Result<Revision, ReadError>,
@@ -83,7 +83,7 @@ fn start_at<E: EventStore + Sync>(
 ) -> Started<E> {
     let issued = AtomicU64::new(100);
     let ids: Ids = Box::new(move || EventId(u128::from(issued.fetch_add(1, Ordering::Relaxed))));
-    Checker::new(PROCESS, Head(reply), views, events, ids, DepthLimit(limit))
+    Closures::new(PROCESS, Head(reply), views, events, ids, DepthLimit(limit))
 }
 
 fn start<E: EventStore + Sync>(head: u64, views: Views, events: E) -> Started<E> {
@@ -129,11 +129,11 @@ fn views(history: History) -> Views {
 }
 
 fn ask<E: EventStore + Sync>(
-    checker: &Started<E>,
+    closures: &Started<E>,
     subjectset: &Subjectset,
     subject: &str,
 ) -> CheckResult {
-    spin_on(checker.check(name("service"), question(subjectset, subject)))
+    spin_on(closures.probe(name("service"), question(subjectset, subject)))
 }
 
 fn only(events: &MemoryEventStore) -> Option<Event> {
@@ -155,12 +155,12 @@ fn a_member_is_recorded_with_its_grounds() -> TestResult {
     let events = MemoryEventStore::default();
     let history = write(rules()?, 3, &file(VIEWER), "alice");
     let factory = views(history);
-    let checker = start(10, factory.clone(), events.clone());
+    let closures = start(10, factory.clone(), events.clone());
     let asked = Question {
         floor: Some(Revision(10)),
         ..question(&file(VIEWER), "alice")
     };
-    let reply = spin_on(checker.check(name("service"), asked.clone()));
+    let reply = spin_on(closures.probe(name("service"), asked.clone()));
     assert_eq!(reply, CheckResult::Member(Revision(10)));
     let expected = Event {
         id: EventId(100),
@@ -185,8 +185,8 @@ fn a_member_is_recorded_with_its_grounds() -> TestResult {
 #[test]
 fn not_member_has_no_grounds_and_no_reasons() -> TestResult {
     let events = MemoryEventStore::default();
-    let checker = start(10, views(rules()?), events.clone());
-    let reply = ask(&checker, &file(VIEWER), "bob");
+    let closures = start(10, views(rules()?), events.clone());
+    let reply = ask(&closures, &file(VIEWER), "bob");
     assert_eq!(reply, CheckResult::NotMember(Revision(10)));
     let event = only(&events);
     assert!(event.as_ref().is_some_and(|event| event.grounds.is_empty()));
@@ -209,12 +209,12 @@ fn with_no_revision_nothing_is_evaluated_and_the_event_says_why() {
     for (head, reply, revision, reason) in cases {
         let events = MemoryEventStore::default();
         let factory = Views::default();
-        let checker = start_at(head, factory.clone(), events.clone(), 100);
+        let closures = start_at(head, factory.clone(), events.clone(), 100);
         let asked = Question {
             floor: Some(Revision(11)),
             ..question(&file(VIEWER), "alice")
         };
-        assert_eq!(spin_on(checker.check(name("service"), asked)), reply);
+        assert_eq!(spin_on(closures.probe(name("service"), asked)), reply);
         assert_eq!(told(only(&events)), Some((reply, revision, vec![reason])));
         assert!(factory.created.lock().is_ok_and(|made| made.is_empty()));
     }
@@ -224,9 +224,9 @@ fn with_no_revision_nothing_is_evaluated_and_the_event_says_why() {
 fn e27_the_event_store_is_down() -> TestResult {
     let events = MemoryEventStore::default().keeping(Keeping::Down);
     let history = write(rules()?, 3, &file(VIEWER), "alice");
-    let checker = start(10, views(history), events.clone());
+    let closures = start(10, views(history), events.clone());
     for subject in ["alice", "bob"] {
-        assert_eq!(ask(&checker, &file(VIEWER), subject), RETRY);
+        assert_eq!(ask(&closures, &file(VIEWER), subject), RETRY);
     }
     assert!(events.events().is_empty());
     Ok(())
@@ -235,12 +235,12 @@ fn e27_the_event_store_is_down() -> TestResult {
 #[test]
 fn e27_an_error_that_cannot_be_recorded_says_to_retry() -> TestResult {
     let history = contradictory(rules()?);
-    let checker = start(
+    let closures = start(
         10,
         views(history),
         MemoryEventStore::default().keeping(Keeping::Down),
     );
-    assert_eq!(ask(&checker, &file(VIEWER), "alice"), RETRY);
+    assert_eq!(ask(&closures, &file(VIEWER), "alice"), RETRY);
     let unread = start_at(
         Err(garbled()),
         Views::default(),
@@ -264,9 +264,9 @@ impl EventStore for Stalls {
 fn e28_recorded_not_returned() -> TestResult {
     let history = write(rules()?, 3, &file(VIEWER), "alice");
     let events = MemoryEventStore::default().keeping(Keeping::Unacknowledged);
-    let checker = start(10, views(history.clone()), events.clone());
+    let closures = start(10, views(history.clone()), events.clone());
     for _ in 0..2 {
-        assert_eq!(ask(&checker, &file(VIEWER), "alice"), RETRY);
+        assert_eq!(ask(&closures, &file(VIEWER), "alice"), RETRY);
     }
     let kept: Vec<_> = events
         .events()
@@ -277,9 +277,9 @@ fn e28_recorded_not_returned() -> TestResult {
     assert_eq!(kept, [(EventId(100), 0, member), (EventId(101), 1, member)]);
 
     let stopped = MemoryEventStore::default();
-    let checker = start(10, views(history), Stalls(stopped.clone()));
+    let closures = start(10, views(history), Stalls(stopped.clone()));
     {
-        let request = checker.check(name("service"), question(&file(VIEWER), "alice"));
+        let request = closures.probe(name("service"), question(&file(VIEWER), "alice"));
         let mut request = pin!(request);
         let mut context = Context::from_waker(Waker::noop());
         assert!(request.as_mut().poll(&mut context).is_pending());
@@ -293,8 +293,8 @@ fn an_error_holds_what_the_evaluation_met() -> TestResult {
     let events = MemoryEventStore::default();
     let mut factory = views(write(rules()?, 3, &file(VIEWER), "alice"));
     factory.fact_errors.push((file(BANNED), down()));
-    let checker = start(10, factory, events.clone());
-    assert_eq!(ask(&checker, &file(VIEWER), "alice"), RETRY);
+    let closures = start(10, factory, events.clone());
+    assert_eq!(ask(&closures, &file(VIEWER), "alice"), RETRY);
     assert_eq!(
         told(only(&events)),
         Some((RETRY, Some(Revision(10)), vec![Reason::FailedRead]))
@@ -305,8 +305,8 @@ fn an_error_holds_what_the_evaluation_met() -> TestResult {
 #[test]
 fn a_contradictory_subject_says_not_to_retry() -> TestResult {
     let events = MemoryEventStore::default();
-    let checker = start(10, views(contradictory(rules()?)), events.clone());
-    assert_eq!(ask(&checker, &file(VIEWER), "alice"), NO_RETRY);
+    let closures = start(10, views(contradictory(rules()?)), events.clone());
+    assert_eq!(ask(&closures, &file(VIEWER), "alice"), NO_RETRY);
     assert_eq!(
         told(only(&events)),
         Some((NO_RETRY, Some(Revision(10)), vec![Reason::Contradictory]))
@@ -318,8 +318,8 @@ fn a_contradictory_subject_says_not_to_retry() -> TestResult {
 fn a_passed_limit_is_a_reason() -> TestResult {
     let events = MemoryEventStore::default();
     let history = rules()?.write(Revision(3), &file(VIEWER), &Subject::Subjectset(team()));
-    let checker = start_at(Ok(Revision(10)), views(history), events.clone(), 0);
-    assert_eq!(ask(&checker, &file(VIEWER), "alice"), NO_RETRY);
+    let closures = start_at(Ok(Revision(10)), views(history), events.clone(), 0);
+    assert_eq!(ask(&closures, &file(VIEWER), "alice"), NO_RETRY);
     assert_eq!(
         told(only(&events)),
         Some((NO_RETRY, Some(Revision(10)), vec![Reason::Limit]))
@@ -347,13 +347,13 @@ fn numbers_have_no_gaps_when_requests_interleave() -> TestResult {
         store: events.clone(),
         records: AtomicU64::new(0),
     };
-    let checker = start(10, views(rules()?), slow);
+    let closures = start(10, views(rules()?), slow);
     let subjects: Vec<String> = (0..20).map(|n| format!("subject{n}")).collect();
     let mut requests: Vec<_> = subjects
         .iter()
         .map(|subject| {
             let asked = question(&file(VIEWER), subject);
-            Some(Box::pin(checker.check(name("service"), asked)))
+            Some(Box::pin(closures.probe(name("service"), asked)))
         })
         .collect();
     let mut context = Context::from_waker(Waker::noop());
@@ -377,12 +377,12 @@ fn numbers_have_no_gaps_when_requests_interleave() -> TestResult {
 #[test]
 fn numbers_have_no_gaps_across_threads() -> TestResult {
     let events = MemoryEventStore::default();
-    let checker = start(10, views(rules()?), events.clone());
+    let closures = start(10, views(rules()?), events.clone());
     thread::scope(|scope| {
         for _ in 0..8 {
             scope.spawn(|| {
                 for _ in 0..25 {
-                    ask(&checker, &file(VIEWER), "alice");
+                    ask(&closures, &file(VIEWER), "alice");
                 }
             });
         }
@@ -396,9 +396,9 @@ fn numbers_have_no_gaps_across_threads() -> TestResult {
 #[test]
 fn a_request_can_move_between_threads() -> TestResult {
     fn moves<T: Send>(_: &T) {}
-    let checker = start(10, views(rules()?), MemoryEventStore::default());
+    let closures = start(10, views(rules()?), MemoryEventStore::default());
     let asked = question(&file(VIEWER), "alice");
-    moves(&checker.check(name("service"), asked));
+    moves(&closures.probe(name("service"), asked));
     Ok(())
 }
 
@@ -443,12 +443,12 @@ proptest! {
         factory.fact_errors = failures;
         let events = MemoryEventStore::default();
         let store = events.clone().keeping(keeping);
-        let checker = start_at(head, factory.clone(), store, 100);
+        let closures = start_at(head, factory.clone(), store, 100);
         let asked = Question {
             floor: floor.map(Revision),
             ..question(&file(VIEWER), "alice")
         };
-        let reply = spin_on(checker.check(name("service"), asked.clone()));
+        let reply = spin_on(closures.probe(name("service"), asked.clone()));
         let kept = events.events();
         if let CheckResult::Member(revision) | CheckResult::NotMember(revision) = reply {
             prop_assert!(matches!(keeping, Keeping::Up));

@@ -13,7 +13,7 @@ pub trait ReaderFactory {
     fn readers(&self, revision: Revision) -> (Self::Relations, Self::Facts);
 }
 
-pub struct Checker<H, F, E, I> {
+pub struct Closures<H, F, E, I> {
     process: ProcessId,
     head: H,
     factory: F,
@@ -70,7 +70,7 @@ fn unread(none: NoRevision) -> (Option<Revision>, Finding) {
     (head, Finding::without_grounds(result, vec![reason]))
 }
 
-impl<H, F, E, I> Checker<H, F, E, I>
+impl<H, F, E, I> Closures<H, F, E, I>
 where
     H: HeadReader + Sync,
     F: ReaderFactory + Sync,
@@ -96,7 +96,7 @@ where
         }
     }
 
-    pub async fn check(&self, caller: Identity, question: Question) -> CheckResult {
+    pub async fn probe(&self, caller: Identity, question: Question) -> CheckResult {
         let (revision, found) = match head_revision(&self.head, question.floor).await {
             Ok(revision) => (Some(revision), self.find(&question, revision).await),
             Err(none) => unread(none),
