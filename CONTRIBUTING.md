@@ -26,8 +26,9 @@ CI's `passed` check must succeed. It runs these, and the hooks run most of them 
 - Tests: `cargo test --workspace`, in the dev and release profiles.
 - Coverage: line coverage stays at or above 95%, measured with `cargo llvm-cov`.
 - Mutation testing: no mutant of a line the pull request changes survives `cargo mutants`.
-- Dependency audit: `cargo audit --deny warnings`.
+- Dependency audit: `cargo audit --deny warnings`, and again with `--file fuzz/Cargo.lock`, since the fuzz crate keeps its own lockfile.
 - Dependency graph: `cargo deny --locked check bans licenses sources`, under the rules in `deny.toml`.
+- Fuzzing: every target under `fuzz/` for 30 seconds, with `scripts/fuzz.sh`.
 - CodeQL, for Rust and for the workflows.
 - Sign-off: every commit is signed off by its author, as [License](#license) describes. The `DCO` check verifies it on every pull request; only Dependabot's own commits, on pull requests it opened, are exempt.
 
@@ -52,7 +53,7 @@ As in CI on a pull request, `mutants` tests only the lines changed since the bra
 
 The weekly workflow checks that the release package is reproducible: `scripts/reproducible.sh` packages the crate twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
 
-`scripts/fuzz.sh` fuzzes every target under `fuzz/fuzz_targets`, on Linux, with a nightly toolchain and `cargo-fuzz`. There are no targets yet: `cargo fuzz init` adds the first, and with it comes a fuzz job in the Rust and Weekly workflows that runs the script.
+`scripts/fuzz.sh` fuzzes every target under `fuzz/fuzz_targets`, on Linux, with a nightly toolchain and `cargo-fuzz`. The weekly workflow runs each target for longer than a pull request does. The fuzz targets, outside the package, fail by panicking, as libFuzzer expects.
 
 ```sh
 NIGHTLY=nightly-2026-10-01 scripts/fuzz.sh 60

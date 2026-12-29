@@ -1,11 +1,55 @@
-//! In-memory readers for tests.
+//! In-memory readers for tests, and a writer of bytecode.
 
 use std::collections::BTreeMap;
 
 use crate::{
-    Bytecode, FactReader, ReadError, Relation, RelationId, RelationReader, Revision, Subject,
-    Subjectset,
+    Bytecode, FactReader, NameId, ReadError, Relation, RelationId, RelationReader, Revision,
+    Subject, Subjectset,
 };
+
+/// A rewrite to write as bytecode. An operator with no operands writes a count
+/// of zero, which [`Bytecode::new`] refuses.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Expr {
+    This,
+    Computed(NameId),
+    FactTo { factset: NameId, name: NameId },
+    Union(Vec<Expr>),
+    Intersection(Vec<Expr>),
+    Exclusion(Box<Expr>, Box<Expr>),
+}
+
+impl Expr {
+    #[must_use]
+    pub fn words(&self) -> Vec<u32> {
+        let mut words = Vec::new();
+        self.write(&mut words);
+        words
+    }
+
+    fn write(&self, words: &mut Vec<u32>) {
+        match self {
+            Self::This => words.push(1),
+            Self::Computed(name) => words.extend([2, name.0]),
+            Self::FactTo { factset, name } => words.extend([3, factset.0, name.0]),
+            Self::Union(operands) => write_counted(4, operands, words),
+            Self::Intersection(operands) => write_counted(5, operands, words),
+            Self::Exclusion(base, excluded) => {
+                words.push(6);
+                base.write(words);
+                excluded.write(words);
+            }
+        }
+    }
+}
+
+fn write_counted(operator: u32, operands: &[Expr], words: &mut Vec<u32>) {
+    words.push(operator);
+    words.push(u32::try_from(operands.len()).unwrap_or(u32::MAX));
+    for operand in operands {
+        operand.write(words);
+    }
+}
 
 #[derive(Clone, Debug)]
 enum Change {

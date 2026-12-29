@@ -1,6 +1,6 @@
-use std::{future::Future, sync::Arc};
+use std::future::Future;
 
-use crate::{ReadError, Revision};
+use crate::{Bytecode, ReadError, Revision};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct NamespaceId(pub u32);
@@ -15,22 +15,6 @@ pub struct NameId(pub u32);
 pub struct RelationId {
     pub namespace: NamespaceId,
     pub name: NameId,
-}
-
-/// A rewrite as 32-bit integers, each operator before its operands. The
-/// `RelationReader` assume-guarantee document gives the grammar.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Bytecode(Arc<[u32]>);
-
-impl Bytecode {
-    pub fn new(words: impl Into<Arc<[u32]>>) -> Self {
-        Self(words.into())
-    }
-
-    #[must_use]
-    pub fn words(&self) -> &[u32] {
-        &self.0
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
