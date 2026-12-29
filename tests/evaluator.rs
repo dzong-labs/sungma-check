@@ -8,8 +8,8 @@ use std::{
 };
 
 use common::{
-    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, down, id, identity,
-    resource, set,
+    BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, any_error, computed,
+    declare, down, excl, file, id, identity, resource, set,
 };
 use proptest::{collection, option, prelude::*, sample::Index, sample::select};
 use sungma_check::{
@@ -35,10 +35,6 @@ fn this() -> Expr {
     Expr::This
 }
 
-fn computed(name: NameId) -> Expr {
-    Expr::Computed(name)
-}
-
 fn via(factset: NameId, name: NameId) -> Expr {
     Expr::FactTo { factset, name }
 }
@@ -49,14 +45,6 @@ fn union(operands: impl Into<Vec<Expr>>) -> Expr {
 
 fn inter(operands: impl Into<Vec<Expr>>) -> Expr {
     Expr::Intersection(operands.into())
-}
-
-fn excl(base: Expr, excluded: Expr) -> Expr {
-    Expr::Exclusion(Box::new(base), Box::new(excluded))
-}
-
-fn file(relation: NameId) -> Subjectset {
-    set(FILE, "x", relation)
 }
 
 fn relation_of(set: &Subjectset) -> RelationId {
@@ -96,15 +84,6 @@ fn fact(set: &Subjectset, subject: Subject) -> Fact {
         set: set.clone(),
         subject,
     }
-}
-
-fn declare(
-    history: History,
-    at: u64,
-    id: RelationId,
-    rewrite: &Expr,
-) -> Result<History, ReadError> {
-    Ok(history.declare(Revision(at), id, Bytecode::new(rewrite.words())?))
 }
 
 fn written(history: History, facts: &[(Subjectset, Subject)]) -> History {
@@ -2163,10 +2142,6 @@ fn any_read() -> impl Strategy<Value = Read> {
         select(every_set()).prop_map(Read::Subjectsets),
         select(every_set()).prop_map(Read::Subjects),
     ]
-}
-
-fn any_error() -> impl Strategy<Value = ReadError> {
-    select(vec![down(), ReadError::BadData("cut short".into())])
 }
 
 fn agrees(

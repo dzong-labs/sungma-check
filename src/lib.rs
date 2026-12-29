@@ -1,4 +1,6 @@
+mod closures;
 mod evaluate;
+mod event;
 mod fact;
 mod head;
 mod read;
@@ -10,7 +12,9 @@ mod term;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+pub use closures::{Closures, ReaderFactory};
 pub use evaluate::{DepthLimit, EvaluationError, Verdict, evaluate};
+pub use event::{CheckResult, Event, EventId, EventStore, ProcessId, Question, Reason, Recording};
 pub use fact::{Fact, FactReader, Identity, Resource, ResourceId, Subject, Subjectset};
 pub use head::{HeadReader, NoRevision, head_revision};
 pub use read::{ReadError, Revision};
