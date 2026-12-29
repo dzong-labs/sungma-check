@@ -22,7 +22,7 @@ These symbols carry over to the Lean statements.
 - A *subject* `s` is an identity, a subjectset, or a resource member such as `folder:specs#...`. Its kind is given, never guessed from its text: an identity may contain `:` or `#`, so `team:eng#member` could be the name of either.
 - A *namespace version* declares relations, each a name with a *rewrite*. It holds over a *span* of revisions: from the one that wrote it up to, but not including, the one that replaced it or retired the namespace.
 - A *relation* is live from the version that introduces it until a version leaves it out or its namespace is retired. Either retires the relation. A relation introduced later under the same name is another relation. Its *epoch*, the revision of the version that introduced it, tells the two apart. Every version records the epoch of each relation it declares. Retiring a namespace retires its relations, so a namespace of the same name created later has new relations. A namespace itself is only part of a resource's name.
-- A *fact* binds a subject to a subjectset. It refers to relations, not to their names: to the subjectset's relation and, when the subject is a subjectset, to that one's relation too, as they were live when it was written. An identity or a resource member refers to no relation. It holds over a span, from its write to its retirement, or to the next time it is written. A fact retired and written again holds over two spans, and so does an orphaned fact written again.
+- A *fact* binds a subject to a subjectset. It refers to relations, not to their names: to the subjectset's relation and, when the subject is a subjectset, to that one's relation too, as they were live when it was written. An identity or a resource member refers to no relation. It holds over a span, from its write to its retirement, or to the next time it is written. A fact retired and written again holds over two spans, and so does an orphaned fact written again. Writes that overlap can add a fact and retire it at one revision. The retirement holds, so that fact has no span from there.
 - `rule R n` is the rewrite that the version of `n`'s namespace holding at `R` gives `n`'s relation. There is none when that relation isn't live at `R`.
 - `facts R n` is the set of subjects bound to `n` by a fact that *counts* at `R`: its span covers `R`, and every relation it refers to is live at `R`. That's so exactly when each is declared at `R` with an epoch at or before the revision the fact was written at. A fact that refers to a retired relation is an *orphaned fact*. It never counts for a later one of the same name.
 - `C R n` is the *closure* of `n` at `R`, a set of subjects. It is empty when `n` has no rule at `R`. Otherwise it is the meaning of its rewrite at `n = o#r`:
@@ -82,7 +82,7 @@ G10. **Recorded.** Before a verdict is returned, an event that agrees with it ha
 
 Rests on A4.
 
-G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Only a caller who may ask about it gets that far (G12). Rests on no assumption.
+G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Only a caller who may ask about it gets that far (G12), and nobody may ask about a name with no live relation, so the endpoint refuses that question, whether or not Sungma has a record of the name. Rests on no assumption.
 
 G12. **Asks first.** The endpoint evaluates a question only for a caller who may ask it. Whether they may is a question of its own, evaluated without asking again: for a question about `N:o#r`, whether the caller is in the closure of `sungma.relation:N/r#reader`. So a caller is made a reader of one relation at a time, and no membership lets it ask about everything.
 - `R` is chosen first, by the floor (G4). Both are then evaluated at it, from one view, so nobody gets a verdict at or after the revision that ended their membership in `reader`. When the write that ended it was acknowledged more than `Δ` before the check started, the caller is refused, whatever floor it sends (G4).
@@ -94,7 +94,7 @@ Rests on A1, on A5 and A9 for how soon a former reader is refused, and on A6 for
 
 G14. **Says when to retry.** An error says to retry exactly when a read failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
-G15. **Knows the caller.** The caller is the identity its token names, never one that the request states. A request without a valid caller token is refused before anything else in it is looked at. A caller token is one that was issued to the caller itself. One that it holds for somebody else is good only as a subject token, and is refused as a caller token. Otherwise a service could act as any person who came to it, with that person's rights, and the event would name the wrong caller. Rests on A6.
+G15. **Knows the caller.** The caller is the identity its token names, never one that the request states. A request without a valid caller token is refused before anything else in it is looked at. A caller token is one that was issued to the caller itself. One that it holds for somebody else is good only as a subject token, and is refused as a caller token. Otherwise a service could act as any person who came to it, ask whatever that person may ask, and the event would name the wrong caller. Rests on A6.
 
 G16. **Knows the subject.** At the endpoint, the subject is the identity that a second token names, the subject's own, and never one that the request states. So a caller can ask only about somebody whose token it holds. One that asks about itself sends its own token as both, which is the only case of one token for two parts. A question without a valid subject token is refused. The evaluator takes a subject of any kind, but a subjectset or a resource member has no token, so only Sungma's own services can ask about one. Rests on A6.
 
@@ -230,7 +230,7 @@ E8. **Nested exclusions.** `a ! b ! c` is `(a ! b) ! c`, so members of `b` and m
 
 ### Nothing there
 
-E9. **No live relation.** The closure is empty: not a member. If Sungma has no record of the name at all, evaluation still gives not member, and the event says `not_defined`. A retired relation or namespace is one Sungma has a record of. Tests G2, G11.
+E9. **No live relation.** The closure is empty: not a member. If Sungma has no record of the name at all, evaluation still gives not member, with the reason `not_defined`. A retired relation or namespace is one Sungma has a record of. At the endpoint neither question is evaluated: the relation has no readers, so both are refused, and the event is a refusal's. Tests G2, G11, G12.
 
 E10. **No live relation on the excluded side.** An excluded side with no live relation is empty, so it takes nothing away. Retiring a relation the excluded side draws on can therefore add members to the whole. Tests G1.
 
@@ -252,7 +252,7 @@ E26. **A cycle through an exclusion that a fact settles.** Add `file:x#banned@al
 
 ### Revisions
 
-E17. **The ends of a span.** A fact written at 10 and retired at 20 counts at 10 and at 19, and not at 9 or 20. Tests G1, G2.
+E17. **The ends of a span.** A fact written at 10 and retired at 20 counts at 10 and at 19, and not at 9 or 20. One that overlapping writes add and retire at 10 doesn't count at 10. Tests G1, G2.
 
 E18. **A retired relation and a later one of the same name.** A fact is written at 12. Its relation is retired at 20, and another of the same name is introduced at 30. The fact counts at 15, and not at 25 or 35: it refers to the first relation. Tests G13.
 
