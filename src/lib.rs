@@ -1,4 +1,6 @@
+mod endpoint;
 mod evaluate;
+mod event;
 mod fact;
 mod head;
 mod read;
@@ -10,7 +12,9 @@ mod term;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+pub use endpoint::{Endpoint, ReaderFactory};
 pub use evaluate::{DepthLimit, EvaluationError, Verdict, evaluate};
+pub use event::{Event, EventId, EventStore, ProcessId, Question, Reason, Recording, Reply};
 pub use fact::{Fact, FactReader, Identity, Resource, ResourceId, Subject, Subjectset};
 pub use head::{HeadReader, NoRevision, head_revision};
 pub use read::{ReadError, Revision};

@@ -1,8 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 use crate::{
-    Bytecode, EvaluationError, FactReader, ReadError, RelationId, RelationReader, Revision,
-    Subject, Subjectset,
+    Bytecode, EvaluationError, FactReader, ReadError, Relation, RelationId, RelationReader,
+    Revision, Subject, Subjectset,
 };
 
 pub(crate) type List = Arc<[(Subject, Revision)]>;
@@ -12,6 +12,15 @@ pub(crate) enum Rule {
     Unknown,
     Absent,
     Live { epoch: Revision, rewrite: Bytecode },
+}
+
+impl From<Relation> for Rule {
+    fn from(live: Relation) -> Self {
+        Self::Live {
+            epoch: live.epoch,
+            rewrite: live.rewrite,
+        }
+    }
 }
 
 pub(crate) fn relation_of(set: &Subjectset) -> RelationId {
@@ -56,6 +65,10 @@ where
         }
     }
 
+    pub(crate) fn hold(&mut self, id: RelationId, live: Relation) {
+        self.rules.insert(id, live.into());
+    }
+
     fn known<T>(&mut self, read: Result<T, ReadError>) -> Option<T> {
         read.map_err(|error| self.met.note(&error)).ok()
     }
@@ -66,10 +79,7 @@ where
         }
         let read = self.relations.relation(relation).await;
         let rule = match self.known(read) {
-            Some(Some(live)) => Rule::Live {
-                epoch: live.epoch,
-                rewrite: live.rewrite,
-            },
+            Some(Some(live)) => live.into(),
             Some(None) => Rule::Absent,
             None => Rule::Unknown,
         };

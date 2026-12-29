@@ -17,6 +17,8 @@ Sungma's Check service: answers whether a subject holds a relation on an object
 
 `evaluate` takes a `RelationReader` and a `FactReader` created at one revision, a subjectset, a subject and a `DepthLimit`, and gives a `Verdict`: member, with the facts that show it, or not member. When what it read can't settle the answer, it gives an `EvaluationError`, which must never be taken for not member.
 
+`Endpoint` serves a request from a caller, with no transport of its own. `serve` takes the caller's identity and a `Question`, and gives a `Reply`: member or not member with its revision, an error that says whether to retry, or a refusal. The question is evaluated only for a caller who is a reader of the relation asked about, and one `Event` is recorded in an `EventStore` before the reply. The deployment supplies the `HeadReader`, a `ReaderFactory`, the subjectset that holds each relation's readers, the event store, the event ids, the process's id and the depth limit. Each `Endpoint` counts its own events from zero, so each needs a process id that no other has had, one from before a restart included.
+
 ## Development
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test Sungma-check, and what a pull request needs. [docs/notes/releases.md](docs/notes/releases.md) says how a release is cut, built and signed.

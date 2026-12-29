@@ -1,5 +1,10 @@
+#![allow(dead_code)]
+
+use proptest::{prelude::Strategy, sample::select};
 use sungma_check::{
-    Identity, NameId, NamespaceId, ReadError, RelationId, Resource, ResourceId, Subject, Subjectset,
+    Bytecode, Identity, NameId, NamespaceId, ReadError, RelationId, Resource, ResourceId, Revision,
+    Subject, Subjectset,
+    testkit::{Expr, History},
 };
 
 pub type TestResult = Result<(), ReadError>;
@@ -16,6 +21,31 @@ pub const PARENT: NameId = NameId(6);
 
 pub fn down() -> ReadError {
     ReadError::Failed("down".into())
+}
+
+pub fn garbled() -> ReadError {
+    ReadError::BadData("garbled".into())
+}
+
+pub fn any_error() -> impl Strategy<Value = ReadError> {
+    select(vec![down(), garbled()])
+}
+
+pub fn computed(name: NameId) -> Expr {
+    Expr::Computed(name)
+}
+
+pub fn excl(base: Expr, excluded: Expr) -> Expr {
+    Expr::Exclusion(Box::new(base), Box::new(excluded))
+}
+
+pub fn declare(
+    history: History,
+    at: u64,
+    id: RelationId,
+    rewrite: &Expr,
+) -> Result<History, ReadError> {
+    Ok(history.declare(Revision(at), id, Bytecode::new(rewrite.words())?))
 }
 
 pub fn id(namespace: NamespaceId, name: NameId) -> RelationId {
@@ -38,4 +68,8 @@ pub fn set(namespace: NamespaceId, id: &str, relation: NameId) -> Subjectset {
 
 pub fn identity(name: &str) -> Subject {
     Subject::Identity(Identity::new(name))
+}
+
+pub fn file(relation: NameId) -> Subjectset {
+    set(FILE, "x", relation)
 }
