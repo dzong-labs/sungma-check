@@ -24,8 +24,12 @@ def Memory.fresh : Memory := ⟨0, none⟩
 asking. -/
 def Memory.hear (m : Memory) (r : Nat) : Memory := { m with newest := max m.newest r }
 
-/-- The store answers `l` to an ask made after the timer read `mark`. -/
-def Memory.answered (m : Memory) (mark l : Nat) : Memory := ⟨max m.newest l, some ⟨mark, l⟩⟩
+/-- The store answers `l` to an ask made after the timer read `mark`. Checks may ask
+at once, so an answer can come after one to a later ask, whose age then stands. -/
+def Memory.answered (m : Memory) (mark l : Nat) : Memory :=
+  ⟨max m.newest l, some (match m.asked with
+    | some a => if mark ≤ a.mark then a else ⟨mark, l⟩
+    | none => ⟨mark, l⟩)⟩
 
 inductive Choice where
   | read (R : Nat)
@@ -76,11 +80,19 @@ theorem honest_hear (honest : Honest acked timer m) (r : Nat) : Honest acked tim
     let ⟨le, rest⟩ := honest a h
     ⟨Nat.le_trans le (Nat.le_max_left _ _), rest⟩
 
-theorem honest_answered {marked q : Nat} (order : marked ≤ q) (a5 : Covers acked l q) :
-    Honest acked timer (m.answered (timer marked) l) := by
+theorem honest_answered {marked q : Nat} (honest : Honest acked timer m) (order : marked ≤ q)
+    (a5 : Covers acked l q) : Honest acked timer (m.answered (timer marked) l) := by
+  have new : l ≤ max m.newest l ∧ ∃ marked' q, timer marked = timer marked' ∧ marked' ≤ q ∧
+      Covers acked l q := ⟨Nat.le_max_right _ _, marked, q, rfl, order, a5⟩
   intro a h
-  cases h
-  exact ⟨Nat.le_max_right _ _, marked, q, rfl, order, a5⟩
+  unfold Memory.answered at h
+  cases last : m.asked with
+  | none => simp [last] at h; subst h; exact new
+  | some b =>
+    simp only [last, Option.some.injEq] at h
+    split at h <;> subst h
+    · exact ⟨Nat.le_trans (honest b last).1 (Nat.le_max_left _ _), (honest b last).2⟩
+    · exact new
 
 /-! ## What it knows of was reported -/
 

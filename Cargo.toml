@@ -27,6 +27,10 @@ required-features = ["testkit"]
 name = "readers"
 required-features = ["testkit"]
 
+[[test]]
+name = "revision"
+required-features = ["testkit"]
+
 [[example]]
 name = "lean-cases"
 required-features = ["testkit"]

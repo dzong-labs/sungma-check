@@ -1,3 +1,4 @@
+mod choose;
 mod evaluate;
 mod fact;
 mod read;
@@ -9,6 +10,7 @@ mod term;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
+pub use choose::{LatestReader, NoRevision, RevisionChooser, Timer};
 pub use evaluate::{DepthLimit, EvaluationError, Verdict, evaluate};
 pub use fact::{Fact, FactReader, Identity, Resource, ResourceId, Subject, Subjectset};
 pub use read::{ReadError, Revision};

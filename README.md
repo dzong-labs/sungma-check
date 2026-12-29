@@ -13,6 +13,8 @@ Sungma's Check service: answers whether a subject holds a relation on an object
 
 ## Use
 
+A `RevisionChooser` chooses the revision a check reads at. A process keeps one, made from a `LatestReader`, a `Timer` and a maximum age. With a floor, `choose` asks the store only when its last answer is older than that or the floor is newer than what it knows. With none, it always asks. The floor is the oldest revision the caller accepts. `hear` takes a revision that the store has reported as its latest and the process learned of some other way, never one that a caller sent. The `Timer` must go on counting while the machine sleeps. On Linux `CLOCK_BOOTTIME` does, and `std::time::Instant` doesn't.
+
 `evaluate` takes a `RelationReader` and a `FactReader` created at one revision, a subjectset, a subject and a `DepthLimit`, and gives a `Verdict`: member, with the facts that show it, or not member. When what it read can't settle the answer, it gives an `EvaluationError`, which must never be taken for not member.
 
 ## Development

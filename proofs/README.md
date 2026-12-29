@@ -147,6 +147,8 @@ G11 holds mostly by construction: a `Reply` is a refusal or a `Result`, and the 
 - That a real `Store` gives the view at `R` (A1). `Reflects` says what it has to give, and `store_agrees` shows a completion only for the stores of the examples.
 - Restoring a retired namespace or relation.
 - A request refused for its grammar, its size or its subject token, and what such an event holds.
+- What a process hears of while a check waits for the store's answer. `Revision.choose` takes the newest revision known from before the ask. The Rust takes the newest known when the answer comes.
+- A latest that reads as bad data. `Revision.choose` has one case for a store that can't be asked, and says to retry. The Rust tells the two apart, and says not to retry for bad data (G14).
 - G17 as a guarantee on calls. Of the evaluator that stops early, `limited_path`, `reads_and_walks_once` and `walked_bounded` say what it asks of an evaluation.
 - That no key or token appears in a result, a refusal, an event or a log (G18).
 - Of the events kept apart: when an attempt is too fast to record, the interval at which counts are given, that a process that stops loses at most one interval's counts, and that the event store has room of their own for them.
