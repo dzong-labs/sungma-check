@@ -146,6 +146,35 @@ theorem two_reasons :
       [.failedRead, .badData] := by
   decide
 
+/-! ## Trouble while asking who may ask -/
+
+def opsTeam : Subjectset := ⟨⟨"team", "ops"⟩, "member"⟩
+
+/-- alice is a reader by her own fact. The readers also take in `team:ops#member`,
+whose facts read as `ops`, and `asked` is what the question is about. -/
+def secondPath (asked : Facts) (ops : Read (List (Subject × Nat))) : Store :=
+  let St := store rules ((members eng, alice) :: (members eng, .set opsTeam) :: asked)
+  ⟨St.rule, fun n => if n = opsTeam then ops else St.facts n⟩
+
+/-- A1, G14: alice is let through and is contradictory in what she asks about. A
+failed read of the other path is in the event, and the error says to retry. Bad
+data there is in it too, and doesn't. With neither, the reason is the
+contradiction. -/
+theorem failed_read_while_asking :
+    let of (ops : Read (List (Subject × Nat))) : Event :=
+      eventOf (asks (viewers file) alice) { now with store := fun _ => secondPath e15 ops }
+    (of .failed).reply = .answer (.error true) ∧ (of .failed).reasons = [.failedRead] ∧
+      (of .bad).reply = .answer (.error false) ∧ (of .bad).reasons = [.badData] ∧
+      (of (.ok [])).reply = .answer (.error false) ∧ (of (.ok [])).reasons = [.contradictory] := by
+  decide
+
+/-- G9: the same failed read leaves a verdict the question's reads decide, and the
+event holds no reason. -/
+theorem verdict_despite_failed_read :
+    let e := eventOf asks { now with store := fun _ => secondPath [(viewers file, bob)] .failed }
+    e.reply = .answer (.member 1) ∧ e.reasons = [] := by
+  decide
+
 /-! ## Choosing `R`: E20 and E21 -/
 
 /-- E20: a floor ahead of the latest revision gets an error that says to retry,
@@ -632,22 +661,22 @@ theorem one_view_is_met :
     ∃ calls, Meets calls ∧ OneView calls (fun _ => doc facts) ∧
       ∃ c, calls c ∧ c.result = .member 1 := by
   have m := Service.meets
+  have through : (evaluate (store rules facts) 10 ⟨members eng, alice, none⟩ 1).result =
+      .member 1 := by decide
   let calls : Call → Prop := fun c => Service.Calls c ∧ ∀ R, c.revision = some R → c.reads = doc facts
   have completes : (doc facts).Completes (store rules facts).answers.reads := by
     refine store_completes (fun _ => rfl) (fun _ _ => Iff.rfl) fun n s mem => ?_
     simp [facts] at mem
     rcases mem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> decide
-  let c := call (store rules facts) 10 (asks).question 1 true (doc facts)
-    (completes_of_reads completes _)
+  let c := checkedCall (store rules facts) 10 ⟨members eng, alice, none⟩ (asks).question 1 true
+    (doc facts) (completes_of_reads completes _)
   refine ⟨calls, ⟨fun c h => m.sound c h.1, fun c h => m.complete c h.1,
     fun c h => m.grounded c h.1, fun c h => m.latest c h.1, fun c h => m.noGuesses c h.1,
     fun c h => m.decides c h.1, fun c h => m.saysWhenToRetry c h.1⟩, fun c h => h.2, c,
-    ⟨.inl ⟨_, _, _, _, _, _, _, rfl⟩, fun _ _ => rfl⟩, ?_⟩
-  change (evaluate (store rules facts) 10 (asks).question 1).result = .member 1
-  have : (match (evaluate (store rules facts) 10 (asks).question 1).result with
-    | .member 1 => true | _ => false) = true := by decide
-  split at this
-  next h => exact h
-  next => cases this
+    ⟨.inl ⟨_, _, _, _, _, _, _, _, through, rfl⟩, fun _ _ => rfl⟩, ?_⟩
+  change (combined (store rules facts) (evaluate (store rules facts) 10 ⟨members eng, alice, none⟩ 1)
+    (evaluate (store rules facts) 10 (asks).question 1)).result = .member 1
+  refine (combined_verdict (.inl rfl)).2 ?_
+  decide
 
 end SungmaCheck.ServiceCases

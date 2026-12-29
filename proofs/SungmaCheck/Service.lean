@@ -99,6 +99,42 @@ def chosen (m : Moment) (r : Request) : Choice :=
 caller is a reader included. -/
 def unevaluated (retry : Bool) : Outcome := ⟨.error retry, [], [], false⟩
 
+theorem any_append (St : Store) (first own : List Subjectset) :
+    anyFailed St (first ++ own) = (anyFailed St first || anyFailed St own) ∧
+      anyBad St (first ++ own) = (anyBad St first || anyBad St own) := by
+  constructor <;>
+  · simp only [anyFailed, anyBad, ruleReads, judgeReads, factReads, sources, List.flatMap_append,
+      List.filter_append, List.any_append]
+    ac_rfl
+
+/-- A1: one check's two evaluations together, `first` of who may ask and `out` of
+the question. The verdict and its grounds are the question's. -/
+def combined (St : Store) (first out : Outcome) : Outcome :=
+  ⟨match out.result with
+    | .error again => .error (again || anyFailed St first.followed)
+    | verdict => verdict,
+    out.grounds, first.followed ++ out.followed, first.limited || out.limited⟩
+
+theorem combined_verdict {St : Store} {first out : Outcome} {verdict : Result} {T : Nat}
+    (is : verdict = .member T ∨ verdict = .notMember T) :
+    (combined St first out).result = verdict ↔ out.result = verdict := by
+  unfold combined
+  cases out.result <;> rcases is with rfl | rfl <;> simp
+
+theorem combined_retry {St : Store} {limit : Nat} {q : Question} {R : Nat} {first : Outcome}
+    {again : Bool} (h : (combined St first (evaluate St limit q R)).result = .error again) :
+    again = true ↔
+      anyFailed St (combined St first (evaluate St limit q R)).followed = true ∨
+        ¬ q.Accepts R := by
+  simp only [combined] at h
+  split at h
+  next b is =>
+    cases h
+    change _ ↔ anyFailed St (first.followed ++ (evaluate St limit q R).followed) = true ∨ _
+    rw [(any_append _ _ _).1, Bool.or_eq_true, Bool.or_eq_true,
+      (says St limit q R _ (made_agrees _ _)).retry b is, or_comm, or_assoc]
+  next no => exact (no _ h).elim
+
 section
 variable (reader : Question → Nat → Subjectset) (limit : Nat)
 
@@ -108,37 +144,41 @@ epoch of `N/r`, and `reader` says which subjectset that relation's readers are. 
 def readerCheck (m : Moment) (r : Request) (R p : Nat) : Outcome :=
   evaluate (m.store R) limit ⟨reader r.question p, r.asker, none⟩ R
 
-/-- Why the caller isn't let through at `R`, or `none` if it is: it was found not
-to be a reader, or that couldn't be settled, and then each cause. -/
-def refusal (m : Moment) (r : Request) (R : Nat) : Option (List Reason) :=
+/-- The evaluation of who may ask that lets the caller through at `R`, or why it
+isn't let through: it was found not to be a reader, or that couldn't be settled,
+and then each cause. -/
+def admit (m : Moment) (r : Request) (R : Nat) : Except (List Reason) Outcome :=
   match (m.store R).rule r.question.set with
   | .ok (some (_, p)) =>
-    match (readerCheck reader limit m r R p).result with
-    | .member _ => none
-    | .notMember _ => some [.notReader]
-    | .error _ => some (reasons m.names (m.store R) ⟨reader r.question p, r.asker, none⟩ R
-        (readerCheck reader limit m r R p))
-  | .ok none => some [.notReader]
-  | .failed => some [.failedRead]
-  | .bad => some [.badData]
+    let first := readerCheck reader limit m r R p
+    match first.result with
+    | .member _ => .ok first
+    | .notMember _ => .error [.notReader]
+    | .error _ => .error (reasons m.names (m.store R) ⟨reader r.question p, r.asker, none⟩ R first)
+  | .ok none => .error [.notReader]
+  | .failed => .error [.failedRead]
+  | .bad => .error [.badData]
+
+def checked (m : Moment) (r : Request) (R : Nat) (first : Outcome) : Outcome :=
+  combined (m.store R) first (evaluate (m.store R) limit r.question R)
 
 /-- The question's outcome, or `none` for a refusal. -/
 def serve (m : Moment) (r : Request) : Option Outcome :=
   match chosen m r with
   | .read R =>
-    match refusal reader limit m r R with
-    | none => some (evaluate (m.store R) limit r.question R)
-    | some _ => none
+    match admit reader limit m r R with
+    | .ok first => some (checked limit m r R first)
+    | .error _ => none
   | why => some (unevaluated why.retry)
 
 /-- The event of a request, a refused one included (G10). -/
 def event (m : Moment) (r : Request) (id process number : Nat) : Event :=
   match chosen m r with
   | .read R =>
-    match refusal reader limit m r R with
-    | some because => ⟨id, process, number, r, .refused, some R, [], because⟩
-    | none =>
-      let out := evaluate (m.store R) limit r.question R
+    match admit reader limit m r R with
+    | .error because => ⟨id, process, number, r, .refused, some R, [], because⟩
+    | .ok first =>
+      let out := checked limit m r R first
       ⟨id, process, number, r, .answer out.result, some R, out.grounds,
         reasons m.names (m.store R) r.question R out⟩
   | .ahead latest => ⟨id, process, number, r, .answer (.error true), some latest, [], [.tokenAhead]⟩
@@ -547,16 +587,18 @@ variable {reader : Question → Nat → Subjectset} {limit process : Nat} {m : M
 
 /-- G12: a caller let through is a member of the readers of the relation live at
 `R`. -/
-theorem let_through (h : refusal reader limit m r R = none) :
+theorem let_through {first : Outcome} (h : admit reader limit m r R = .ok first) :
     ∃ x p, (m.store R).rule r.question.set = .ok (some (x, p)) ∧
-      (readerCheck reader limit m r R p).result = .member R := by
-  unfold refusal at h
+      first = readerCheck reader limit m r R p ∧ first.result = .member R := by
+  unfold admit at h
   split at h
   next x p live =>
+    dsimp only at h
     split at h
     next T member =>
+      cases h
       have := (says (m.store R) limit _ R _ (made_agrees _ _)).member T member
-      exact ⟨x, p, live, this.1 ▸ member⟩
+      exact ⟨x, p, live, rfl, this.1 ▸ member⟩
     next => cases h
     next => cases h
   next => cases h
@@ -566,10 +608,10 @@ theorem let_through (h : refusal reader limit m r R = none) :
 /-- G12: the question is evaluated only for a reader, at the same revision from
 the same store. -/
 theorem serve_at (at_ : chosen m r = .read R) (h : serve reader limit m r = some out) :
-    out = evaluate (m.store R) limit r.question R ∧ refusal reader limit m r R = none := by
+    ∃ first, admit reader limit m r R = .ok first ∧ out = checked limit m r R first := by
   simp only [serve, at_] at h
   split at h
-  next through => exact ⟨(Option.some.inj h).symm, through⟩
+  next first through => exact ⟨first, through, (Option.some.inj h).symm⟩
   next => cases h
 
 /-- G4, G14: with nothing to read at, the error is given before anything is evaluated, and says
@@ -586,8 +628,8 @@ says why. -/
 theorem refused_event {id number : Nat}
     (h : (event reader limit m r id process number).reply = .refused) :
     ∃ R, chosen m r = .read R ∧ serve reader limit m r = none ∧
-      refusal reader limit m r R =
-        some (event reader limit m r id process number).reasons := by
+      admit reader limit m r R =
+        .error (event reader limit m r id process number).reasons := by
   unfold event at h ⊢
   split at h
   next R at_ =>
@@ -601,8 +643,10 @@ theorem served_verdict_revision (h : serve reader limit m r = some out) {T : Nat
     (verdict : out.result.AnswersAt T) : chosen m r = .read T ∧ r.question.Accepts T := by
   cases at_ : chosen m r with
   | read R =>
-    obtain ⟨rfl, _⟩ := serve_at at_ h
+    obtain ⟨_, _, rfl⟩ := serve_at at_ h
     have sound := says (m.store R) limit r.question R _ (made_agrees _ _)
+    replace verdict : (evaluate (m.store R) limit r.question R).result.AnswersAt T :=
+      verdict.imp (combined_verdict (.inl rfl)).1 (combined_verdict (.inr rfl)).1
     rcases verdict with v | v
     · obtain ⟨rfl, accepts, _⟩ := sound.member T v
       exact ⟨rfl, accepts⟩
@@ -626,13 +670,13 @@ theorem one_snapshot (at_ : chosen m r = .read R) (h : serve reader limit m r = 
         S.In (reader r.question p) r.asker) ∧
       (∀ T, out.result = .member T → S.In r.question.set r.question.subject) ∧
       (∀ T, out.result = .notMember T → S.Out r.question.set r.question.subject) := by
-  obtain ⟨rfl, through⟩ := serve_at at_ h
-  obtain ⟨x, p, live, member⟩ := let_through through
+  obtain ⟨_, through, rfl⟩ := serve_at at_ h
+  obtain ⟨x, p, live, rfl, member⟩ := let_through through
   have asked := verdicts_from_reads_made (m.store R) limit ⟨reader r.question p, r.asker, none⟩ R
   have question := verdicts_from_reads_made (m.store R) limit r.question R
   exact ⟨⟨x, p, live, (asked.1 _ member).2 S (completes_of_reads c _)⟩,
-    fun T h => (question.1 T h).2 S (completes_of_reads c _),
-    fun T h => question.2 T h S (completes_of_reads c _)⟩
+    fun T h => (question.1 T ((combined_verdict (.inl rfl)).1 h)).2 S (completes_of_reads c _),
+    fun T h => question.2 T ((combined_verdict (.inr rfl)).1 h) S (completes_of_reads c _)⟩
 
 /-- G12: a caller that isn't a reader, by what the reads give, is refused. -/
 theorem not_a_reader_is_refused (at_ : chosen m r = .read R)
@@ -650,7 +694,8 @@ theorem refused_unless_live (at_ : chosen m r = .read R)
     (no : ∀ x p, (m.store R).rule r.question.set ≠ .ok (some (x, p))) :
     serve reader limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
-    let ⟨x, p, live, _⟩ := let_through (serve_at at_ h).2
+    let ⟨_, through, _⟩ := serve_at at_ h
+    let ⟨x, p, live, _⟩ := let_through through
     no x p live
 
 /-- G12: the readers of a retired relation aren't readers of a later one of the
@@ -700,10 +745,10 @@ construction: the names reach only the reasons, which are the event's. -/
 theorem reply_ignores_names (N : Names) (id number : Nat) :
     (event reader limit { m with names := N } r id process number).reply =
       (event reader limit m r id process number).reply := by
-  have same : ∀ R, (refusal reader limit { m with names := N } r R).isSome =
-      (refusal reader limit m r R).isSome := by
+  have same : ∀ R, (admit reader limit { m with names := N } r R).toOption =
+      (admit reader limit m r R).toOption := by
     intro R
-    unfold refusal
+    unfold admit
     dsimp only
     split
     · rw [show readerCheck reader limit { m with names := N } r R =
@@ -716,32 +761,29 @@ theorem reply_ignores_names (N : Names) (id number : Nat) :
   split
   next R _ =>
     specialize same R
-    cases a : refusal reader limit { m with names := N } r R <;>
-      cases b : refusal reader limit m r R <;> simp [a, b] at same ⊢
+    cases a : admit reader limit { m with names := N } r R <;>
+      cases b : admit reader limit m r R <;> simp [a, b, Except.toOption] at same ⊢
+    subst same
+    rfl
   all_goals rfl
 
-/-- G14: the event of an error the evaluator gave holds what its retry flag was
-taken from. -/
-theorem retry_by_reasons (N : Names) (St : Store) (q : Question) (R : Nat) {again : Bool}
-    (h : (evaluate St limit q R).result = .error again) :
-    again = true ↔ .failedRead ∈ reasons N St q R (evaluate St limit q R) ∨
-      .tokenAhead ∈ reasons N St q R (evaluate St limit q R) := by
-  rw [(says St limit q R _ (made_agrees _ _)).retry again h]
-  have late : ¬ q.Accepts R ↔ ahead q R = true :=
-    (not_congr (accepts_iff q R)).trans Classical.not_not
+theorem error_reasons {N : Names} {St : Store} {q : Question} {R : Nat} {out : Outcome}
+    {again : Bool} (h : out.result = .error again) :
+    (.failedRead ∈ reasons N St q R out ↔ anyFailed St out.followed = true) ∧
+      (.badData ∈ reasons N St q R out ↔ anyBad St out.followed = true) ∧
+      (.tokenAhead ∈ reasons N St q R out ↔ ahead q R = true) := by
   have listed : ∀ failed bad late limited : Bool,
       let l := causeList failed bad late limited
       let held := if l.isEmpty then [.contradictory] else l
-      failed = true ∨ late = true ↔ .failedRead ∈ held ∨ .tokenAhead ∈ held := by decide
-  simp only [late, reasons, h]
+      (.failedRead ∈ held ↔ failed = true) ∧ (.badData ∈ held ↔ bad = true) ∧
+        (.tokenAhead ∈ held ↔ late = true) := by decide
+  simp only [reasons, h, causes]
   exact listed _ _ _ _
 
-/-- An event says `contradictory` only of a subject that is, in every snapshot
-that agrees with the reads made. -/
-theorem contradictory_reason {N : Names} {St : Store} {q : Question} {R : Nat}
-    (h : .contradictory ∈ reasons N St q R (evaluate St limit q R))
-    (c : S.Completes (made St (evaluate St limit q R).followed)) :
-    S.Contradictory q.set q.subject := by
+theorem contradictory_causes {N : Names} {St : Store} {q : Question} {R : Nat} {out : Outcome}
+    (h : .contradictory ∈ reasons N St q R out) :
+    (∃ again, out.result = .error again) ∧ anyFailed St out.followed = false ∧
+      anyBad St out.followed = false ∧ ahead q R = false ∧ out.limited = false := by
   unfold reasons at h
   split at h
   next again error =>
@@ -749,10 +791,72 @@ theorem contradictory_reason {N : Names} {St : Store} {q : Question} {R : Nat}
     next empty =>
       simp only [List.isEmpty_iff, causes, causeList, List.append_eq_nil_iff] at empty
       obtain ⟨⟨⟨failed, bad⟩, late⟩, limited⟩ := empty
-      exact contradictory_of_error error (by simpa using failed) (by simpa using bad)
-        ((accepts_iff q R).2 (by simpa using late)) (by simpa using limited) c
+      exact ⟨⟨again, error⟩, by simpa using failed, by simpa using bad, by simpa using late,
+        by simpa using limited⟩
     next => simp [causes, causeList] at h
   next => split at h <;> simp at h
+
+/-- An event says `contradictory` only of a subject that is, in every snapshot
+that agrees with the reads made. -/
+theorem contradictory_reason {N : Names} {St : Store} {q : Question} {R : Nat}
+    (h : .contradictory ∈ reasons N St q R (evaluate St limit q R))
+    (c : S.Completes (made St (evaluate St limit q R).followed)) :
+    S.Contradictory q.set q.subject :=
+  let ⟨⟨_, error⟩, failed, bad, late, limited⟩ := contradictory_causes h
+  contradictory_of_error error failed bad ((accepts_iff q R).2 (Bool.eq_false_iff.1 late)) limited c
+
+theorem let_through_event {id number : Nat} {first : Outcome} (at_ : chosen m r = .read R)
+    (through : admit reader limit m r R = .ok first) :
+    let e := event reader limit m r id process number
+    e.reply = .answer (checked limit m r R first).result ∧ e.revision = some R ∧
+      e.grounds = (evaluate (m.store R) limit r.question R).grounds ∧
+      e.reasons = reasons m.names (m.store R) r.question R (checked limit m r R first) := by
+  simp [event, at_, through, checked, combined]
+
+/-- G14: the event of an error holds a failed read, or bad data, exactly when
+either evaluation met one. -/
+theorem error_holds_both_evaluations {first : Outcome} {again : Bool}
+    (h : (checked limit m r R first).result = .error again) :
+    let held := reasons m.names (m.store R) r.question R (checked limit m r R first)
+    let own := (evaluate (m.store R) limit r.question R).followed
+    (.failedRead ∈ held ↔
+        anyFailed (m.store R) first.followed = true ∨ anyFailed (m.store R) own = true) ∧
+      (.badData ∈ held ↔
+        anyBad (m.store R) first.followed = true ∨ anyBad (m.store R) own = true) := by
+  intro held own
+  have holds := error_reasons (N := m.names) (St := m.store R) (q := r.question) (R := R) h
+  rw [← Bool.or_eq_true, ← Bool.or_eq_true, ← (any_append _ _ _).1, ← (any_append _ _ _).2]
+  exact ⟨holds.1, holds.2.1⟩
+
+/-- G14: the event of an error a caller let through gets holds what its retry
+flag was taken from. -/
+theorem checked_retry_by_reasons {first : Outcome} {again : Bool}
+    (h : (checked limit m r R first).result = .error again) :
+    let held := reasons m.names (m.store R) r.question R (checked limit m r R first)
+    again = true ↔ .failedRead ∈ held ∨ .tokenAhead ∈ held := by
+  intro held
+  have holds := error_reasons (N := m.names) (St := m.store R) (q := r.question) (R := R) h
+  rw [combined_retry h, holds.1, holds.2.2, accepts_iff, Classical.not_not]
+  rfl
+
+/-- An event of a caller let through says `contradictory` only of a subject that
+is, in every snapshot that agrees with the question's reads. -/
+theorem checked_contradictory_reason {first : Outcome}
+    (h : .contradictory ∈
+      reasons m.names (m.store R) r.question R (checked limit m r R first))
+    (c : S.Completes (made (m.store R) (evaluate (m.store R) limit r.question R).followed)) :
+    S.Contradictory r.question.set r.question.subject := by
+  obtain ⟨⟨_, error⟩, failed, bad, late, limited⟩ := contradictory_causes h
+  change anyFailed _ (first.followed ++ _) = false at failed
+  change anyBad _ (first.followed ++ _) = false at bad
+  rw [(any_append _ _ _).1, Bool.or_eq_false_iff] at failed
+  rw [(any_append _ _ _).2, Bool.or_eq_false_iff] at bad
+  simp only [checked, combined, Bool.or_eq_false_iff] at error limited
+  split at error
+  next _ is =>
+    exact contradictory_of_error is failed.2 bad.2
+      ((accepts_iff _ R).2 (Bool.eq_false_iff.1 late)) limited.2 c
+  next no => exact (no _ error).elim
 
 end
 
@@ -783,11 +887,77 @@ def unevaluatedCall (q : Question) (why : Choice) (recorded : Bool) (S : Snapsho
   result := if recorded then .error why.retry else .error true
   grounds := []
 
-/-- Every call the piece can make: the evaluator's, and those with nothing to read
-at. -/
+/-- The call of a check that lets the caller through: the evaluator's of the
+question, with what the evaluation of `asked`, who may ask, met as well. -/
+def checkedCall (St : Store) (limit : Nat) (asked q : Question) (R : Nat) (recorded : Bool)
+    (S : Snapshot) (completes : S.Completes (made St (evaluate St limit q R).followed)) : Call :=
+  let own := Evaluator.call St limit q R recorded S completes
+  let out := combined St (evaluate St limit asked R) (evaluate St limit q R)
+  { own with
+    unread := fun none_ => (nomatch none_)
+    failedRead := anyFailed St out.followed = true
+    badData := anyBad St out.followed = true
+    unknown := fun failed bad => own.unknown
+      (fun h => failed ((any_append _ _ _).1.trans (Bool.or_eq_true _ _ ▸ .inr h)))
+      (fun h => bad ((any_append _ _ _).2.trans (Bool.or_eq_true _ _ ▸ .inr h)))
+    limited := out.limited = true
+    result := if recorded then out.result else .error true }
+
+def CheckedCalls (c : Call) : Prop :=
+  ∃ St limit asked q R recorded S completes, (evaluate St limit asked R).result = .member R ∧
+    c = checkedCall St limit asked q R recorded S completes
+
+/-- Every call the piece can make: those that let the caller through, and those
+with nothing to read at. -/
 def Calls (c : Call) : Prop :=
-  Evaluator.Calls c ∨ ∃ q reply recorded S, (∀ R, choose q.floor reply ≠ .read R) ∧
+  CheckedCalls c ∨ ∃ q reply recorded S, (∀ R, choose q.floor reply ≠ .read R) ∧
     c = unevaluatedCall q (choose q.floor reply) recorded S
+
+/-- G1, G2, G3, G4, G6, G9 and G14 on the calls that let the caller through. -/
+theorem checked_meets : Meets CheckedCalls := by
+  have facts : ∀ c, CheckedCalls c →
+      (∀ T, c.result = .member T → (c.revision = some T ∧ c.question.Accepts T) ∧ ¬ c.limited ∧
+        c.recorded ∧ c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
+      (∀ T, c.result = .notMember T → (c.revision = some T ∧ c.question.Accepts T) ∧
+        ¬ c.limited ∧ c.recorded ∧ c.got.DecidedOut c.question.set c.question.subject) := by
+    rintro _ ⟨St, limit, asked, q, R, recorded, S, completes, through, rfl⟩
+    have sound := says St limit q R (got St (evaluate St limit q R).followed S) (got_agrees _ _ _)
+    have first := ((says St limit asked R _ (made_agrees _ _)).member R through).2.2.1
+    have within : (evaluate St limit q R).limited = false →
+        ¬ (checkedCall St limit asked q R recorded S completes).limited := by
+      intro own
+      simp [checkedCall, combined, first, own]
+    refine ⟨fun T h => ?_, fun T h => ?_⟩
+    · obtain ⟨rec, h⟩ := verdict_recorded (.inl rfl) h
+      obtain ⟨rfl, accepts, limit, isIn, cites⟩ :=
+        sound.member T ((combined_verdict (.inl rfl)).1 h)
+      exact ⟨⟨rfl, accepts⟩, within limit, rec, isIn, cites⟩
+    · obtain ⟨rec, h⟩ := verdict_recorded (.inr rfl) h
+      obtain ⟨rfl, accepts, limit, isOut⟩ := sound.notMember T ((combined_verdict (.inr rfl)).1 h)
+      exact ⟨⟨rfl, accepts⟩, within limit, rec, isOut⟩
+  obtain ⟨g1, g2, g3, g4, g6⟩ := meets_of_verdicts facts
+  refine ⟨g1, g2, g3, g4, g6, ?_, ?_⟩
+  · rintro _ ⟨St, limit, asked, q, R, recorded, S, completes, through, rfl⟩ T decides at_ accepts
+      unlimited rec
+    cases at_
+    have sound := says St limit q R (got St (evaluate St limit q R).followed S) (got_agrees _ _ _)
+    change recorded = true at rec
+    subst rec
+    exact (sound.decides decides accepts
+      (Bool.eq_false_iff.2 fun own => unlimited (by simp [checkedCall, combined, own]))).imp
+      (combined_verdict (.inl rfl)).2 (combined_verdict (.inr rfl)).2
+  · rintro _ ⟨St, limit, asked, q, R, recorded, S, completes, through, rfl⟩ again h
+    rw [Call.ahead_iff (R := R) rfl]
+    cases recorded with
+    | false =>
+      cases h
+      exact ⟨fun _ => .inr (.inr Bool.false_ne_true), fun _ => rfl⟩
+    | true =>
+      refine (combined_retry h).trans ⟨fun x => x.imp id .inl, fun x => ?_⟩
+      rcases x with x | x | x
+      · exact .inl x
+      · exact .inr x
+      · exact (x rfl).elim
 
 theorem unevaluated_event {reader : Question → Nat → Subjectset} {limit process id number : Nat}
     {m : Moment} {r : Request} (none_ : ∀ R, chosen m r ≠ .read R) :
@@ -801,30 +971,30 @@ theorem unevaluated_event {reader : Question → Nat → Subjectset} {limit proc
 
 /-- The piece's calls meet G1, G2, G3, G4, G6, G9 and G14. -/
 theorem meets : Meets Calls := by
-  have evaluator := Evaluator.meets
+  have through := checked_meets
   have no : ∀ q reply rec S R,
       ¬ (unevaluatedCall q (choose q.floor reply) rec S).result.AnswersAt R := by
     intro q reply rec S R h
     cases rec <;> rcases h with h | h <;> cases h
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
-    · exact evaluator.sound c hc R h
+    · exact through.sound c hc R h
     · exact (no _ _ _ _ R (.inl h)).elim
   · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
-    · exact evaluator.complete c hc R h
+    · exact through.complete c hc R h
     · exact (no _ _ _ _ R (.inr h)).elim
   · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
-    · exact evaluator.grounded c hc R h
+    · exact through.grounded c hc R h
     · exact (no _ _ _ _ R (.inl h)).elim
   · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R h
-    · exact evaluator.latest c hc R h
+    · exact through.latest c hc R h
     · exact (no _ _ _ _ R h).elim
   · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩)
-    · exact evaluator.noGuesses c hc
+    · exact through.noGuesses c hc
     · exact ⟨fun R h => (no _ _ _ _ R (.inl h)).elim, fun R h => (no _ _ _ _ R (.inr h)).elim,
         fun R h => (no _ _ _ _ R h).elim⟩
   · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) R decides at_ accepts
-    · exact evaluator.decides c hc R decides at_ accepts
+    · exact through.decides c hc R decides at_ accepts
     · cases why : choose q.floor reply with
       | read T => exact (none_ T why).elim
       | ahead latest =>
@@ -836,7 +1006,7 @@ theorem meets : Meets Calls := by
         rw [why] at at_
         cases at_
   · rintro c (hc | ⟨q, reply, rec, S, none_, rfl⟩) again h
-    · exact evaluator.saysWhenToRetry c hc again h
+    · exact through.saysWhenToRetry c hc again h
     · cases why : choose q.floor reply with
       | read T => exact (none_ T why).elim
       | ahead latest =>
@@ -900,24 +1070,25 @@ theorem returned_is_a_call (run : Run reader limit process t) (mem : .returned k
     cases s : serve reader limit m e.request with
     | none =>
       have refused : e.reply = .refused := by
-        cases why : refusal reader limit m e.request R with
-        | none => simp [serve, at_, why] at s
-        | some because =>
+        cases why : admit reader limit m e.request R with
+        | ok first => simp [serve, at_, why] at s
+        | error because =>
           rw [made_]
           simp [event, at_, why]
       cases refused.symm.trans reply
     | some out =>
-      obtain ⟨rfl, through⟩ := serve_at at_ s
-      obtain ⟨own, revision, grounds⟩ :
-          e.reply = .answer (evaluate (m.store R) limit e.request.question R).result ∧
-            e.revision = some R ∧
-            e.grounds = (evaluate (m.store R) limit e.request.question R).grounds := by
-        rw [made_]
-        simp [event, at_, through]
+      obtain ⟨first, through, rfl⟩ := serve_at at_ s
+      have held := let_through_event (process := process) (id := e.id) (number := e.number) at_
+        through
+      simp only [← made_] at held
+      obtain ⟨own, revision, grounds, _⟩ := held
       cases own.symm.trans reply
       refine ⟨m, e, recorded, ⟨_, s⟩, made_, inAll sent, iff, lost, fun S c => ?_⟩
-      exact ⟨call (m.store R) limit e.request.question R recorded S (c R at_),
-        .inl ⟨_, _, _, _, _, S, _, rfl⟩, rfl, rfl, rfl, rfl, revision.symm, grounds.symm⟩
+      obtain ⟨x, p, live, rfl, member⟩ := let_through through
+      exact ⟨checkedCall (m.store R) limit ⟨reader e.request.question p, e.request.asker, none⟩
+          e.request.question R recorded S (c R at_),
+        .inl ⟨_, _, _, _, _, _, S, _, member, rfl⟩, rfl, rfl, rfl, rfl, revision.symm,
+        grounds.symm⟩
   | _ =>
     have none_ : ∀ R, chosen m e.request ≠ .read R := by simp [at_]
     have fixed := unevaluated_event (reader := reader) (limit := limit) (process := process)
