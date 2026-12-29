@@ -1,5 +1,3 @@
-//! What `Bytecode::new` takes and refuses, and the walk of what it takes.
-
 use proptest::{collection, prelude::*};
 use sungma_check::{Bytecode, NameId, Operands, ReadError, Rewrite, testkit::Expr};
 
@@ -107,7 +105,6 @@ fn too_few_operands() {
 fn a_huge_count() {
     refused(&[4, u32::MAX], "a rewrite is missing at word 2");
     refused(&[5, u32::MAX, 1], "a rewrite is missing at word 3");
-    // The two counts leave exactly 2^32 rewrites wanted, which 32 bits hold as none.
     refused(&[4, u32::MAX, 4, 2], "a rewrite is missing at word 4");
     let nested = [4, u32::MAX].repeat(100_000);
     refused(&nested, "a rewrite is missing at word 200000");
@@ -170,7 +167,6 @@ fn exprs() -> impl Strategy<Value = Expr> {
     })
 }
 
-/// Mostly operators and small counts, so that many lists are nearly rewrites.
 fn word() -> impl Strategy<Value = u32> {
     prop_oneof![8 => 0..8_u32, 1 => any::<u32>()]
 }

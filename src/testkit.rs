@@ -1,5 +1,3 @@
-//! In-memory readers for tests, and a writer of bytecode.
-
 use std::collections::BTreeMap;
 
 use crate::{
@@ -7,8 +5,6 @@ use crate::{
     Subject, Subjectset,
 };
 
-/// A rewrite to write as bytecode. An operator with no operands writes a count
-/// of zero, which [`Bytecode::new`] refuses.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Expr {
     This,
@@ -59,8 +55,6 @@ enum Change {
     RetireRelation(RelationId),
 }
 
-/// Every write a test's store holds, added in any order. A relation changes at
-/// most once at a revision, since a namespace has one version there.
 #[derive(Clone, Default, Debug)]
 pub struct History(Vec<(Revision, Change)>);
 
@@ -75,7 +69,6 @@ impl History {
         self.with(at, Change::Retire(set.clone(), subject.clone()))
     }
 
-    /// Introduces the relation, or gives a live one a new rewrite.
     #[must_use]
     pub fn declare(self, at: Revision, id: RelationId, rewrite: Bytecode) -> Self {
         self.with(at, Change::Declare(id, rewrite))
@@ -92,7 +85,6 @@ impl History {
     }
 }
 
-/// Both readers over one view of a [`History`].
 #[derive(Clone, Default, Debug)]
 pub struct MemoryReader {
     relations: BTreeMap<RelationId, Relation>,
@@ -105,7 +97,6 @@ impl MemoryReader {
     #[must_use]
     pub fn new(history: &History, revision: Revision) -> Self {
         let mut changes: Vec<_> = history.0.iter().filter(|(at, _)| *at <= revision).collect();
-        // Of a fact written and retired at one revision, the retirement holds.
         changes.sort_by_key(|(at, change)| (*at, matches!(change, Change::Retire(..))));
         let mut reader = Self::default();
         for (at, change) in changes {
@@ -114,14 +105,12 @@ impl MemoryReader {
         reader
     }
 
-    /// Every read of the relation gives `error`.
     #[must_use]
     pub fn fail_relation(mut self, id: RelationId, error: ReadError) -> Self {
         self.relation_errors.insert(id, error);
         self
     }
 
-    /// Every read of the facts under `set` gives `error`.
     #[must_use]
     pub fn fail_facts(mut self, set: &Subjectset, error: ReadError) -> Self {
         self.fact_errors.insert(set.clone(), error);

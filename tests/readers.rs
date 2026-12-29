@@ -1,6 +1,3 @@
-//! The edge cases of the `RelationReader` and `FactReader` documents, on the
-//! in-memory reader.
-
 use std::{
     pin::pin,
     task::{Context, Poll, Waker},
@@ -27,7 +24,6 @@ const PARENT: NameId = NameId(6);
 
 const THIS: &[u32] = &[1];
 
-/// The in-memory reader never waits, so polling until ready is enough.
 fn block_on<T>(future: impl Future<Output = T>) -> T {
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());
@@ -249,8 +245,6 @@ fn fre2_retired_and_written_again() -> TestResult {
     Ok(())
 }
 
-/// `file:x#viewer@team:eng#member` written at 12, and `member` retired at 20
-/// (FRE3, FRE4).
 fn orphaned() -> Result<(History, Subjectset, Subjectset), ReadError> {
     let viewers = set(FILE, "x", VIEWER);
     let team = set(TEAM, "eng", MEMBER);
@@ -305,7 +299,6 @@ fn fre5_an_identity_that_looks_like_a_subjectset() -> TestResult {
     Ok(())
 }
 
-/// One subject of each kind under `file:x#viewer`.
 fn mixed() -> (History, Subjectset, [Subject; 3]) {
     let viewers = set(FILE, "x", VIEWER);
     let stored = [
@@ -409,7 +402,6 @@ fn fre11_writes_stored_out_of_order() -> TestResult {
     assert_eq!(subjects(&at(&seven_then_five, 5), &viewers)?, closed);
     assert_eq!(subjects(&at(&all, 5), &viewers)?, closed);
 
-    // 7 isn't closed before the write at 6 is stored, and nothing shows it.
     assert_eq!(written(&at(&seven_then_five, 7), &viewers, &bob)?, None);
     assert_eq!(written(&at(&all, 7), &viewers, &bob)?, Some(Revision(6)));
     Ok(())
@@ -425,7 +417,6 @@ enum Event {
         subject: Subject,
         written: bool,
     },
-    /// `None` retires the relation.
     Relation {
         at: u64,
         id: RelationId,
@@ -437,7 +428,6 @@ fn sets() -> [Subjectset; 2] {
     [set(FILE, "x", VIEWER), set(FILE, "x", EDITOR)]
 }
 
-/// An identity spelled like the subjectset is among them (FRG5).
 fn all_subjects() -> [Subject; 4] {
     [
         identity("alice"),
@@ -458,7 +448,6 @@ const RELATIONS: [RelationId; 2] = [
     },
 ];
 
-/// Events in no particular order, with at most one for a relation at a revision.
 fn events() -> impl Strategy<Value = Vec<Event>> {
     let facts = collection::vec(
         (
@@ -516,8 +505,6 @@ fn history(events: &[Event]) -> Result<History, ReadError> {
         })
 }
 
-/// The document's definition: the latest write by `revision`, unless a
-/// retirement comes at or after it.
 fn expected_written(
     events: &[Event],
     set: &Subjectset,
@@ -543,8 +530,6 @@ fn expected_written(
         .map(Revision)
 }
 
-/// The versions since the last retirement: the first gives the epoch, and the
-/// last the rewrite.
 fn expected_relation(
     events: &[Event],
     id: RelationId,

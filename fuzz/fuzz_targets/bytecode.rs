@@ -1,13 +1,8 @@
-//! Runs `Bytecode::new` and the walk on arbitrary words: they must never panic,
-//! overflow the stack or abort, and what is accepted must be exactly what
-//! writing its walk back gives.
-
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use sungma_check::{Bytecode, Operands, ReadError, Rewrite};
 
-/// Keeps its own stack, as the nesting is as deep as the input makes it.
 fn write_back(rewrite: Rewrite<'_>) -> Result<Vec<u32>, ReadError> {
     let mut words = Vec::new();
     let mut waiting = vec![rewrite];
@@ -41,8 +36,6 @@ fn counted<'a>(
 }
 
 fuzz_target!(|data: &[u8]| {
-    // A byte a word, so that operators and counts are common. Sign extension
-    // gives the huge ones.
     let words: Vec<u32> = data
         .iter()
         .map(|byte| i32::from(byte.cast_signed()).cast_unsigned())
