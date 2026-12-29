@@ -552,15 +552,10 @@ where
 #[cfg(test)]
 #[cfg(feature = "testkit")]
 mod tests {
-    use std::{
-        pin::pin,
-        task::{Context, Poll, Waker},
-    };
-
     use super::{DepthLimit, EvaluationError, Verdict, evaluate};
     use crate::{
         Bytecode, Identity, NameId, NamespaceId, Resource, ResourceId, Revision, Subject,
-        testkit::{History, MemoryReader},
+        testkit::{History, MemoryReader, spin_on},
     };
 
     const QUESTION: NameId = NameId(1);
@@ -574,16 +569,6 @@ mod tests {
         bad_data: true,
         limit_passed: false,
     };
-
-    fn block_on<T>(future: impl Future<Output = T>) -> T {
-        let mut future = pin!(future);
-        let mut context = Context::from_waker(Waker::noop());
-        loop {
-            if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
-                return output;
-            }
-        }
-    }
 
     fn outcome(rewrites: &[(NameId, &[u32])]) -> Result<Option<bool>, EvaluationError> {
         let resource = Resource {
@@ -604,7 +589,7 @@ mod tests {
         let reader = MemoryReader::new(&history, Revision(2));
         let set = resource.subjectset(QUESTION);
         let check = evaluate(&reader, &reader, &set, &alice, DepthLimit::default());
-        block_on(check).map(|verdict| Some(matches!(verdict, Verdict::Member(_))))
+        spin_on(check).map(|verdict| Some(matches!(verdict, Verdict::Member(_))))
     }
 
     #[test]

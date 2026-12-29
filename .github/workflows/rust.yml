@@ -20,11 +20,13 @@ env:
 
 jobs:
   # The jobs below run only when the commits change Rust code, its build
-  # settings, the fuzz targets or this pipeline. Runner minutes are limited.
+  # settings, the fuzz targets or this pipeline; `compare` also when they
+  # change the proofs. Runner minutes are limited.
   changes:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.rust.outputs.changed }}
+      compare: ${{ steps.compare.outputs.changed }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -34,6 +36,12 @@ jobs:
       uses: ./.github/actions/changes
       with:
         pattern: '\.rs$|(^|/)Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain\.toml$|^deny\.toml$|^fuzz/|^scripts/fuzz\.sh$|^\.github/(workflows/rust\.yml|actions/)'
+    # Every path `rust` matches, so `compare` runs whenever the others do, and
+    # the Lean sources and settings.
+    - id: compare
+      uses: ./.github/actions/changes
+      with:
+        pattern: '\.rs$|(^|/)Cargo\.(toml|lock)$|^\.cargo/|^rust-toolchain\.toml$|^deny\.toml$|^fuzz/|^scripts/(fuzz|compare)\.sh$|^\.github/(workflows/rust\.yml|actions/)|^proofs/(.*\.(lean|toml|json)|lean-toolchain)$'
 
   format:
     needs: changes
@@ -215,11 +223,33 @@ jobs:
         # billed by its length, so this saves minutes as well as waiting.
         cargo mutants --workspace --in-diff pr.diff -j 3 --shard ${{ matrix.shard }}/4 -- --locked
 
+  # The proofs are about the Lean evaluator; this ties the Rust one to it.
+  # A fixed seed, so a failure is the change's doing. The weekly workflow
+  # takes a fresh one.
+  compare:
+    needs: changes
+    if: needs.changes.outputs.compare == 'true'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-rust
+    # Installs Lean; the script builds.
+    - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+      with:
+        lake-package-directory: proofs
+        auto-config: false
+        build: false
+        use-github-cache: false
+    - name: Compare the Rust evaluator with the Lean one
+      run: scripts/compare.sh 1 100000
+
   # The single required status check: the ruleset names this job, not the
   # matrix legs. Skipped jobs pass only when there were no Rust changes.
   passed:
     if: always()
-    needs: [ changes, format, lint, test, coverage, audit, deny, fuzz, mutants ]
+    needs: [ changes, format, lint, test, coverage, audit, deny, fuzz, mutants, compare ]
     runs-on: ubuntu-latest
     steps:
     - name: Require every job to succeed

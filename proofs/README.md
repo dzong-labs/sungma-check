@@ -1,6 +1,6 @@
 # Proofs
 
-A Lean 4 model of the closure Check answers about, of the snapshot at a revision and of how Check chooses it, the statements of its main guarantees, a reference evaluator proved to meet them, another that stops early, proved to meet them too, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/check-assume-guarantee.md) as checked theorems. Nothing here is about the Rust code.
+A Lean 4 model of the closure Check answers about, of the snapshot at a revision and of how Check chooses it, the statements of its main guarantees, a reference evaluator proved to meet them, another that stops early, proved to meet them too, the piece around the evaluator, and edge cases from [the assume-guarantee note](../docs/check-assume-guarantee.md) as checked theorems. Nothing proved here is about the Rust code, which is [compared](#the-rust-evaluator-against-it) with the evaluator that stops early.
 
 | File | Holds |
 |------|-------|
@@ -81,6 +81,20 @@ Beyond `meets`:
 
 The `reads` of its calls completes what the reads made gave. `got` takes a fact to be unjudged when a relation it refers to was read and not known, and counts a relation left unread as giving what `reads` has.
 
+## The Rust evaluator against it
+
+`Compare.lean` is a program, outside the library, that reads generated cases and runs `EarlyStop.evaluate` on each. `examples/lean-cases.rs` writes them: relations with their epochs and rewrites as [bytecode](../docs/bytecode.md) words, the facts under each subjectset with the revision each was written at, in the order the Rust reads them, which reads fail, the depth limit, the question, and what the Rust answered. `scripts/compare.sh [seed] [count]` runs both.
+
+It fails unless every case agrees, the number compared is the number asked for, and every kind of case is in at least one in a thousand, which a run of fewer than a thousand cases doesn't check. The kinds are each outcome, loops, each operator, and the cases a retired relation, a fact older than the relation of its name, or a subjectset's reads ending differently decides. `Compare.lean` turns the words into a `Rewrite` itself, so the comparison covers what each opcode means.
+
+- **Where each subjectset's three fact reads end alike,** the two must give the same verdict, or an error with the same reasons and the same retry flag.
+- **Where they don't,** the Lean, which reads a subjectset's facts once, has no case for it. It is run with those facts read and with them failed, except that a subjectset whose `subjects` read succeeded counts as read in both, since that read alone gives all its facts. A Rust verdict must be that of the run with the facts read (G6). A verdict of the run with them failed must be the Rust's too, unless the Rust passed the limit, having followed what that run couldn't (G9). A Rust error's reasons must be ones the case could give, and one with no failed read, bad data or limit must be over a case that has no verdict with the facts read. What only `written` or `subjectsets` settles is left to `agrees` in [tests/evaluator.rs](../tests/evaluator.rs).
+- **Grounds** may differ. The Rust's must be facts a successful read returns, and pass `Evaluator.derives`: with only them, excluded sides read from the upper bounds, the subject is still in. Where the reads ended differently, this is checked with the facts read.
+
+`Meets` takes the judgement of a fact on trust where the rules are known, as under [Assumed](#assumed). Of the Rust, the comparison doesn't: a fact it counts that `Store.passes` leaves out shows as a disagreement.
+
+To replay a failing case, save the line it prints to a file and run `lake exe compare <file> 1` here.
+
 ## The piece around the evaluator
 
 A request is a question and who asks it. It finds a `Moment`: what the process's timer reads, its `Memory`, what the store answers if asked for its latest, if it can be asked, what reads at each revision give as a `Store`, and the names Sungma has a record of. The endpoint chooses `R` from the first three and the floor. With no `R` nothing is evaluated: the result is the error of an `unevaluatedCall`. With one, it reads the relation asked about for its epoch, and checks with the evaluator that the caller is in the subjectset that holds that relation's readers. It evaluates the question only on a member verdict. A refusal is not a result and carries nothing. Its event says why: the caller was found not to be a reader, no live relation included, or that couldn't be settled, with each cause.
@@ -142,7 +156,7 @@ G11 holds mostly by construction: a `Reply` is a refusal or a `Result`, and the 
 - Ending (G7) with reads that take time. The evaluator is a total function making a bounded number of reads, so with A3 it ends, but A3 isn't modelled.
 - A6 to A8, and the edge cases not listed above.
 - In `Meets` itself, that only the reads that failed are left unknown, and that calls ever report success. Both are free fields of a call there. The evaluator's proofs close this for its own calls.
-- The Rust code, and Kani checks that tie it to a model.
+- A proof about the Rust code. The comparison tests it on generated cases, and no Kani check ties it to a model. Bytecode that isn't well formed isn't generated: a `Store` has only a relation that reads as bad data.
 
 ## Build
 

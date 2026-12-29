@@ -12,7 +12,8 @@ Each part gets a line here: its one job, and what it depends on.
 - **Reads** (`src/reads.rs`): reads each thing once through the two traits, keeps what came back, and answers from whichever read holds the answer when another has failed. Depends on the reader ports and, for the errors it notes, on the evaluator.
 - **Terms** (`src/term.rs`): what is left of a rewrite once the certain part is applied, and the facts each member answer rests on, both in flat lists so that no depth of either can overflow the stack. Depends on the reader ports for the types a fact holds.
 - **Loop solver** (`src/solve.rs`): gives each subjectset of a loop its value by the [document's bounds](docs/check-assume-guarantee.md#model), visiting a part again only when something it depends on has changed. Depends on the terms.
-- **Testkit** (`src/testkit.rs`, behind the `testkit` feature): both readers in memory, over a history of writes, and a writer of bytecode, for tests. Depends on the reader ports and the bytecode.
+- **Testkit** (`src/testkit.rs`, behind the `testkit` feature): both readers in memory, over a history of writes, a writer of bytecode, and a way to run a future that never waits, for tests. Depends on the reader ports and the bytecode.
+- **Comparison with the proofs** (`examples/lean-cases.rs`, `proofs/Compare.lean`, `scripts/compare.sh`): the Rust writes generated cases, each with its outcome, and the [proved Lean evaluator](proofs/README.md#the-rust-evaluator-against-it) is run on every one. Depends on the evaluator, the testkit's writer of bytecode and the proofs.
 - **Fuzz targets** (`fuzz/`, a crate of its own): run the bytecode reader on arbitrary words. Depends on the bytecode.
 
 ## Design decisions

@@ -1,8 +1,8 @@
 name: Weekly
 
-# The long runs: fuzzing, a check that the release package is reproducible,
-# and branch coverage. Weekly and by hand rather than on every change, because
-# runner minutes are limited.
+# The long runs: fuzzing, the comparison with the Lean evaluator, a check that
+# the release package is reproducible, and branch coverage. Weekly and by
+# hand rather than on every change, because runner minutes are limited.
 on:
   schedule:
     - cron: "17 8 * * 3"
@@ -43,6 +43,24 @@ jobs:
       with:
         name: fuzz-artifacts
         path: fuzz/artifacts
+
+  # A fresh seed each time, printed, so that a failure can be run again with
+  # scripts/compare.sh.
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-rust
+    - uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1.8.0
+      with:
+        lake-package-directory: proofs
+        auto-config: false
+        build: false
+        use-github-cache: false
+    - name: Compare the Rust evaluator with the Lean one
+      run: scripts/compare.sh "$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')" 2000000
 
   reproducible:
     runs-on: ubuntu-latest
