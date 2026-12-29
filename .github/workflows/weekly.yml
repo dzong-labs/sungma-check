@@ -26,7 +26,7 @@ jobs:
         persist-credentials: false
     - name: Install nightly
       run: rustup toolchain install $NIGHTLY --profile minimal
-    - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+    - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
       with:
         tool: cargo-fuzz@0.13.2
     # The corpus a run grows is kept for the next, on pull requests and weekly.
@@ -68,7 +68,7 @@ jobs:
         persist-credentials: false
     - name: Install nightly
       run: rustup toolchain install $NIGHTLY --profile minimal --component llvm-tools-preview
-    - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
+    - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
       with:
         tool: cargo-llvm-cov@0.9.1
     - name: Measure branch coverage
