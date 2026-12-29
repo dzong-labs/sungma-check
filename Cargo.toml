@@ -7,6 +7,17 @@ license = "Apache-2.0"
 repository = "https://github.com/dzong-labs/sungma-check"
 exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/proofs", "/scripts"]
 
+[features]
+testkit = []
+
+[dev-dependencies]
+sungma-check = { path = ".", features = ["testkit"] }
+
+# The published crate loses the dev-dependency above, and its tests with it.
+[[test]]
+name = "readers"
+required-features = ["testkit"]
+
 # Sungma-check's own code is safe Rust, tests included; only dependencies may use
 # unsafe.
 [lints.rust]
