@@ -67,7 +67,9 @@ G3. **Grounded.** The library reaches a member verdict from at least one fact, i
 
 G4. **At the latest, never before the floor.** Once a check has started, it asks the store for its latest revision, and that is its `R`. A verdict names it. So a verdict takes in every write acknowledged before the check started. When a floor `z` is ahead of `R`, the library gives an error, before it evaluates anything. Rests on A5.
 
-Every check asks, and keeps nothing of the answer for the next. If the latest can't be read, the library gives an error before it evaluates anything. So when the store is down, the library is down.
+The service can ask the store for its latest itself and give the library what came back, a failure included, and the check then takes that and doesn't ask. This is for a request that needs more than one check at one `R`. The check started, for this guarantee and for those that follow from it, when the service asked.
+
+The library keeps no answer for the next check. If the latest can't be read, the library gives an error before it evaluates anything. So when the store is down, the library is down.
 
 G6. **No guesses.** The library answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of an assumption, or when its event can't be recorded. Rests on no assumption.
 
@@ -79,7 +81,7 @@ G10. **Recorded.** Before a verdict is returned, an event that agrees with it ha
 
 G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a name Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which names exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. While reads fail, one that says to retry can show that every name in the question has a record, since a name with none is answered from the lookup alone. Rests on no assumption.
 
-G14. **Says when to retry.** An error says to retry exactly when a read the check made failed, the one for the latest revision included, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
+G14. **Says when to retry.** An error says to retry exactly when a read made for the check failed, the one for the latest revision included, whoever made it, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
 G17. **Bounded work.** An evaluation ends in an error when the path it takes reaches a subjectset it hasn't met yet by more facts in a row than a limit, which the deployment sets and no caller can raise. It evaluates no subjectset twice, so its work is bounded by the facts and relations in the view, and not by the number of paths through them. Rests on no assumption.
 
@@ -110,7 +112,7 @@ A3. **Reads and recording end.** Every read, and every attempt to record an even
 
 A4. **Durable events.** Once the event store acknowledges an event, the event is never lost or changed. Trusted, but a lost event shows as a gap, as far as G10 says. Standard output doesn't meet this: a crash loses what is buffered, and a collector can lose lines without the library knowing. It is for development only.
 
-A5. **The latest covers what is acknowledged.** When the library asks the store for its latest revision, the answer is at or after the revision of every write acknowledged before it asked. In the end it reaches or passes that of every stored write. Trusted. Without the second part, a retry might never help E20.
+A5. **The latest covers what is acknowledged.** When the library asks the store for its latest revision, or the service does (G4), the answer is at or after the revision of every write acknowledged before the asking. In the end it reaches or passes that of every stored write. What the service gives as the store's answer is one the store gave, asked for this request. The library can't tell an old answer from a new one, and only a floor bounds how old a verdict it could give. Trusted. Without the second sentence, a retry might never help E20.
 
 A7 and A8 are about who can reach what. A deployment has to be shown to meet them.
 
@@ -232,6 +234,8 @@ E21. **No floor.** The verdict is at the latest revision the store reports once 
 E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and an application keeps that token with the file. He is removed at 20. A check with floor 10, when the latest is 30, is at 30 and answers not member. Taken as exact, the token would answer member for good. Tests G4.
 
 E46. **The latest can't be read.** Bob is removed at 20. A check with floor 10 can't read the latest. It gives an error that says to retry. When what it reads is bad data, the error says not to retry. Tests G4, G14.
+
+E50. **Two checks at one latest.** The Check service reads the latest, 10, and gives it to two checks, one about the caller and one for the caller's question. A write at 11 lands between them. Both checks are at 10, and neither asks the store again. With a floor of 11, both would be errors. Had the service's read failed, the check it gave that to would be the error of E46, with an event. Tests G4, A5.
 
 E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
