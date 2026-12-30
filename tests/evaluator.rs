@@ -68,7 +68,7 @@ fn bob() -> Subject {
 }
 
 fn members(of: &Subjectset) -> Subject {
-    Subject::Subjectset(of.clone())
+    Subject::Subjectset(*of)
 }
 
 fn named(namespace: NamespaceId, id: &str) -> Subject {
@@ -80,10 +80,7 @@ fn rung(at: u32) -> NameId {
 }
 
 fn fact(set: &Subjectset, subject: Subject) -> Fact {
-    Fact {
-        set: set.clone(),
-        subject,
-    }
+    Fact { set: *set, subject }
 }
 
 fn written(history: History, facts: &[(Subjectset, Subject)]) -> History {
@@ -190,7 +187,7 @@ impl RelationReader for Probe {
 
 impl FactReader for Probe {
     async fn subjects(&self, set: &Subjectset) -> Result<Vec<(Subject, Revision)>, ReadError> {
-        self.note(Read::Subjects(set.clone()))?;
+        self.note(Read::Subjects(*set))?;
         self.store.subjects(set).await
     }
 
@@ -198,7 +195,7 @@ impl FactReader for Probe {
         &self,
         set: &Subjectset,
     ) -> Result<Vec<(Subjectset, Revision)>, ReadError> {
-        self.note(Read::Subjectsets(set.clone()))?;
+        self.note(Read::Subjectsets(*set))?;
         self.store.subjectsets(set).await
     }
 
@@ -207,7 +204,7 @@ impl FactReader for Probe {
         set: &Subjectset,
         subject: &Subject,
     ) -> Result<Option<Revision>, ReadError> {
-        self.note(Read::Written(set.clone()))?;
+        self.note(Read::Written(*set))?;
         self.store.written(set, subject).await
     }
 }
@@ -286,7 +283,7 @@ fn an_error_says_whether_to_retry_and_whether_it_is_contradictory() {
 #[test]
 fn e1_direct_and_derived() -> TestResult {
     let owners = file(OWNER);
-    let probe = Probe::new(&written(document_rules()?, &[(owners.clone(), alice())]));
+    let probe = Probe::new(&written(document_rules()?, &[(owners, alice())]));
     for set in [file(OWNER), file(VIEWER)] {
         let outcome = probe.check(&set, &alice());
         assert_eq!(grounds(outcome), exactly([fact(&owners, alice())]));
@@ -308,7 +305,7 @@ fn e2_a_subjectset_and_its_members() -> TestResult {
     let joined = fact(&team("eng"), alice());
     assert_eq!(
         grounds(probe.check(&file(VIEWER), &alice())),
-        exactly([viewed.clone(), joined])
+        exactly([viewed, joined])
     );
     assert_eq!(
         grounds(probe.check(&file(VIEWER), &members(&team("eng")))),
@@ -358,10 +355,7 @@ fn e6_several_paths() -> TestResult {
     let viewers = file(VIEWER);
     let paths = [team("eng"), team("a")];
     let history = paths.iter().fold(document_rules()?, |history, path| {
-        written(
-            history,
-            &[(viewers.clone(), members(path)), (path.clone(), alice())],
-        )
+        written(history, &[(viewers, members(path)), (*path, alice())])
     });
     let one = history
         .clone()
@@ -390,7 +384,7 @@ fn e7_parents_are_read_from_facts() -> TestResult {
             (file(PARENT), members(&specs)),
             (file(PARENT), identity("carol")),
             (folder("specs", VIEWER), alice()),
-            (specs.clone(), named(FOLDER, "other")),
+            (specs, named(FOLDER, "other")),
             (folder("other", VIEWER), identity("dave")),
         ],
     );
@@ -463,10 +457,7 @@ fn e10_no_live_relation_on_the_excluded_side() -> TestResult {
     let through_parent = excl(this(), via(PARENT, NameId(99)));
     let history = written(
         flat_rules(&through_parent)?,
-        &[
-            (viewers.clone(), bob()),
-            (file(PARENT), named(FOLDER, "specs")),
-        ],
+        &[(viewers, bob()), (file(PARENT), named(FOLDER, "specs"))],
     );
     assert!(is_member(&Probe::new(&history).check(&viewers, &bob())));
     Ok(())
@@ -635,7 +626,7 @@ fn e18_a_retired_relation_and_a_later_one_of_the_same_name() -> TestResult {
 #[test]
 fn e19_two_moments_in_one_check() -> TestResult {
     let eng = team("eng");
-    let history = written(document_rules()?, &[(eng.clone(), alice())])
+    let history = written(document_rules()?, &[(eng, alice())])
         .retire(Revision(10), &eng, &alice())
         .write(Revision(11), &file(VIEWER), &members(&eng));
     let probe = Probe::at(&history, 11);
@@ -772,10 +763,7 @@ fn e29_a_subject_whose_relation_is_retired() -> TestResult {
         let probe = judging(
             &this(),
             Member::Since(30),
-            &[
-                (file(VIEWER), eng.clone(), again),
-                (team("eng"), dave.clone(), 31),
-            ],
+            &[(file(VIEWER), eng, again), (team("eng"), dave, 31)],
         )?;
         for subject in [&dave, &eng] {
             assert_eq!(is_member(&probe.check(&file(VIEWER), subject)), counts);
@@ -786,9 +774,9 @@ fn e29_a_subject_whose_relation_is_retired() -> TestResult {
             &owner_not_banned(),
             Member::Since(30),
             &[
-                (file(OWNER), dave.clone(), 12),
-                (file(BANNED), eng.clone(), again),
-                (team("eng"), dave.clone(), 31),
+                (file(OWNER), dave, 12),
+                (file(BANNED), eng, again),
+                (team("eng"), dave, 31),
             ],
         )?;
         assert_eq!(is_member(&probe.check(&file(VIEWER), &dave)), counts);
@@ -800,11 +788,7 @@ fn e29_a_subject_whose_relation_is_retired() -> TestResult {
 fn a_fact_written_at_the_epoch_of_its_relation_counts() -> TestResult {
     let eng = members(&team("eng"));
     for (at, counts) in [(29, false), (30, true)] {
-        let probe = judging(
-            &this(),
-            Member::Since(30),
-            &[(file(VIEWER), eng.clone(), at)],
-        )?;
+        let probe = judging(&this(), Member::Since(30), &[(file(VIEWER), eng, at)])?;
         assert_eq!(is_member(&probe.check(&file(VIEWER), &eng)), counts);
     }
     Ok(())
@@ -859,7 +843,7 @@ fn e32_this_removed_and_brought_back() -> TestResult {
 #[test]
 fn e33_a_write_that_is_stored_late() -> TestResult {
     let eng = team("eng");
-    let history = written(document_rules()?, &[(eng.clone(), bob())])
+    let history = written(document_rules()?, &[(eng, bob())])
         .write(Revision(7), &file(VIEWER), &members(&eng))
         .retire(Revision(5), &eng, &bob());
     for _ in 0..2 {
@@ -961,10 +945,7 @@ fn a_fact_that_cannot_be_judged_is_still_followed() -> TestResult {
 #[test]
 fn an_unread_relation_on_both_sides_of_an_exclusion() -> TestResult {
     let eng = members(&team("eng"));
-    let facts = [
-        (file(OWNER), eng.clone(), 30),
-        (file(BANNED), eng.clone(), 12),
-    ];
+    let facts = [(file(OWNER), eng, 30), (file(BANNED), eng, 12)];
     let viewer = owner_not_banned();
     let check = |member| -> Result<Outcome, ReadError> {
         Ok(judging(&viewer, member, &facts)?.check(&file(VIEWER), &eng))
@@ -982,7 +963,7 @@ fn an_orphaned_fact_beside_a_live_one() -> TestResult {
     let probe = judging(
         &this(),
         Member::Retired,
-        &[(file(VIEWER), alice(), 12), (file(VIEWER), eng.clone(), 12)],
+        &[(file(VIEWER), alice(), 12), (file(VIEWER), eng, 12)],
     )?;
     assert_eq!(
         grounds(probe.check(&file(VIEWER), &alice())),
@@ -1236,9 +1217,9 @@ fn an_asked_subjectset_is_looked_up_in_the_subjectsets_already_read() -> TestRes
     let parents = file(PARENT);
     let history = written(
         flat_rules(&union([via(PARENT, Q), computed(PARENT)]))?,
-        &[(parents.clone(), members(&team("eng")))],
+        &[(parents, members(&team("eng")))],
     );
-    let probe = Probe::new(&history).failing(Read::Subjects(parents.clone()), down());
+    let probe = Probe::new(&history).failing(Read::Subjects(parents), down());
     let outcome = probe.check_within(&file(VIEWER), &members(&team("eng")), 100);
     assert!(matches!(outcome, Ok(Verdict::Member(_))), "{outcome:?}");
     assert!(!probe.reads().contains(&Read::Written(parents)));
@@ -1270,10 +1251,10 @@ fn a_subjectset_met_by_both_kinds_of_operator_answers_alike_in_either_order() ->
     let mut history = written(
         flat_rules(&union([computed(PARENT), via(PARENT, Q)]))?,
         &[
-            (parents.clone(), identity("alice")),
-            (parents.clone(), members(&team("eng"))),
-            (parents.clone(), named(FOLDER, "specs")),
-            (parents.clone(), members(&docs)),
+            (parents, identity("alice")),
+            (parents, members(&team("eng"))),
+            (parents, named(FOLDER, "specs")),
+            (parents, members(&docs)),
             (team("eng"), bob()),
             (folder("specs", Q), identity("carol")),
             (folder("docs", Q), identity("dave")),
@@ -1287,9 +1268,9 @@ fn a_subjectset_met_by_both_kinds_of_operator_answers_alike_in_either_order() ->
         &union([via(PARENT, Q), computed(PARENT)]),
     )?;
 
-    let written_read = Read::Written(parents.clone());
-    let sets_read = Read::Subjectsets(parents.clone());
-    let all_read = Read::Subjects(parents.clone());
+    let written_read = Read::Written(parents);
+    let sets_read = Read::Subjectsets(parents);
+    let all_read = Read::Subjects(parents);
     let losses = [
         vec![],
         vec![written_read.clone()],
@@ -1563,7 +1544,7 @@ fn grounds_cite_the_facts_along_the_path() -> TestResult {
     ];
     assert_eq!(
         grounds(probe.check(&design(VIEWER), &alice())),
-        exactly(path.clone())
+        exactly(path)
     );
     assert_eq!(
         grounds(probe.check(&design(VIEWER), &identity("carol"))),
@@ -1735,12 +1716,7 @@ fn every_resource() -> Vec<Resource> {
 fn every_set() -> Vec<Subjectset> {
     every_resource()
         .into_iter()
-        .flat_map(|resource| {
-            NAMES.map(|relation| Subjectset {
-                resource: resource.clone(),
-                relation,
-            })
-        })
+        .flat_map(|resource| NAMES.map(|relation| Subjectset { resource, relation }))
         .collect()
 }
 
@@ -1868,15 +1844,15 @@ impl Known {
                 }
                 Read::Written(set) => {
                     let found = spin_on(store.written(set, asked))?;
-                    known.looked_up.insert(set.clone(), found);
+                    known.looked_up.insert(*set, found);
                 }
                 Read::Subjectsets(set) => {
                     let found = spin_on(store.subjectsets(set))?;
-                    known.subjectsets.insert(set.clone(), found);
+                    known.subjectsets.insert(*set, found);
                 }
                 Read::Subjects(set) => {
                     let found = spin_on(store.subjects(set))?;
-                    known.subjects.insert(set.clone(), found);
+                    known.subjects.insert(*set, found);
                 }
             }
         }
@@ -1911,7 +1887,7 @@ impl Known {
             .map(|(set, written)| (members(set), *written))
             .collect();
         if let Some(Some(written)) = self.looked_up.get(set) {
-            known.push((asked.clone(), *written));
+            known.push((*asked, *written));
         }
         (known, true)
     }
@@ -1920,7 +1896,7 @@ impl Known {
         let listed = self.subjects.get(set).map(|all| {
             all.iter()
                 .filter_map(|(subject, written)| match subject {
-                    Subject::Subjectset(set) => Some((set.clone(), *written)),
+                    Subject::Subjectset(set) => Some((*set, *written)),
                     _ => None,
                 })
                 .collect()
@@ -1997,7 +1973,7 @@ impl Reference<'_> {
             self.holds(set, rewrite, &path, now, guess, upper)
         };
         let beside = |relation: NameId| Subjectset {
-            resource: set.resource.clone(),
+            resource: set.resource,
             relation,
         };
         match rewrite {
@@ -2033,7 +2009,7 @@ impl Reference<'_> {
                         };
                         named.is_some_and(|resource| {
                             let to = Subjectset {
-                                resource: resource.clone(),
+                                resource: *resource,
                                 relation: *name,
                             };
                             self.known.counts(&under, subject, *written, upper)
@@ -2045,7 +2021,7 @@ impl Reference<'_> {
             Expr::Intersection(operands) => operands.iter().enumerate().all(|(at, e)| child(at, e)),
             Expr::Exclusion(base, _) => {
                 let side: Vec<_> = path.iter().copied().chain([1]).collect();
-                child(0, base) && !guess.contains(&(set.clone(), side))
+                child(0, base) && !guess.contains(&(*set, side))
             }
         }
     }
@@ -2066,13 +2042,13 @@ impl Reference<'_> {
                     Some(Some((_, rewrite))) => rewrite,
                 };
                 if self.holds(&set, rewrite, &[], &now, guess, upper) {
-                    next.sets.insert(set.clone());
+                    next.sets.insert(set);
                 }
                 let mut sides = Vec::new();
                 excluded_sides(rewrite, Vec::new(), &mut sides);
                 for (path, side) in sides {
                     if self.holds(&set, side, &path, &now, guess, upper) {
-                        next.excluded.insert((set.clone(), path));
+                        next.excluded.insert((set, path));
                     }
                 }
             }
@@ -2121,9 +2097,9 @@ fn grounds_suffice(
         );
         alone
             .subjects
-            .entry(ground.set.clone())
+            .entry(ground.set)
             .or_default()
-            .push((ground.subject.clone(), written));
+            .push((ground.subject, written));
     }
     let (_, upper) = Reference { known, asked }.bounds();
     let cited = Reference {

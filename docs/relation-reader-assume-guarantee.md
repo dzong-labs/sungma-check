@@ -65,7 +65,7 @@ What an implementation assumes about its own store belongs with the implementati
 
 | Check assumes | Given by |
 | --- | --- |
-| A1, one complete view, apart from looking up names | RRG1, RRG2, RRG3, RRG5, RRG6 and RRG7 with RRA3, and RRG9 for finitely many relations |
+| A1, one complete view, apart from looking up names, resource ids and identities | RRG1, RRG2, RRG3, RRG5, RRG6 and RRG7 with RRA3, and RRG9 for finitely many relations |
 | A3, reads end | RRG9 |
 | Bad data is noticed | RRG4, RRG8 |
 

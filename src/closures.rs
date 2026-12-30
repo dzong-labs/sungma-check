@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::{
     CheckResult, DepthLimit, EvaluationError, Event, EventId, EventStore, Fact, FactReader,
     HeadReader, Identity, NameReader, NoRevision, ProcessId, Question, ReadError, Reason,
-    Recording, RelationReader, Revision, Subject, Subjectset, Verdict, evaluate, head::choose,
-    name::look_up,
+    Recording, RelationReader, Revision, Subject, Subjectset, Verdict, evaluate,
+    head::choose,
+    name::{LookedUp, look_up},
 };
 
 pub trait ReaderFactory {
@@ -142,9 +143,12 @@ where
 
     async fn find(&self, question: &Question, revision: Revision) -> Finding {
         match look_up(&self.names, &question.set, &question.subject).await {
-            Ok(Some((set, subject))) => self.probe_ids(&set, &subject, revision).await,
-            Ok(None) => {
+            Ok(LookedUp::Ids(set, subject)) => self.probe_ids(&set, &subject, revision).await,
+            Ok(LookedUp::NotDefined) => {
                 Finding::without_grounds(CheckResult::NotMember(revision), vec![Reason::NotDefined])
+            }
+            Ok(LookedUp::Unused) => {
+                Finding::without_grounds(CheckResult::NotMember(revision), Vec::new())
             }
             Err(error) => {
                 let result = CheckResult::Error {

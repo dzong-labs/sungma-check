@@ -6,8 +6,8 @@ use std::{
 };
 
 use crate::{
-    Bytecode, Event, EventStore, FactReader, Name, NameId, NameReader, ReadError, Recording,
-    Relation, RelationId, RelationReader, Revision, Subject, Subjectset,
+    Answers, Bytecode, Event, EventStore, FactReader, Name, NameId, NameReader, ReadError,
+    Recording, Relation, RelationId, RelationReader, Revision, Subject, Subjectset, Text, TextId,
 };
 
 pub fn spin_on<T>(future: impl Future<Output = T>) -> T {
@@ -76,12 +76,12 @@ pub struct History(Vec<(Revision, Change)>);
 impl History {
     #[must_use]
     pub fn write(self, at: Revision, set: &Subjectset, subject: &Subject) -> Self {
-        self.with(at, Change::Write(set.clone(), subject.clone()))
+        self.with(at, Change::Write(*set, *subject))
     }
 
     #[must_use]
     pub fn retire(self, at: Revision, set: &Subjectset, subject: &Subject) -> Self {
-        self.with(at, Change::Retire(set.clone(), subject.clone()))
+        self.with(at, Change::Retire(*set, *subject))
     }
 
     #[must_use]
@@ -128,15 +128,15 @@ impl MemoryReader {
 
     #[must_use]
     pub fn fail_facts(mut self, set: &Subjectset, error: ReadError) -> Self {
-        self.fact_errors.insert(set.clone(), error);
+        self.fact_errors.insert(*set, error);
         self
     }
 
     fn apply(&mut self, at: Revision, change: &Change) {
         match change {
             Change::Write(set, subject) => {
-                let stored = self.facts.entry(set.clone()).or_default();
-                stored.insert(subject.clone(), at);
+                let stored = self.facts.entry(*set).or_default();
+                stored.insert(*subject, at);
             }
             Change::Retire(set, subject) => {
                 if let Some(stored) = self.facts.get_mut(set) {
@@ -179,7 +179,7 @@ impl FactReader for MemoryReader {
     async fn subjects(&self, set: &Subjectset) -> Result<Vec<(Subject, Revision)>, ReadError> {
         let stored = self.stored(set)?.into_iter().flatten();
         Ok(stored
-            .map(|(subject, written)| (subject.clone(), *written))
+            .map(|(subject, written)| (*subject, *written))
             .collect())
     }
 
@@ -190,7 +190,7 @@ impl FactReader for MemoryReader {
         let stored = self.stored(set)?.into_iter().flatten();
         Ok(stored
             .filter_map(|(subject, written)| match subject {
-                Subject::Subjectset(nested) => Some((nested.clone(), *written)),
+                Subject::Subjectset(nested) => Some((*nested, *written)),
                 Subject::Identity(_) | Subject::ResourceMember(_) => None,
             })
             .collect())
@@ -206,18 +206,28 @@ impl FactReader for MemoryReader {
     }
 }
 
+type Asked = (Vec<Name>, Vec<Text>);
+
 #[derive(Clone, Default, Debug)]
 pub struct MemoryNames {
     ids: HashMap<Name, NameId>,
+    texts: HashMap<Text, TextId>,
     error: Option<ReadError>,
     unanswered: Option<Name>,
-    calls: Arc<Mutex<Vec<Vec<Name>>>>,
+    unanswered_text: Option<Text>,
+    calls: Arc<Mutex<Vec<Asked>>>,
 }
 
 impl MemoryNames {
     #[must_use]
     pub fn record(mut self, name: &str, id: NameId) -> Self {
         self.ids.insert(Name::new(name), id);
+        self
+    }
+
+    #[must_use]
+    pub fn record_text(mut self, text: &str, id: TextId) -> Self {
+        self.texts.insert(Text::new(text), id);
         self
     }
 
@@ -234,26 +244,39 @@ impl MemoryNames {
     }
 
     #[must_use]
-    pub fn calls(&self) -> Vec<Vec<Name>> {
+    pub fn leave_out_text(mut self, text: &str) -> Self {
+        self.unanswered_text = Some(Text::new(text));
+        self
+    }
+
+    #[must_use]
+    pub fn calls(&self) -> Vec<Asked> {
         let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         calls.clone()
     }
 }
 
 impl NameReader for MemoryNames {
-    async fn ids(&self, names: &[Name]) -> Result<HashMap<Name, Option<NameId>>, ReadError> {
+    async fn ids(&self, names: &[Name], texts: &[Text]) -> Result<Answers, ReadError> {
         {
             let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-            calls.push(names.to_vec());
+            calls.push((names.to_vec(), texts.to_vec()));
         }
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
-        Ok(names
-            .iter()
-            .filter(|name| self.unanswered.as_ref() != Some(*name))
-            .map(|name| (name.clone(), self.ids.get(name).copied()))
-            .collect())
+        Ok(Answers {
+            names: names
+                .iter()
+                .filter(|name| self.unanswered.as_ref() != Some(*name))
+                .map(|name| (name.clone(), self.ids.get(name).copied()))
+                .collect(),
+            texts: texts
+                .iter()
+                .filter(|text| self.unanswered_text.as_ref() != Some(*text))
+                .map(|text| (text.clone(), self.texts.get(text).copied()))
+                .collect(),
+        })
     }
 }
 

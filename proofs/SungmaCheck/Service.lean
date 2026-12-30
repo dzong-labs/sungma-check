@@ -215,7 +215,7 @@ theorem let_through (h : admit checker limit m r R recorded = .ok c) :
     ∃ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) ∧
       filterCheck checker m r R = .ok c ∧ c = asksChecker checker r p ∧
       (evaluate (m.filter.store R) limit c.question R).result = .member R ∧ recorded = true ∧
-      ∃ N, m.filter.names = .ok N ∧ N.cover c.question = true := by
+      ∃ N, m.filter.names = .ok N ∧ N.coverAll c.question = true := by
   unfold admit at h
   split at h
   next => cases h
@@ -253,12 +253,13 @@ theorem served_is_the_librarys (h : serve checker limit m r recorded = some out)
   next => exact (Option.some.inj h).symm
 
 /-- G12: the question reaches its check only for a checker, at the same revision,
-and is evaluated when the lookup succeeds and each of its names has a record. -/
+and is evaluated when the lookup succeeds and has a record of each name, resource
+id and identity in it. -/
 theorem serve_at (at_ : chosen m r = .read R)
     (h : serve checker limit m r recorded = some out) :
     ∃ c, admit checker limit m r R recorded = .ok c ∧
       out = atRevision limit m.question r R ∧
-      ∀ N, m.question.names = .ok N → N.cover r.question = true →
+      ∀ N, m.question.names = .ok N → N.coverAll r.question = true →
         out = evaluate (m.question.store R) limit r.question R := by
   have is := (served_is_the_librarys h).trans (evaluation_at ((chosen_question m r).trans at_))
   simp only [serve, at_] at h
@@ -275,10 +276,11 @@ theorem failed_lookup_refuses (at_ : chosen m r = .read R)
     let ⟨_, _, _, _, _, _, _, N, read, _⟩ := let_through through
     failed N read
 
-/-- G12: a filter whose question holds a name with no record lets nobody through. -/
+/-- G12: a filter whose question holds a name, resource id or identity with no
+record lets nobody through. -/
 theorem unrecorded_name_refuses (at_ : chosen m r = .read R)
     (unrecorded : ∀ c N, filterCheck checker m r R = .ok c → m.filter.names = .ok N →
-      N.cover c.question = false) : serve checker limit m r recorded = none :=
+      N.coverAll c.question = false) : serve checker limit m r recorded = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
     let ⟨c, through, _⟩ := serve_at at_ h
     let ⟨_, _, _, asked, _, _, _, N, read, covered⟩ := let_through through
@@ -323,7 +325,7 @@ theorem let_through_is_a_checker (at_ : chosen m r = .read R)
 
 /-- G12: the caller is a checker and the verdict holds in one snapshot, any that
 agrees with what the two checks' reads at `R` give. A1 makes the view at `R` one. A
-not member from the lookup alone rests on A1's names. -/
+not member from the lookup alone rests on A1's lookups. -/
 theorem one_snapshot (at_ : chosen m r = .read R)
     (h : serve checker limit m r recorded = some out)
     (c₁ : S.Completes (m.filter.store R).answers.reads)
@@ -332,7 +334,7 @@ theorem one_snapshot (at_ : chosen m r = .read R)
         S.In (checker r.question p) r.caller) ∧
       (∀ T, out.result = .member T → S.In r.question.set r.question.subject) ∧
       (∀ T, out.result = .notMember T →
-        (∀ N, m.question.names = .ok N → N.cover r.question = false → N.Records S) →
+        (∀ N, m.question.names = .ok N → N.coverAll r.question = false → N.Records S) →
         S.Out r.question.set r.question.subject) := by
   obtain ⟨_, through, _⟩ := serve_at at_ h
   obtain rfl := served_is_the_librarys h
@@ -398,11 +400,14 @@ def Moment.withNames (m : Moment) (N M : Names) : Moment :=
   ⟨{ m.filter with names := .ok N }, { m.question with names := .ok M }, m.one_latest⟩
 
 /-- G11: what the service makes of a request is the same under two pairs of records
-when, for each check, both have or both lack a name of its question. -/
+when, for each check, both have or both lack a name of its question, and the same
+of its resource ids and identities. -/
 theorem reply_ignores_names {N N' M M' : Names}
     (filter : ∀ R c, chosen m r = .read R → filterCheck checker m r R = .ok c →
-      N.cover c.question = N'.cover c.question)
-    (question : M.cover r.question = M'.cover r.question) :
+      N.cover c.question = N'.cover c.question ∧
+        N.coverTexts c.question = N'.coverTexts c.question)
+    (question : M.cover r.question = M'.cover r.question ∧
+      M.coverTexts r.question = M'.coverTexts r.question) :
     serve checker limit (m.withNames N M) r recorded =
       serve checker limit (m.withNames N' M') r recorded := by
   have asked : (evaluation limit (m.withNames N M).question r) =
@@ -411,7 +416,7 @@ theorem reply_ignores_names {N N' M M' : Names}
     rw [show Library.chosen (m.withNames N M).question r =
       Library.chosen (m.withNames N' M').question r from rfl]
     split
-    next R _ => exact (atRevision_names (m := m.question) question).1
+    next R _ => exact (atRevision_names (m := m.question) question.1 question.2).1
     next => rfl
   have same : ∀ R, chosen m r = .read R →
       admit checker limit (m.withNames N M) r R recorded =
@@ -423,8 +428,8 @@ theorem reply_ignores_names {N N' M M' : Names}
     cases made_ : filterCheck checker m r R with
     | error why => rfl
     | ok c =>
-      have both := atRevision_names (limit := limit) (m := m.filter) (R := R)
-        (filter R c at_ made_)
+      have same := filter R c at_ made_
+      have both := atRevision_names (limit := limit) (m := m.filter) (R := R) same.1 same.2
       simp only [Moment.withNames, both.1, both.2]
   unfold serve
   rw [show chosen (m.withNames N M) r = chosen m r from rfl,
@@ -479,7 +484,7 @@ theorem returned_is_a_call {t : List (Action Entry Reply)}
       (recorded = true ↔ .acked e ∈ t) ∧ (recorded = false → .gaveUp e ∈ t) ∧
       ∀ S : Snapshot, (∀ R, Library.chosen m c = .read R →
           S.Completes (made (m.store R) (evaluation limit m c).followed)) →
-        (∀ N, m.names = .ok N → N.cover c.question = false → N.Records S) →
+        (∀ N, m.names = .ok N → N.coverAll c.question = false → N.Records S) →
         ∃ call, Library.Calls call ∧ call.question = c.question ∧ call.result = result ∧
           call.reads = S ∧ call.recorded = (recorded = true) ∧ call.revision = f.revision ∧
           call.grounds = f.grounds := by

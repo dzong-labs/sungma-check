@@ -5,7 +5,7 @@ import SungmaCheck.TimelineCases
 /-!
 # The piece around the evaluator on the edge cases
 
-E9, E15, E20, E21, E27, E28 and E46 of `docs/check-assume-guarantee.md`, with runs,
+E9, E15, E20, E21, E27, E28, E46 and E51 of `docs/check-assume-guarantee.md`, with runs,
 and reads that show a retired fact or relation. The limit is 10.
 -/
 
@@ -13,10 +13,11 @@ namespace SungmaCheck.LibraryCases
 
 open Guarantees Evaluator Revision Library Snapshot Timeline TimelineCases Cases
 
-/-- A record of the document's names, and of any name in `also`. -/
+/-- A record of the document's names, of any name in `also`, and of every resource
+id and identity but `ghost` and `stranger`. -/
 def names (also : List String := []) : Names :=
-  fun n => ["file", "folder", "team", "member", "viewer", "owner", "banned", "parent"].contains n ||
-    also.contains n
+  ⟨fun n => ["file", "folder", "team", "member", "viewer", "owner", "banned", "parent"].contains n ||
+    also.contains n, fun t => !["ghost", "stranger"].contains t⟩
 
 /-- bob views `file:x`. -/
 def facts : Facts := [(viewers file, bob)]
@@ -149,10 +150,10 @@ theorem recorded_as_something_else :
 
 /-- The document's rules in the namespaces on record, and these facts. -/
 def recordedDoc : Snapshot :=
-  ⟨fun n => if (names : Names) n.object.ns then rules n else none, (doc facts).facts⟩
+  ⟨fun n => if names.name n.object.ns then rules n else none, (doc facts).facts⟩
 
 theorem names_record : names.Records recordedDoc := by
-  refine ⟨fun n e h => ?_, fun n s h => ?_⟩
+  refine ⟨fun n e h => ?_, fun n s h => ?_, fun n s h => ?_⟩
   · simp only [recordedDoc] at h
     split at h
     next namespace_ =>
@@ -163,12 +164,41 @@ theorem names_record : names.Records recordedDoc := by
     next => cases h
   · change (n, s) ∈ facts at h
     simp [facts] at h
-    obtain ⟨_, rfl⟩ := h
+    obtain ⟨rfl, _⟩ := h
     rfl
+  · change (n, s) ∈ facts at h
+    simp [facts] at h
+    obtain ⟨_, rfl⟩ := h
+    exact ⟨rfl, rfl⟩
 
 /-- So the hypothesis of the not member from the lookup alone can be met. -/
 theorem unrecorded_is_out : recordedDoc.Out (editors file) bob :=
   Names.out_of_uncovered (q := (asks (editors file)).question) names_record (by decide)
+
+/-! ## E51 -/
+
+def ghost : Resource := ⟨"file", "ghost"⟩
+
+/-- E51: a resource id or identity with no record, in the set or in the subject,
+gets not member with no reason while every read would fail. A name with none as
+well gets `not_defined`. -/
+theorem e51_no_record_of_a_resource_or_identity :
+    let of (c : Check) := eventOf c { now with store := fun _ => unreadable }
+    let quiet (c : Check) :=
+      (of c).result = .notMember 1 ∧ (of c).reasons = [] ∧ (of c).grounds = []
+    quiet (asks (viewers ghost)) ∧ quiet (asks (viewers file) (.identity "stranger")) ∧
+      quiet (asks (viewers file) (.set ⟨⟨"team", "ghost"⟩, "member"⟩)) ∧
+      quiet (asks (viewers file) (.resource ⟨"folder", "ghost"⟩)) ∧
+      (of (asks (viewers ghost) (.set ⟨eng, "guest"⟩))).reasons = [.notDefined] := by
+  decide
+
+/-- E51: and not member is right, by A1. -/
+theorem e51_is_out :
+    recordedDoc.Out (viewers ghost) bob ∧
+      recordedDoc.Out (viewers file) (.identity "stranger") :=
+  ⟨Names.out_of_uncovered (q := (asks (viewers ghost)).question) names_record (by decide),
+    Names.out_of_uncovered (q := (asks (viewers file) (.identity "stranger")).question)
+      names_record (by decide)⟩
 
 /-- E15, G11: an error that says not to retry is not what a name with no live
 relation gets. So it shows that the name has one, as here, or bad data. -/

@@ -7,7 +7,7 @@ use common::{
 use proptest::{collection, prelude::*, sample::select};
 use sungma_check::{
     Bytecode, FactReader, Identity, NamespaceId, ReadError, Relation, RelationId, RelationReader,
-    ResourceId, Revision, Subject, Subjectset,
+    Revision, Subject, Subjectset, Text,
     testkit::{History, MemoryReader, spin_on},
 };
 
@@ -196,7 +196,7 @@ fn fre2_retired_and_written_again() -> TestResult {
         .retire(Revision(20), &viewers, &bob)
         .write(Revision(30), &viewers, &bob);
     let reader = at(&history, 35);
-    assert_eq!(subjects(&reader, &viewers)?, [(bob.clone(), Revision(30))]);
+    assert_eq!(subjects(&reader, &viewers)?, [(bob, Revision(30))]);
     assert_eq!(written(&reader, &viewers, &bob)?, Some(Revision(30)));
     Ok(())
 }
@@ -206,7 +206,7 @@ fn orphaned() -> Result<(History, Subjectset, Subjectset), ReadError> {
     let team = set(TEAM, "eng", MEMBER);
     let history = History::default()
         .declare(Revision(5), id(TEAM, MEMBER), code(THIS)?)
-        .write(Revision(12), &viewers, &Subject::Subjectset(team.clone()))
+        .write(Revision(12), &viewers, &Subject::Subjectset(team))
         .retire_relation(Revision(20), id(TEAM, MEMBER));
     Ok((history, viewers, team))
 }
@@ -228,10 +228,10 @@ fn fre4_an_orphaned_fact_and_a_later_relation() -> TestResult {
     assert_eq!(epoch(&reader, id(TEAM, MEMBER))?, Some(Revision(30)));
     assert_eq!(
         subjects(&reader, &viewers)?,
-        [(Subject::Subjectset(team.clone()), Revision(12))]
+        [(Subject::Subjectset(team), Revision(12))]
     );
 
-    let again = history.write(Revision(36), &viewers, &Subject::Subjectset(team.clone()));
+    let again = history.write(Revision(36), &viewers, &Subject::Subjectset(team));
     assert_eq!(
         subjects(&at(&again, 40), &viewers)?,
         [(Subject::Subjectset(team), Revision(36))]
@@ -275,7 +275,7 @@ fn every_kind_of_subject_is_given() -> TestResult {
     let given = subjects(&reader, &viewers)?;
     assert_eq!(given.len(), stored.len());
     for subject in &stored {
-        assert!(given.contains(&(subject.clone(), Revision(10))));
+        assert!(given.contains(&(*subject, Revision(10))));
         assert_eq!(written(&reader, &viewers, subject)?, Some(Revision(10)));
     }
     let team = set(TEAM, "eng", MEMBER);
@@ -354,7 +354,7 @@ fn fre11_writes_stored_out_of_order() -> TestResult {
         .write(Revision(5), &viewers, &alice);
     let all = seven_then_five.clone().write(Revision(6), &viewers, &bob);
 
-    let closed = [(alice.clone(), Revision(5))];
+    let closed = [(alice, Revision(5))];
     assert_eq!(subjects(&at(&seven_then_five, 5), &viewers)?, closed);
     assert_eq!(subjects(&at(&all, 5), &viewers)?, closed);
 
@@ -535,7 +535,7 @@ proptest! {
                 let nested: Vec<_> = expected
                     .iter()
                     .filter_map(|(subject, when)| match subject {
-                        Subject::Subjectset(nested) => Some((nested.clone(), *when)),
+                        Subject::Subjectset(nested) => Some((*nested, *when)),
                         _ => None,
                     })
                     .collect();
@@ -568,7 +568,7 @@ fn an_error_says_which_kind_it_is() {
 #[test]
 fn names_and_bytecode_give_back_what_they_were_built_from() -> TestResult {
     assert_eq!(Identity::new("team:eng#member").as_str(), "team:eng#member");
-    assert_eq!(ResourceId::new("a#b:c").as_str(), "a#b:c");
+    assert_eq!(Text::new("a#b:c").as_str(), "a#b:c");
     assert_eq!(code(&[2, 5])?.words(), [2, 5]);
     Ok(())
 }

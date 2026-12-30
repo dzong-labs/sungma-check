@@ -1,36 +1,14 @@
-use std::{future::Future, sync::Arc};
+use std::future::Future;
 
 use crate::{NameId, NamespaceId, ReadError, Revision};
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct ResourceId(Arc<str>);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct ResourceId(pub u64);
 
-impl ResourceId {
-    pub fn new(id: impl Into<Arc<str>>) -> Self {
-        Self(id.into())
-    }
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct IdentityId(pub u64);
 
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Identity(Arc<str>);
-
-impl Identity {
-    pub fn new(identity: impl Into<Arc<str>>) -> Self {
-        Self(identity.into())
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Resource {
     pub namespace: NamespaceId,
     pub id: ResourceId,
@@ -39,26 +17,26 @@ pub struct Resource {
 impl Resource {
     pub(crate) fn subjectset(&self, relation: NameId) -> Subjectset {
         Subjectset {
-            resource: self.clone(),
+            resource: *self,
             relation,
         }
     }
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Subjectset {
     pub resource: Resource,
     pub relation: NameId,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Subject {
-    Identity(Identity),
+    Identity(IdentityId),
     Subjectset(Subjectset),
     ResourceMember(Resource),
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Fact {
     pub set: Subjectset,
     pub subject: Subject,

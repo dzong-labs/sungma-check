@@ -2,8 +2,8 @@
 
 use proptest::{prelude::Strategy, sample::select};
 use sungma_check::{
-    Bytecode, Identity, NameId, NamespaceId, ReadError, RelationId, Resource, ResourceId, Revision,
-    Subject, Subjectset,
+    Bytecode, IdentityId, NameId, NamespaceId, ReadError, RelationId, Resource, ResourceId,
+    Revision, Subject, Subjectset,
     testkit::{Expr, History},
 };
 
@@ -52,10 +52,16 @@ pub fn id(namespace: NamespaceId, name: NameId) -> RelationId {
     RelationId { namespace, name }
 }
 
+pub fn number(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 pub fn resource(namespace: NamespaceId, id: &str) -> Resource {
     Resource {
         namespace,
-        id: ResourceId::new(id),
+        id: ResourceId(number(id)),
     }
 }
 
@@ -67,7 +73,7 @@ pub fn set(namespace: NamespaceId, id: &str, relation: NameId) -> Subjectset {
 }
 
 pub fn identity(name: &str) -> Subject {
-    Subject::Identity(Identity::new(name))
+    Subject::Identity(IdentityId(number(name)))
 }
 
 pub fn file(relation: NameId) -> Subjectset {

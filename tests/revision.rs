@@ -1,6 +1,6 @@
 use proptest::prelude::*;
 use sungma_check::{
-    Bytecode, DepthLimit, HeadReader, Identity, NameId, NamespaceId, NoRevision, ReadError,
+    Bytecode, DepthLimit, HeadReader, IdentityId, NameId, NamespaceId, NoRevision, ReadError,
     RelationId, Resource, ResourceId, Revision, Subject, Subjectset, Verdict, evaluate,
     head_revision,
     testkit::{History, MemoryReader, spin_on},
@@ -28,11 +28,11 @@ fn bob_removed_at_20(revision: Revision) -> Result<Verdict, Box<dyn std::error::
     let viewer = Subjectset {
         resource: Resource {
             namespace: id.namespace,
-            id: ResourceId::new("x"),
+            id: ResourceId(1),
         },
         relation: id.name,
     };
-    let bob = Subject::Identity(Identity::new("bob"));
+    let bob = Subject::Identity(IdentityId(2));
     let history = History::default()
         .declare(Revision(1), id, Bytecode::new([1])?)
         .write(Revision(5), &viewer, &bob)
