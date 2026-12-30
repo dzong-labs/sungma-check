@@ -7,7 +7,7 @@ How Sungma-check's parts fit together. The [README](README.md) says what Sungma-
 Each part gets a line here: its one job, and what it depends on.
 
 - **Reader ports** (`src/read.rs`, `src/relation.rs`, `src/fact.rs`): the types Check reads, and the [`RelationReader`](docs/relation-reader-assume-guarantee.md) and [`FactReader`](docs/fact-reader-assume-guarantee.md) traits it reads them through. Depends on the bytecode, which a relation holds.
-- **[Bytecode](docs/bytecode.md)** (`src/rewrite.rs`): takes a relation's rewrite only when it is well formed, and walks it from the words, one operator at a time. Depends on the reader ports only for the types of names and errors.
+- **[Bytecode](docs/bytecode.md)** (`src/rewrite.rs`): takes a relation's rewrite, as words or as bytes, only when it is well formed, and walks it from the words, one operator at a time. Depends on the reader ports only for the types of names and errors.
 - **Head revision** (`src/head.rs`): asks the store for its head, the latest revision it reports, which a check reads at, and compares the caller's floor with it. It asks through the `HeadReader` trait, whose answer must cover every write acknowledged before it was asked (A5 of [the assumptions](docs/check-assume-guarantee.md#assumptions)) and be a revision that no later write is stored at or before ([FRA3](docs/fact-reader-assume-guarantee.md#assumptions), [RRA3](docs/relation-reader-assume-guarantee.md#assumptions)). Depends on the reader ports for revisions and errors.
 - **Evaluator** (`src/evaluate.rs`): answers whether a subject is a member of the closure of a subjectset, walking the bytecode depth first on a stack of its own and reading only as it needs to. The limit it takes is on the facts followed in a row. Depends on the reader ports, the bytecode, the reads, the terms and the loop solver.
 - **Names** (`src/name.rs`): a question's resources, subjectsets and subjects as names, the `NameReader` trait that looks the names up in one table, one id for each, and their conversion to ids. The reader answers for every name it is asked about, and a name it says has no record must be used by nothing at or before the head (A1 of [the assumptions](docs/check-assume-guarantee.md#assumptions)). A name it leaves out is bad data. Depends on the reader ports.
@@ -18,7 +18,7 @@ Each part gets a line here: its one job, and what it depends on.
 - **Loop solver** (`src/solve.rs`): gives each subjectset of a loop its value by the [document's bounds](docs/check-assume-guarantee.md#model), visiting a part again only when something it depends on has changed. Depends on the terms.
 - **Testkit** (`src/testkit.rs`, behind the `testkit` feature): both readers in memory, over a history of writes, a table of names, an event store in memory that can be made to fail, a writer of bytecode, and a way to run a future that never waits, for tests. Depends on the reader ports, the bytecode, the names and the events.
 - **Comparison with the proofs** (`examples/lean-cases.rs`, `proofs/Compare.lean`, `scripts/compare.sh`): the Rust writes generated cases, each with its outcome, and the [proved Lean evaluator](proofs/README.md#the-rust-evaluator-against-it) is run on every one. Depends on the evaluator, the testkit's writer of bytecode and the proofs.
-- **Fuzz targets** (`fuzz/`, a crate of its own): run the bytecode reader on arbitrary words. Depends on the bytecode.
+- **Fuzz targets** (`fuzz/`, a crate of its own): run the bytecode reader on arbitrary words and bytes. Depends on the bytecode.
 
 ## Design decisions
 

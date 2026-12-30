@@ -35,12 +35,21 @@ fn counted<'a>(
     Ok(())
 }
 
+fn bytes(words: &[u32]) -> Vec<u8> {
+    words.iter().copied().flat_map(u32::to_be_bytes).collect()
+}
+
 fuzz_target!(|data: &[u8]| {
+    if let Ok(bytecode) = Bytecode::from_bytes(data) {
+        assert_eq!(bytes(bytecode.words()), data);
+    }
     let words: Vec<u32> = data
         .iter()
         .map(|byte| i32::from(byte.cast_signed()).cast_unsigned())
         .collect();
-    if let Ok(bytecode) = Bytecode::new(words.as_slice()) {
+    let read = Bytecode::new(words.as_slice());
+    assert_eq!(Bytecode::from_bytes(&bytes(&words)), read);
+    if let Ok(bytecode) = read {
         assert_eq!(bytecode.rewrite().and_then(write_back), Ok(words));
     }
 });
