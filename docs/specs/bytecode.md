@@ -46,7 +46,7 @@ An opcode never changes its meaning, and the number of a retired one isn't used 
 
 ## Meaning
 
-[The Check library's model](check-assume-guarantee.md#model) defines what each rewrite means. This says which rewrite each opcode is:
+[The Check library's model](../check-assume-guarantee.md#model) defines what each rewrite means. This says which rewrite each opcode is:
 
 | Opcode | Rewrite | In the model |
 | --- | --- | --- |

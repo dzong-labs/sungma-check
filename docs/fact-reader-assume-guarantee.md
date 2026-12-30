@@ -7,7 +7,7 @@ status: evolving
 
 # FactReader assume-guarantee
 
-*Check* here is the Check library. It creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. The model and the symbols are those of [the Check library's document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
+*Check* here is the Check library. It creates a `FactReader` at one revision, and asks it which facts are stored under one subjectset at a time. This says what every implementation must give back, whether it reads a table, a file or a cache. [Fact rows](specs/fact-rows.md) is the form a store of integers keeps the facts in. The model and the symbols are those of [the Check library's document](check-assume-guarantee.md), and [`RelationReader`](relation-reader-assume-guarantee.md) is the other half of what Check reads.
 
 ## Model
 
@@ -56,7 +56,7 @@ FRG8. **Nothing stored is left out.** The answer takes in every write at or befo
 
 FRG9. **The same every time.** The same question at the same `R` always gets the same answer, or an error, whichever reader gives it and whenever. Lists may come in another order. Follows from FRG1, FRG3, FRG8 and FRA3.
 
-FRG10. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a fact is bad data, and so is one that doesn't say when it was written, or says a revision later than `R`.
+FRG10. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a fact is bad data, and so is one that doesn't say when it was written. So is an item given as stored at `R` that says a later revision. A fact written after `R` isn't stored at `R`, and is no part of the answer.
 
 FRG11. **Ends.** Every read gives an answer or an error in bounded time. Every list is finite.
 

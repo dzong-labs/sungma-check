@@ -15,7 +15,7 @@ A *namespace* is a scope that holds relations, and a *relation* is a named rewri
 
 - its *identifier*, the namespace and the name. A retired relation and a later one of the same name share it.
 - its *epoch*, which tells those two apart. The identifier and the epoch together name one relation.
-- its *rewrite*, as [bytecode](bytecode.md).
+- its *rewrite*, as [bytecode](specs/bytecode.md).
 
 A reader is created at a revision `R` and answers only at `R`, so `R` isn't part of any question. A check creates both its readers at the same `R`. This one is asked for the relation with identifier `i`:
 
@@ -39,7 +39,7 @@ RRG2. **Its own identifier and epoch.** The relation carries the `i` that was as
 
 RRG3. **The same meaning.** The bytecode means what the rewrite in that namespace version means: for any facts, the table in the Check library's document gives both the same closure. It needn't have the same shape, so `a | b | c` may be one union of three or two of two.
 
-RRG4. **Well formed.** The bytecode is [well formed](bytecode.md#well-formed). Bytecode that isn't is bad data, and never reaches the evaluator.
+RRG4. **Well formed.** The bytecode is [well formed](specs/bytecode.md#well-formed). Bytecode that isn't is bad data, and never reaches the evaluator.
 
 RRG5. **One view.** Every answer the reader gives comes from the view at `R`, and so does every answer of the `FactReader` created with it. In particular, two relations of one namespace come from one version of it (RRE5).
 
