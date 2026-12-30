@@ -85,7 +85,7 @@ where
         pending: Vec::new(),
         terms: Terms::default(),
     };
-    match evaluation.run(set.clone()).await {
+    match evaluation.run(*set).await {
         Ok(Value::Member(proof)) => Ok(Verdict::Member(evaluation.terms.grounds(proof))),
         Ok(Value::No) => Ok(Verdict::NotMember),
         Ok(Value::Unknown) | Err(Halt) => Err(evaluation.reads.met),
@@ -163,9 +163,9 @@ struct Leads {
 impl Leads {
     fn next_lead(&mut self) -> Option<Lead> {
         loop {
-            let (subject, written) = self.listed.get(self.unread.next()?)?.clone();
+            let (subject, written) = *self.listed.get(self.unread.next()?)?;
             let to = match (self.through, &subject) {
-                (None, Subject::Subjectset(set)) => set.clone(),
+                (None, Subject::Subjectset(set)) => *set,
                 (Some(relation), Subject::Subjectset(set)) => set.resource.subjectset(relation),
                 (Some(relation), Subject::ResourceMember(resource)) => {
                     resource.subjectset(relation)
@@ -284,7 +284,7 @@ where
             return Err(Halt);
         }
         let number = self.walked.len();
-        self.numbers.insert(set.clone(), number);
+        self.numbers.insert(set, number);
         let value = match self.reads.rule(relation_of(&set)).await {
             Rule::Unknown => Value::Unknown,
             Rule::Absent => Value::No,
@@ -426,7 +426,7 @@ where
     }
 
     async fn this(&mut self, walk: &mut Walk) -> Step {
-        let under = walk.set.clone();
+        let under = walk.set;
         let direct = match self.reads.written(&under).await {
             Some(written) => self.own(&under, written).await,
             None => Value::Unknown,
@@ -456,8 +456,8 @@ where
         match self.judge(under, asked, written).await {
             Judgment::Counts => {
                 let fact = self.terms.fact(Fact {
-                    set: under.clone(),
-                    subject: asked.clone(),
+                    set: *under,
+                    subject: *asked,
                 });
                 Value::Member(self.terms.proof(Proof::Own(fact)))
             }
@@ -491,8 +491,8 @@ where
             if judgment == Judgment::Orphaned {
                 continue;
             }
-            let counted = (judgment == Judgment::Counts).then(|| Fact {
-                set: leads.under.clone(),
+            let counted = (judgment == Judgment::Counts).then_some(Fact {
+                set: leads.under,
                 subject: lead.subject,
             });
             walk.waiting.push(Waiting::Follow { leads, counted });
@@ -554,7 +554,7 @@ where
 mod tests {
     use super::{DepthLimit, EvaluationError, Verdict, evaluate};
     use crate::{
-        Bytecode, Identity, NameId, NamespaceId, Resource, ResourceId, Revision, Subject,
+        Bytecode, IdentityId, NameId, NamespaceId, Resource, ResourceId, Revision, Subject,
         testkit::{History, MemoryReader, spin_on},
     };
 
@@ -573,9 +573,9 @@ mod tests {
     fn outcome(rewrites: &[(NameId, &[u32])]) -> Result<Option<bool>, EvaluationError> {
         let resource = Resource {
             namespace: NamespaceId(1),
-            id: ResourceId::new("x"),
+            id: ResourceId(1),
         };
-        let alice = Subject::Identity(Identity::new("alice"));
+        let alice = Subject::Identity(IdentityId(2));
         let history = rewrites
             .iter()
             .fold(History::default(), |history, (name, words)| {

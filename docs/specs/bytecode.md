@@ -28,7 +28,7 @@ Each operator comes before its operands:
 
 The order says how the parts nest, so no parentheses are needed.
 
-- A ⟨name⟩ is any 32-bit integer. It stands for a relation name, and has no namespace. The name in ⟨computed⟩ and the ⟨factset⟩ belong to the relation's own namespace. The other name in ⟨fact-to⟩ belongs to the namespace of whichever resource a fact leads to.
+- A ⟨name⟩ is any 32-bit integer. It stands for a relation name, and has no namespace: a name has the same id in every namespace. The name in ⟨computed⟩ and the ⟨factset⟩ belong to the relation's own namespace. The other name in ⟨fact-to⟩ belongs to the namespace of whichever resource a fact leads to.
 - A ⟨count⟩ is from 1 up.
 - Nothing limits how deep rewrites nest, so whatever reads bytecode can't rely on it being shallow.
 

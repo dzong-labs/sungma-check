@@ -8,14 +8,16 @@ use std::{
 };
 
 use sungma_check::{
-    Bytecode, DepthLimit, EvaluationError, FactReader, Identity, NameId, NamespaceId, ReadError,
+    Bytecode, DepthLimit, EvaluationError, FactReader, IdentityId, NameId, NamespaceId, ReadError,
     Relation, RelationId, RelationReader, Resource, ResourceId, Revision, Subject, Subjectset,
     Verdict, evaluate,
     testkit::{Expr, spin_on},
 };
 
 const NAMESPACES: [u32; 2] = [1, 2];
-const RESOURCES: [&str; 3] = ["a", "b", "c"];
+const RESOURCES: [u64; 3] = [1, 2, 3];
+const ALICE: Subject = Subject::Identity(IdentityId(1));
+const BOB: Subject = Subject::Identity(IdentityId(4));
 const REVISIONS: [u64; 6] = [1, 5, 19, 20, 21, 30];
 const EPOCHS: [u64; 8] = [1, 1, 1, 1, 1, 1, 5, 20];
 const LIMITS: [u32; 8] = [0, 1, 2, 3, 5, 100, 100, 100];
@@ -50,7 +52,7 @@ impl Rng {
 
 struct Shape {
     names: u32,
-    resources: &'static [&'static str],
+    resources: &'static [u64],
     depth: u32,
     held: u32,
     this: u32,
@@ -85,7 +87,7 @@ impl Shape {
 
     fn resource(&self, rng: &mut Rng) -> Resource {
         Resource {
-            id: ResourceId::new(rng.pick(self.resources)),
+            id: ResourceId(rng.pick(self.resources)),
             namespace: NamespaceId(rng.pick(&NAMESPACES)),
         }
     }
@@ -99,8 +101,8 @@ impl Shape {
 
     fn subject(&self, rng: &mut Rng) -> Subject {
         match rng.below(10) {
-            0 | 1 => Subject::Identity(Identity::new("alice")),
-            2 => Subject::Identity(Identity::new("bob")),
+            0 | 1 => ALICE,
+            2 => BOB,
             3 | 4 => Subject::ResourceMember(self.resource(rng)),
             _ => Subject::Subjectset(self.subjectset(rng)),
         }
@@ -230,7 +232,7 @@ impl World {
                     let set = Subjectset {
                         resource: Resource {
                             namespace: NamespaceId(namespace),
-                            id: ResourceId::new(resource),
+                            id: ResourceId(resource),
                         },
                         relation: NameId(name),
                     };
@@ -258,7 +260,7 @@ impl Stored {
         let mut facts: Vec<(Subject, Revision)> = Vec::new();
         for _ in 0..rng.below(shape.held + 1) {
             let subject = if rng.percent(20) {
-                asked.clone()
+                *asked
             } else {
                 shape.subject(rng)
             };
@@ -287,13 +289,12 @@ impl Stored {
 fn chain(rng: &mut Rng) -> Result<(World, Subjectset, Subject), ReadError> {
     let mut world = World::default();
     let length = 3 + rng.below(5);
-    let alice = Subject::Identity(Identity::new("alice"));
     let resource = Resource {
         namespace: NamespaceId(1),
-        id: ResourceId::new("a"),
+        id: ResourceId(1),
     };
     let link = |name| Subjectset {
-        resource: resource.clone(),
+        resource,
         relation: NameId(name),
     };
     for name in 1..=length {
@@ -320,7 +321,7 @@ fn chain(rng: &mut Rng) -> Result<(World, Subjectset, Subject), ReadError> {
         world.rules.insert(id, (Status::Ok, relation));
         let mut stored = Stored::default();
         if rng.percent(90) {
-            stored.facts.push((alice.clone(), Revision(5)));
+            stored.facts.push((ALICE, Revision(5)));
         }
         if rng.percent(10) {
             let back = Subject::Subjectset(link(1 + rng.below(length)));
@@ -329,7 +330,7 @@ fn chain(rng: &mut Rng) -> Result<(World, Subjectset, Subject), ReadError> {
         world.stored.insert(link(name), stored);
     }
     let question = link(1 + rng.below(2));
-    Ok((world, question, alice))
+    Ok((world, question, ALICE))
 }
 
 impl RelationReader for World {
@@ -356,7 +357,7 @@ impl FactReader for World {
             facts
                 .iter()
                 .filter_map(|(subject, written)| match subject {
-                    Subject::Subjectset(nested) => Some((nested.clone(), *written)),
+                    Subject::Subjectset(nested) => Some((*nested, *written)),
                     Subject::Identity(_) | Subject::ResourceMember(_) => None,
                 })
                 .collect()
@@ -381,18 +382,16 @@ impl FactReader for World {
 fn set_text(set: &Subjectset) -> String {
     format!(
         "{}:{}#{}",
-        set.resource.namespace.0,
-        set.resource.id.as_str(),
-        set.relation.0
+        set.resource.namespace.0, set.resource.id.0, set.relation.0
     )
 }
 
 fn subject_text(subject: &Subject) -> String {
     match subject {
-        Subject::Identity(identity) => format!("@{}", identity.as_str()),
+        Subject::Identity(identity) => format!("@{}", identity.0),
         Subject::Subjectset(set) => set_text(set),
         Subject::ResourceMember(resource) => {
-            format!("{}:{}#...", resource.namespace.0, resource.id.as_str())
+            format!("{}:{}#...", resource.namespace.0, resource.id.0)
         }
     }
 }

@@ -118,7 +118,7 @@ where
         };
         let mut known = sets.map(|sets| sets.to_vec()).unwrap_or_default();
         if unlisted && let Some(Some(written)) = self.read_written(set).await {
-            known.push((self.subject.clone(), written));
+            known.push((*self.subject, written));
         }
         (known.into(), false)
     }
@@ -129,7 +129,7 @@ where
         }
         let read = self.facts.written(set, self.subject).await;
         let written = self.known(read);
-        self.written.insert(set.clone(), written);
+        self.written.insert(*set, written);
         written
     }
 
@@ -143,7 +143,7 @@ where
                 .map(|(set, written)| (Subject::Subjectset(set), written))
                 .collect::<List>()
         });
-        self.subjectsets.insert(set.clone(), sets.clone());
+        self.subjectsets.insert(*set, sets.clone());
         sets
     }
 
@@ -153,7 +153,7 @@ where
         }
         let read = self.facts.subjects(set).await;
         let all = self.known(read).map(List::from);
-        self.subjects.insert(set.clone(), all.clone());
+        self.subjects.insert(*set, all.clone());
         all
     }
 }

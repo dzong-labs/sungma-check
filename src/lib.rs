@@ -16,9 +16,12 @@ pub mod testkit;
 pub use closures::{Closures, ReaderFactory};
 pub use evaluate::{DepthLimit, EvaluationError, Verdict, evaluate};
 pub use event::{CheckResult, Event, EventId, EventStore, ProcessId, Question, Reason, Recording};
-pub use fact::{Fact, FactReader, Identity, Resource, ResourceId, Subject, Subjectset};
+pub use fact::{Fact, FactReader, IdentityId, Resource, ResourceId, Subject, Subjectset};
 pub use head::{HeadReader, NoRevision, head_revision};
-pub use name::{Name, NameReader, NamedResource, NamedSubject, NamedSubjectset};
+pub use name::{
+    Answers, Asked, Identity, Name, NameReader, NamedResource, NamedSubject, NamedSubjectset,
+    ResourceName,
+};
 pub use read::{ReadError, Revision};
 pub use relation::{NameId, NamespaceId, Relation, RelationId, RelationReader};
 pub use rewrite::{Bytecode, Exclusion, Operands, Rewrite};

@@ -1,13 +1,15 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    hash::Hash,
     pin::pin,
     sync::{Arc, Mutex, PoisonError},
     task::{Context, Poll, Waker},
 };
 
 use crate::{
-    Bytecode, Event, EventStore, FactReader, Name, NameId, NameReader, ReadError, Recording,
-    Relation, RelationId, RelationReader, Revision, Subject, Subjectset,
+    Answers, Asked, Bytecode, Event, EventStore, FactReader, Identity, IdentityId, Name, NameId,
+    NameReader, ReadError, Recording, Relation, RelationId, RelationReader, ResourceId,
+    ResourceName, Revision, Subject, Subjectset,
 };
 
 pub fn spin_on<T>(future: impl Future<Output = T>) -> T {
@@ -76,12 +78,12 @@ pub struct History(Vec<(Revision, Change)>);
 impl History {
     #[must_use]
     pub fn write(self, at: Revision, set: &Subjectset, subject: &Subject) -> Self {
-        self.with(at, Change::Write(set.clone(), subject.clone()))
+        self.with(at, Change::Write(*set, *subject))
     }
 
     #[must_use]
     pub fn retire(self, at: Revision, set: &Subjectset, subject: &Subject) -> Self {
-        self.with(at, Change::Retire(set.clone(), subject.clone()))
+        self.with(at, Change::Retire(*set, *subject))
     }
 
     #[must_use]
@@ -128,15 +130,15 @@ impl MemoryReader {
 
     #[must_use]
     pub fn fail_facts(mut self, set: &Subjectset, error: ReadError) -> Self {
-        self.fact_errors.insert(set.clone(), error);
+        self.fact_errors.insert(*set, error);
         self
     }
 
     fn apply(&mut self, at: Revision, change: &Change) {
         match change {
             Change::Write(set, subject) => {
-                let stored = self.facts.entry(set.clone()).or_default();
-                stored.insert(subject.clone(), at);
+                let stored = self.facts.entry(*set).or_default();
+                stored.insert(*subject, at);
             }
             Change::Retire(set, subject) => {
                 if let Some(stored) = self.facts.get_mut(set) {
@@ -179,7 +181,7 @@ impl FactReader for MemoryReader {
     async fn subjects(&self, set: &Subjectset) -> Result<Vec<(Subject, Revision)>, ReadError> {
         let stored = self.stored(set)?.into_iter().flatten();
         Ok(stored
-            .map(|(subject, written)| (subject.clone(), *written))
+            .map(|(subject, written)| (*subject, *written))
             .collect())
     }
 
@@ -190,7 +192,7 @@ impl FactReader for MemoryReader {
         let stored = self.stored(set)?.into_iter().flatten();
         Ok(stored
             .filter_map(|(subject, written)| match subject {
-                Subject::Subjectset(nested) => Some((nested.clone(), *written)),
+                Subject::Subjectset(nested) => Some((*nested, *written)),
                 Subject::Identity(_) | Subject::ResourceMember(_) => None,
             })
             .collect())
@@ -208,16 +210,32 @@ impl FactReader for MemoryReader {
 
 #[derive(Clone, Default, Debug)]
 pub struct MemoryNames {
-    ids: HashMap<Name, NameId>,
+    names: HashMap<Name, NameId>,
+    resources: HashMap<ResourceName, ResourceId>,
+    identities: HashMap<Identity, IdentityId>,
     error: Option<ReadError>,
-    unanswered: Option<Name>,
-    calls: Arc<Mutex<Vec<Vec<Name>>>>,
+    unanswered_name: Option<Name>,
+    unanswered_resource: Option<ResourceName>,
+    unanswered_identity: Option<Identity>,
+    calls: Arc<Mutex<Vec<Asked>>>,
 }
 
 impl MemoryNames {
     #[must_use]
     pub fn record(mut self, name: &str, id: NameId) -> Self {
-        self.ids.insert(Name::new(name), id);
+        self.names.insert(Name::new(name), id);
+        self
+    }
+
+    #[must_use]
+    pub fn record_resource(mut self, resource: &str, id: ResourceId) -> Self {
+        self.resources.insert(ResourceName::new(resource), id);
+        self
+    }
+
+    #[must_use]
+    pub fn record_identity(mut self, identity: &str, id: IdentityId) -> Self {
+        self.identities.insert(Identity::new(identity), id);
         self
     }
 
@@ -229,31 +247,63 @@ impl MemoryNames {
 
     #[must_use]
     pub fn leave_out(mut self, name: &str) -> Self {
-        self.unanswered = Some(Name::new(name));
+        self.unanswered_name = Some(Name::new(name));
         self
     }
 
     #[must_use]
-    pub fn calls(&self) -> Vec<Vec<Name>> {
+    pub fn leave_out_resource(mut self, resource: &str) -> Self {
+        self.unanswered_resource = Some(ResourceName::new(resource));
+        self
+    }
+
+    #[must_use]
+    pub fn leave_out_identity(mut self, identity: &str) -> Self {
+        self.unanswered_identity = Some(Identity::new(identity));
+        self
+    }
+
+    #[must_use]
+    pub fn calls(&self) -> Vec<Asked> {
         let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         calls.clone()
     }
 }
 
+fn answers<K: Clone + Eq + Hash, V: Copy>(
+    asked: &[K],
+    held: &HashMap<K, V>,
+    left_out: Option<&K>,
+) -> HashMap<K, Option<V>> {
+    asked
+        .iter()
+        .filter(|key| left_out != Some(*key))
+        .map(|key| (key.clone(), held.get(key).copied()))
+        .collect()
+}
+
 impl NameReader for MemoryNames {
-    async fn ids(&self, names: &[Name]) -> Result<HashMap<Name, Option<NameId>>, ReadError> {
+    async fn ids(&self, asked: &Asked) -> Result<Answers, ReadError> {
         {
             let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-            calls.push(names.to_vec());
+            calls.push(asked.clone());
         }
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
-        Ok(names
-            .iter()
-            .filter(|name| self.unanswered.as_ref() != Some(*name))
-            .map(|name| (name.clone(), self.ids.get(name).copied()))
-            .collect())
+        Ok(Answers {
+            names: answers(&asked.names, &self.names, self.unanswered_name.as_ref()),
+            resources: answers(
+                &asked.resources,
+                &self.resources,
+                self.unanswered_resource.as_ref(),
+            ),
+            identities: answers(
+                &asked.identities,
+                &self.identities,
+                self.unanswered_identity.as_ref(),
+            ),
+        })
     }
 }
 
