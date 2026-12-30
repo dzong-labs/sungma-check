@@ -22,7 +22,7 @@ A stored fact reaches Check as a *row*, a short string of bytes that holds only 
 - The first ⟨subjectset⟩ is the one the fact is stored under.
 - The number that starts a ⟨subject⟩ is its *kind*: 1 is an identity, 2 is a subjectset, and 3 is a resource member such as `folder:specs#...`.
 - ⟨namespace⟩ and ⟨relation⟩ are the ids of names, the same ids that bytecode uses.
-- ⟨resource⟩ and ⟨identity⟩ are the ids of a resource id and of an identity. One pool gives both, so the same number can stand for either, and its place in the row says which.
+- ⟨resource⟩ is the id of a resource id, and ⟨identity⟩ is the id of an identity. Names, resource ids and identities each have ids of their own, so the same number can stand for one of each, and its place in the row says which.
 
 ## Layout
 
@@ -30,15 +30,15 @@ Each integer is unsigned, with the most significant byte first (big-endian):
 
 | Part | Bytes |
 | --- | --- |
-| Namespace, relation | 4 each |
-| Resource, identity | 8 each |
+| Namespace, relation, identity | 4 each |
+| Resource | 8 |
 | Kind | 1 |
 
 So the kind settles how long a row is. It is always the 17th byte:
 
 | Kind | Subject | Row |
 | --- | --- | --- |
-| 1, identity | 8 | 25 |
+| 1, identity | 4 | 21 |
 | 2, subjectset | 16 | 33 |
 | 3, resource member | 12 | 29 |
 
@@ -70,7 +70,7 @@ With the names `file` 1, `folder` 2, `parent` 3, `viewer` 4, `team` 6 and `membe
 
 | Fact | Row, in hex |
 | --- | --- |
-| `file:x#viewer@alice` | `00000001 00000004 000000000000000a 01 0000000000000064` |
+| `file:x#viewer@alice` | `00000001 00000004 000000000000000a 01 00000064` |
 | `file:x#viewer@team:eng#member` | `00000001 00000004 000000000000000a 02 00000006 00000007 000000000000000c` |
 | `file:x#parent@folder:specs#...` | `00000001 00000003 000000000000000a 03 00000002 000000000000000b` |
 
@@ -80,8 +80,8 @@ None of these is well formed:
 | --- | --- |
 | nothing | There is no kind. |
 | the first example, with 4 for its kind | No kind is 4. |
-| the first example, with 2 for its kind | A row of kind 2 has 33 bytes, and this has 25. |
-| the first example, without its last byte | A row of kind 1 has 25 bytes, and this has 24. |
+| the first example, with 2 for its kind | A row of kind 2 has 33 bytes, and this has 21. |
+| the first example, without its last byte | A row of kind 1 has 21 bytes, and this has 20. |
 
 ## Choices
 
@@ -102,16 +102,16 @@ None of these is well formed:
 
 | Option | For | Against |
 | --- | --- | --- |
-| One width for all | A row's place can be worked out from its number. | A row for an identity, likely the most common, grows by 8 bytes that mean nothing. |
+| One width for all | A row's place can be worked out from its number. | A row for an identity, likely the most common, grows by 12 bytes that mean nothing. |
 | **A width for each kind** | No byte is wasted. | Rows have to be found by their bytes or an index. |
 
 **Reconsider if** Check gets a file format of its own, where rows of one width can be searched faster.
 
 ### How wide an identity is
 
-**Chosen:** 64 bits.
+**Chosen:** 32 bits.
 
 | Option | For | Against |
 | --- | --- | --- |
-| 32 bits | Four bytes less in each row for an identity. | Identities need a pool of their own, with room for four billion. |
-| **64 bits** | One pool gives the ids of resource ids and identities, and it won't run out. | Four bytes more. |
+| 64 bits, as a resource id has | Resource ids and identities can share one table of ids. | Four more bytes in each row for an identity, for ids that will never be used. |
+| **32 bits** | Shorter rows, and room for four billion identities. | Identities need a table of ids of their own. |
