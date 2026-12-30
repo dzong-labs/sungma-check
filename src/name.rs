@@ -1,4 +1,4 @@
-use std::{collections::HashMap, future::Future, hash::Hash, sync::Arc};
+use std::{collections::HashMap, future::Future, sync::Arc};
 
 use crate::{
     IdentityId, NameId, NamespaceId, ReadError, Resource, ResourceId, Subject, Subjectset,
@@ -19,24 +19,6 @@ impl Name {
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Identity(Arc<str>);
-
-impl Identity {
-    pub fn new(identity: impl Into<Arc<str>>) -> Self {
-        Self(identity.into())
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    fn text(&self) -> Text {
-        Text(Arc::clone(&self.0))
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Text(Arc<str>);
 
 impl Text {
@@ -47,6 +29,20 @@ impl Text {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Identity(Text);
+
+impl Identity {
+    pub fn new(identity: impl Into<Arc<str>>) -> Self {
+        Self(Text::new(identity))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
     }
 }
 
@@ -92,11 +88,6 @@ pub(crate) enum LookedUp {
     Unused,
 }
 
-struct Found {
-    names: HashMap<Name, NameId>,
-    texts: HashMap<Text, TextId>,
-}
-
 pub(crate) async fn look_up<N: NameReader + Sync>(
     reader: &N,
     set: &NamedSubjectset,
@@ -105,45 +96,26 @@ pub(crate) async fn look_up<N: NameReader + Sync>(
     let names = distinct_names(set, subject);
     let texts = distinct_texts(set, subject);
     let answers = reader.ids(&names, &texts).await?;
-    let asked = names.len();
-    let found = Found {
-        names: answered(names, &answers.names, "name", Name::as_str)?,
-        texts: answered(
-            texts,
-            &answers.texts,
-            "resource id or identity",
-            Text::as_str,
-        )?,
-    };
-    if found.names.len() < asked {
+    if let Some(name) = names.iter().find(|name| !answers.names.contains_key(name)) {
+        return Err(unanswered("name", name.as_str()));
+    }
+    if let Some(text) = texts.iter().find(|text| !answers.texts.contains_key(text)) {
+        return Err(unanswered("resource id or identity", text.as_str()));
+    }
+    if names
+        .iter()
+        .any(|name| answers.names.get(name) == Some(&None))
+    {
         return Ok(LookedUp::NotDefined);
     }
-    let ids = set.resolve(&found).zip(subject.resolve(&found));
+    let ids = set.resolve(&answers).zip(subject.resolve(&answers));
     Ok(ids.map_or(LookedUp::Unused, |(set, subject)| {
         LookedUp::Ids(set, subject)
     }))
 }
 
-fn answered<K: Eq + Hash, V: Copy>(
-    asked: Vec<K>,
-    answers: &HashMap<K, Option<V>>,
-    what: &str,
-    text: fn(&K) -> &str,
-) -> Result<HashMap<K, V>, ReadError> {
-    let mut ids = HashMap::with_capacity(asked.len());
-    for key in asked {
-        match answers.get(&key) {
-            Some(Some(id)) => {
-                ids.insert(key, *id);
-            }
-            Some(None) => {}
-            None => {
-                let why = format!("no answer for the {what} {}", text(&key));
-                return Err(ReadError::BadData(why));
-            }
-        }
-    }
-    Ok(ids)
+fn unanswered(what: &str, text: &str) -> ReadError {
+    ReadError::BadData(format!("no answer for the {what} {text}"))
 }
 
 fn distinct_names(set: &NamedSubjectset, subject: &NamedSubject) -> Vec<Name> {
@@ -162,43 +134,45 @@ fn distinct_names(set: &NamedSubjectset, subject: &NamedSubject) -> Vec<Name> {
 
 fn distinct_texts(set: &NamedSubjectset, subject: &NamedSubject) -> Vec<Text> {
     let of_subject = match subject {
-        NamedSubject::Identity(identity) => identity.text(),
-        NamedSubject::Subjectset(nested) => nested.resource.id.clone(),
-        NamedSubject::ResourceMember(resource) => resource.id.clone(),
+        NamedSubject::Identity(identity) => &identity.0,
+        NamedSubject::Subjectset(nested) => &nested.resource.id,
+        NamedSubject::ResourceMember(resource) => &resource.id,
     };
-    let mut held = vec![set.resource.id.clone(), of_subject];
+    let mut held = vec![&set.resource.id, of_subject];
     held.sort();
     held.dedup();
-    held
+    held.into_iter().cloned().collect()
 }
 
 impl NamedResource {
-    fn resolve(&self, found: &Found) -> Option<Resource> {
+    fn resolve(&self, answers: &Answers) -> Option<Resource> {
         Some(Resource {
-            namespace: NamespaceId(found.names.get(&self.namespace)?.0),
-            id: ResourceId(found.texts.get(&self.id)?.0),
+            namespace: NamespaceId((*answers.names.get(&self.namespace)?)?.0),
+            id: ResourceId((*answers.texts.get(&self.id)?)?.0),
         })
     }
 }
 
 impl NamedSubjectset {
-    fn resolve(&self, found: &Found) -> Option<Subjectset> {
+    fn resolve(&self, answers: &Answers) -> Option<Subjectset> {
         Some(Subjectset {
-            resource: self.resource.resolve(found)?,
-            relation: *found.names.get(&self.relation)?,
+            resource: self.resource.resolve(answers)?,
+            relation: (*answers.names.get(&self.relation)?)?,
         })
     }
 }
 
 impl NamedSubject {
-    fn resolve(&self, found: &Found) -> Option<Subject> {
+    fn resolve(&self, answers: &Answers) -> Option<Subject> {
         match self {
             Self::Identity(identity) => {
-                let id = found.texts.get(&identity.text())?;
+                let id = (*answers.texts.get(&identity.0)?)?;
                 Some(Subject::Identity(IdentityId(id.0)))
             }
-            Self::Subjectset(nested) => nested.resolve(found).map(Subject::Subjectset),
-            Self::ResourceMember(resource) => resource.resolve(found).map(Subject::ResourceMember),
+            Self::Subjectset(nested) => nested.resolve(answers).map(Subject::Subjectset),
+            Self::ResourceMember(resource) => {
+                resource.resolve(answers).map(Subject::ResourceMember)
+            }
         }
     }
 }

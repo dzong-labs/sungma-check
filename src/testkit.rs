@@ -1,5 +1,6 @@
 use std::{
     collections::{BTreeMap, HashMap},
+    hash::Hash,
     pin::pin,
     sync::{Arc, Mutex, PoisonError},
     task::{Context, Poll, Waker},
@@ -256,6 +257,18 @@ impl MemoryNames {
     }
 }
 
+fn answers<K: Clone + Eq + Hash, V: Copy>(
+    asked: &[K],
+    held: &HashMap<K, V>,
+    left_out: Option<&K>,
+) -> HashMap<K, Option<V>> {
+    asked
+        .iter()
+        .filter(|key| left_out != Some(*key))
+        .map(|key| (key.clone(), held.get(key).copied()))
+        .collect()
+}
+
 impl NameReader for MemoryNames {
     async fn ids(&self, names: &[Name], texts: &[Text]) -> Result<Answers, ReadError> {
         {
@@ -266,16 +279,8 @@ impl NameReader for MemoryNames {
             return Err(error.clone());
         }
         Ok(Answers {
-            names: names
-                .iter()
-                .filter(|name| self.unanswered.as_ref() != Some(*name))
-                .map(|name| (name.clone(), self.ids.get(name).copied()))
-                .collect(),
-            texts: texts
-                .iter()
-                .filter(|text| self.unanswered_text.as_ref() != Some(*text))
-                .map(|text| (text.clone(), self.texts.get(text).copied()))
-                .collect(),
+            names: answers(names, &self.ids, self.unanswered.as_ref()),
+            texts: answers(texts, &self.texts, self.unanswered_text.as_ref()),
         })
     }
 }

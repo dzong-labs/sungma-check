@@ -150,9 +150,8 @@ theorem excludesWithin_of_mem_sides {m : Subjectset} {b : Rewrite} (h : (m, b) �
 /-- A meaning that holds anyone is at a resource some fact is about. -/
 theorem mem_objects_of_holds {X : Guess} {n : Subjectset} {e : Rewrite} {s : Subject}
     (h : S.Holds X n e s) : n.object ∈ L.objects := by
-  induction h with
-  | fact h | nested h | via h => exact List.mem_map.2 ⟨_, L.mem_facts _ _ h.2, rfl⟩
-  | computed _ _ ih | unionLeft _ ih | unionRight _ ih | inter _ _ ih _ | excl _ _ ih => exact ih
+  have ⟨_, _, _, fact⟩ := h.has_facts
+  exact List.mem_map.2 ⟨_, L.mem_facts _ _ fact, rfl⟩
 
 /-- Only the guesses at `sides` matter. -/
 theorem holds_of_sides {X Y : Guess} {s : Subject}

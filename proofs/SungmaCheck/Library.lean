@@ -77,30 +77,7 @@ its subject out, exclusions or not. -/
 theorem Names.out_of_uncovered {N : Names} {S : Snapshot} {q : Question} (a1 : N.Records S)
     (uncovered : N.coverAll q = false) : S.Out q.set q.subject := by
   rintro ⟨e, rule, upper⟩
-  have listed : ∀ {X n e s}, S.Holds X n e s → ∃ n', S.facts n' s := by
-    intro X n e s h
-    induction h with
-    | fact h => exact ⟨_, h.2⟩
-    | nested _ _ _ ih => exact ih
-    | computed _ _ ih => exact ih
-    | via _ _ _ _ ih => exact ih
-    | unionLeft _ ih => exact ih
-    | unionRight _ ih => exact ih
-    | inter _ _ ih _ => exact ih
-    | excl _ _ ih => exact ih
-  have at_object : ∀ {X n e s}, S.Holds X n e s → ∃ r u, S.facts ⟨n.object, r⟩ u := by
-    intro X n e s h
-    induction h with
-    | fact h => exact ⟨_, _, h.2⟩
-    | nested h _ _ _ => exact ⟨_, _, h.2⟩
-    | computed _ _ ih => exact ih
-    | via h _ _ _ _ => exact ⟨_, _, h.2⟩
-    | unionLeft _ ih => exact ih
-    | unionRight _ ih => exact ih
-    | inter _ _ ih _ => exact ih
-    | excl _ _ ih => exact ih
-  obtain ⟨n, fact⟩ := listed upper
-  obtain ⟨_, _, stored⟩ := at_object upper
+  obtain ⟨⟨n, fact⟩, _, _, stored⟩ := upper.has_facts
   have subject := a1.facts _ _ fact
   have object := a1.under _ _ stored
   simp [Names.coverAll, Names.cover, Names.coverTexts, a1.rule _ _ rule, object, subject.1,

@@ -576,25 +576,20 @@ fn a_request_can_move_between_threads() -> TestResult {
     Ok(())
 }
 
-fn sorted(mut texts: Vec<String>) -> Vec<String> {
-    texts.sort();
-    texts
+fn call(names: &[&str], texts: &[&str]) -> (Vec<Name>, Vec<Text>) {
+    (
+        names.iter().copied().map(Name::new).collect(),
+        texts.iter().copied().map(Text::new).collect(),
+    )
 }
 
-fn call(names: &[&str], texts: &[&str]) -> (Vec<String>, Vec<String>) {
-    let owned = |held: &[&str]| held.iter().copied().map(String::from).collect();
-    (owned(names), owned(texts))
-}
-
-fn sorted_calls(names: &MemoryNames) -> Vec<(Vec<String>, Vec<String>)> {
-    let calls = names.calls().into_iter();
+fn sorted_calls(names: &MemoryNames) -> Vec<(Vec<Name>, Vec<Text>)> {
+    let mut calls = names.calls();
+    for (names, texts) in &mut calls {
+        names.sort();
+        texts.sort();
+    }
     calls
-        .map(|(names, texts)| {
-            let names = names.iter().map(|name| name.as_str().to_owned()).collect();
-            let texts = texts.iter().map(|text| text.as_str().to_owned()).collect();
-            (sorted(names), sorted(texts))
-        })
-        .collect()
 }
 
 fn logged(factory: &Views) -> Vec<&'static str> {
