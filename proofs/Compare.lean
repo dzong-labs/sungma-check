@@ -66,7 +66,7 @@ def word (s : String) : Parse Nat := do
   let n ← number s
   if n < 4294967296 then pure n else throw s!"not a 32-bit word: '{s}'"
 
-/-- The operator and the operands of one rewrite, as `docs/bytecode.md` lays
+/-- The operator and the operands of one rewrite, as `docs/specs/bytecode.md` lays
 them out, and the words after it. -/
 partial def decode : List Nat → Parse (Rewrite × List Nat)
   | 1 :: rest => pure (.this, rest)

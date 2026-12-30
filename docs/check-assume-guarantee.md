@@ -40,7 +40,7 @@ These symbols carry over to the Lean statements.
   | `a & b` | the subjects in both |
   | `a ! b` | the subjects in `a` and not in `b` |
 
-  `!` binds tightest, then `&`, then `|`, and each groups from the left. A rewrite reaches the library as [bytecode](bytecode.md).
+  `!` binds tightest, then `&`, then `|`, and each groups from the left. A rewrite reaches the library as [bytecode](specs/bytecode.md).
 
 - A subject is *in* the closure of `n` at `R`, *out* of it, or *contradictory*. Without exclusions, `C R n` is the smallest set that satisfies the table, even when facts form a cycle: a subject in it is in, and any other is out. With exclusions, treat the excluded side of each `!` as a set of its own, and guess what each holds:
   1. Guess that every excluded side is empty. The smallest sets that satisfy the table under that guess leave nobody out who could be in, so they are upper bounds.

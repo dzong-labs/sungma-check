@@ -85,7 +85,7 @@ The `reads` of its calls completes what the reads made gave. `got` takes a fact 
 
 ## The Rust evaluator against it
 
-`Compare.lean` is a program, outside the library, that reads generated cases and runs `EarlyStop.evaluate` on each. `examples/lean-cases.rs` writes them: relations with their epochs and rewrites as [bytecode](../docs/bytecode.md) words, the facts under each subjectset with the revision each was written at, in the order the Rust reads them, which reads fail, the depth limit, the question, and what the Rust answered. `scripts/compare.sh [seed] [count]` runs both.
+`Compare.lean` is a program, outside the library, that reads generated cases and runs `EarlyStop.evaluate` on each. `examples/lean-cases.rs` writes them: relations with their epochs and rewrites as [bytecode](../docs/specs/bytecode.md) words, the facts under each subjectset with the revision each was written at, in the order the Rust reads them, which reads fail, the depth limit, the question, and what the Rust answered. `scripts/compare.sh [seed] [count]` runs both.
 
 It fails unless every case agrees, the number compared is the number asked for, and every kind of case is in at least one in a thousand, which a run of fewer than a thousand cases doesn't check. The kinds are each outcome, loops, each operator, and the cases a retired relation, a fact older than the relation of its name, or a subjectset's reads ending differently decides. `Compare.lean` turns the words into a `Rewrite` itself, so the comparison covers what each opcode means.
 
