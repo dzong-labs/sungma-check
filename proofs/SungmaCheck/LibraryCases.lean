@@ -13,11 +13,11 @@ namespace SungmaCheck.LibraryCases
 
 open Guarantees Evaluator Revision Library Snapshot Timeline TimelineCases Cases
 
-/-- A record of the document's names, of any name in `also`, and of every resource
-id and identity but `ghost` and `stranger`. -/
+/-- A record of the document's names, of any name in `also`, of every resource id
+but `ghost` and of every identity but `stranger`. -/
 def names (also : List String := []) : Names :=
   ⟨fun n => ["file", "folder", "team", "member", "viewer", "owner", "banned", "parent"].contains n ||
-    also.contains n, fun t => !["ghost", "stranger"].contains t⟩
+    also.contains n, fun r => r != "ghost", fun i => i != "stranger"⟩
 
 /-- bob views `file:x`. -/
 def facts : Facts := [(viewers file, bob)]
@@ -190,6 +190,14 @@ theorem e51_no_record_of_a_resource_or_identity :
       quiet (asks (viewers file) (.set ⟨⟨"team", "ghost"⟩, "member"⟩)) ∧
       quiet (asks (viewers file) (.resource ⟨"folder", "ghost"⟩)) ∧
       (of (asks (viewers ghost) (.set ⟨eng, "guest"⟩))).reasons = [.notDefined] := by
+  decide
+
+/-- E51: `ghost` has a record as an identity and `stranger` as a resource id, so
+each is evaluated as that, and the failed reads make an error. -/
+theorem e51_one_text_has_two_records :
+    let of (c : Check) := eventOf c { now with store := fun _ => unreadable }
+    (of (asks (viewers file) (.identity "ghost"))).result = .error true ∧
+      (of (asks (viewers ⟨"file", "stranger"⟩))).result = .error true := by
   decide
 
 /-- E51: and not member is right, by A1. -/

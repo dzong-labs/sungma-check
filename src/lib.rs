@@ -19,7 +19,8 @@ pub use event::{CheckResult, Event, EventId, EventStore, ProcessId, Question, Re
 pub use fact::{Fact, FactReader, IdentityId, Resource, ResourceId, Subject, Subjectset};
 pub use head::{HeadReader, NoRevision, head_revision};
 pub use name::{
-    Answers, Identity, Name, NameReader, NamedResource, NamedSubject, NamedSubjectset, Text, TextId,
+    Answers, Asked, Identity, Name, NameReader, NamedResource, NamedSubject, NamedSubjectset,
+    ResourceName,
 };
 pub use read::{ReadError, Revision};
 pub use relation::{NameId, NamespaceId, Relation, RelationId, RelationReader};

@@ -7,8 +7,9 @@ use std::{
 };
 
 use crate::{
-    Answers, Bytecode, Event, EventStore, FactReader, Name, NameId, NameReader, ReadError,
-    Recording, Relation, RelationId, RelationReader, Revision, Subject, Subjectset, Text, TextId,
+    Answers, Asked, Bytecode, Event, EventStore, FactReader, Identity, IdentityId, Name, NameId,
+    NameReader, ReadError, Recording, Relation, RelationId, RelationReader, ResourceId,
+    ResourceName, Revision, Subject, Subjectset,
 };
 
 pub fn spin_on<T>(future: impl Future<Output = T>) -> T {
@@ -207,28 +208,34 @@ impl FactReader for MemoryReader {
     }
 }
 
-type Asked = (Vec<Name>, Vec<Text>);
-
 #[derive(Clone, Default, Debug)]
 pub struct MemoryNames {
-    ids: HashMap<Name, NameId>,
-    texts: HashMap<Text, TextId>,
+    names: HashMap<Name, NameId>,
+    resources: HashMap<ResourceName, ResourceId>,
+    identities: HashMap<Identity, IdentityId>,
     error: Option<ReadError>,
-    unanswered: Option<Name>,
-    unanswered_text: Option<Text>,
+    unanswered_name: Option<Name>,
+    unanswered_resource: Option<ResourceName>,
+    unanswered_identity: Option<Identity>,
     calls: Arc<Mutex<Vec<Asked>>>,
 }
 
 impl MemoryNames {
     #[must_use]
     pub fn record(mut self, name: &str, id: NameId) -> Self {
-        self.ids.insert(Name::new(name), id);
+        self.names.insert(Name::new(name), id);
         self
     }
 
     #[must_use]
-    pub fn record_text(mut self, text: &str, id: TextId) -> Self {
-        self.texts.insert(Text::new(text), id);
+    pub fn record_resource(mut self, resource: &str, id: ResourceId) -> Self {
+        self.resources.insert(ResourceName::new(resource), id);
+        self
+    }
+
+    #[must_use]
+    pub fn record_identity(mut self, identity: &str, id: IdentityId) -> Self {
+        self.identities.insert(Identity::new(identity), id);
         self
     }
 
@@ -240,13 +247,19 @@ impl MemoryNames {
 
     #[must_use]
     pub fn leave_out(mut self, name: &str) -> Self {
-        self.unanswered = Some(Name::new(name));
+        self.unanswered_name = Some(Name::new(name));
         self
     }
 
     #[must_use]
-    pub fn leave_out_text(mut self, text: &str) -> Self {
-        self.unanswered_text = Some(Text::new(text));
+    pub fn leave_out_resource(mut self, resource: &str) -> Self {
+        self.unanswered_resource = Some(ResourceName::new(resource));
+        self
+    }
+
+    #[must_use]
+    pub fn leave_out_identity(mut self, identity: &str) -> Self {
+        self.unanswered_identity = Some(Identity::new(identity));
         self
     }
 
@@ -270,17 +283,26 @@ fn answers<K: Clone + Eq + Hash, V: Copy>(
 }
 
 impl NameReader for MemoryNames {
-    async fn ids(&self, names: &[Name], texts: &[Text]) -> Result<Answers, ReadError> {
+    async fn ids(&self, asked: &Asked) -> Result<Answers, ReadError> {
         {
             let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-            calls.push((names.to_vec(), texts.to_vec()));
+            calls.push(asked.clone());
         }
         if let Some(error) = &self.error {
             return Err(error.clone());
         }
         Ok(Answers {
-            names: answers(names, &self.ids, self.unanswered.as_ref()),
-            texts: answers(texts, &self.texts, self.unanswered_text.as_ref()),
+            names: answers(&asked.names, &self.names, self.unanswered_name.as_ref()),
+            resources: answers(
+                &asked.resources,
+                &self.resources,
+                self.unanswered_resource.as_ref(),
+            ),
+            identities: answers(
+                &asked.identities,
+                &self.identities,
+                self.unanswered_identity.as_ref(),
+            ),
         })
     }
 }

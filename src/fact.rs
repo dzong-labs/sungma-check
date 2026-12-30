@@ -6,7 +6,7 @@ use crate::{NameId, NamespaceId, ReadError, Revision};
 pub struct ResourceId(pub u64);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct IdentityId(pub u64);
+pub struct IdentityId(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Resource {

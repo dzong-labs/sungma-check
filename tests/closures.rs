@@ -13,14 +13,14 @@ use std::{
 
 use common::{
     BANNED, EDITOR, FILE, MEMBER, OWNER, PARENT, TEAM, TestResult, VIEWER, any_error, computed,
-    declare, down, excl, file, garbled, id, identity, number, resource, set,
+    declare, down, excl, file, garbled, id, identity, identity_number, number, resource, set,
 };
 use proptest::prelude::*;
 use sungma_check::{
-    Answers, CheckResult, Closures, DepthLimit, Event, EventId, EventStore, Fact, HeadReader,
-    Identity, Name, NameId, NameReader, NamedResource, NamedSubject, NamedSubjectset, ProcessId,
-    Question, ReadError, ReaderFactory, Reason, Recording, Resource, ResourceId, Revision, Subject,
-    Subjectset, Text, TextId, Verdict,
+    Answers, Asked, CheckResult, Closures, DepthLimit, Event, EventId, EventStore, Fact,
+    HeadReader, Identity, IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject,
+    NamedSubjectset, ProcessId, Question, ReadError, ReaderFactory, Reason, Recording, Resource,
+    ResourceId, ResourceName, Revision, Subject, Subjectset, Verdict,
     testkit::{Expr, History, Keeping, MemoryEventStore, MemoryNames, MemoryReader, spin_on},
 };
 
@@ -68,9 +68,9 @@ struct Names {
 }
 
 impl NameReader for Names {
-    async fn ids(&self, names: &[Name], texts: &[Text]) -> Result<Answers, ReadError> {
+    async fn ids(&self, asked: &Asked) -> Result<Answers, ReadError> {
         note(&self.log, "lookup");
-        self.table.ids(names, texts).await
+        self.table.ids(asked).await
     }
 }
 
@@ -114,15 +114,9 @@ const RECORDED: [(&str, u32); 8] = [
     ("team", TEAM.0),
 ];
 
-const TEXTS: [&str; 7] = [
-    "x",
-    "eng",
-    "ops",
-    "specs",
-    "alice",
-    "bob",
-    "team:eng#member",
-];
+const RESOURCES: [&str; 4] = ["x", "eng", "ops", "specs"];
+
+const IDENTITIES: [&str; 3] = ["alice", "bob", "team:eng#member"];
 
 fn table() -> MemoryNames {
     let names = RECORDED
@@ -130,8 +124,11 @@ fn table() -> MemoryNames {
         .fold(MemoryNames::default(), |table, (name, id)| {
             table.record(name, NameId(*id))
         });
-    TEXTS.iter().fold(names, |table, text| {
-        table.record_text(text, TextId(number(text)))
+    let resources = RESOURCES.iter().fold(names, |table, resource| {
+        table.record_resource(resource, ResourceId(number(resource)))
+    });
+    IDENTITIES.iter().fold(resources, |table, identity| {
+        table.record_identity(identity, IdentityId(identity_number(identity)))
     })
 }
 
@@ -175,15 +172,15 @@ fn name_of(id: u32) -> &'static str {
     recorded.map_or("unrecorded", |(name, _)| *name)
 }
 
-fn text_of(id: ResourceId) -> &'static str {
-    let recorded = TEXTS.iter().find(|text| number(text) == id.0);
-    recorded.map_or("unrecorded", |text| *text)
+fn resource_of(id: ResourceId) -> &'static str {
+    let recorded = RESOURCES.iter().find(|resource| number(resource) == id.0);
+    recorded.map_or("unrecorded", |resource| *resource)
 }
 
 fn named_resource(namespace: &str, id: &str) -> NamedResource {
     NamedResource {
         namespace: Name::new(namespace),
-        id: Text::new(id),
+        id: ResourceName::new(id),
     }
 }
 
@@ -198,7 +195,7 @@ fn named(subjectset: &Subjectset) -> NamedSubjectset {
     let Resource { namespace, id } = &subjectset.resource;
     named_set(
         name_of(namespace.0),
-        text_of(*id),
+        resource_of(*id),
         name_of(subjectset.relation.0),
     )
 }
@@ -521,8 +518,11 @@ fn numbers_have_no_gaps_when_requests_interleave() -> TestResult {
         store: events.clone(),
         records: AtomicU64::new(0),
     };
-    let closures = start(10, views(rules()?), slow);
     let subjects: Vec<String> = (0..20).map(|n| format!("subject{n}")).collect();
+    let recorded = (0..).zip(&subjects).fold(table(), |table, (id, subject)| {
+        table.record_identity(subject, IdentityId(id))
+    });
+    let closures = start_with(recorded, Ok(Revision(10)), views(rules()?), slow, 100);
     let mut requests: Vec<_> = subjects
         .iter()
         .map(|subject| {
@@ -576,18 +576,20 @@ fn a_request_can_move_between_threads() -> TestResult {
     Ok(())
 }
 
-fn call(names: &[&str], texts: &[&str]) -> (Vec<Name>, Vec<Text>) {
-    (
-        names.iter().copied().map(Name::new).collect(),
-        texts.iter().copied().map(Text::new).collect(),
-    )
+fn call(names: &[&str], resources: &[&str], identities: &[&str]) -> Asked {
+    Asked {
+        names: names.iter().copied().map(Name::new).collect(),
+        resources: resources.iter().copied().map(ResourceName::new).collect(),
+        identities: identities.iter().copied().map(Identity::new).collect(),
+    }
 }
 
-fn sorted_calls(names: &MemoryNames) -> Vec<(Vec<Name>, Vec<Text>)> {
+fn sorted_calls(names: &MemoryNames) -> Vec<Asked> {
     let mut calls = names.calls();
-    for (names, texts) in &mut calls {
-        names.sort();
-        texts.sort();
+    for asked in &mut calls {
+        asked.names.sort();
+        asked.resources.sort();
+        asked.identities.sort();
     }
     calls
 }
@@ -645,7 +647,7 @@ fn names_reach_the_evaluator_as_their_ids() -> TestResult {
 }
 
 #[test]
-fn one_lookup_holds_each_name_and_text_once() -> TestResult {
+fn one_lookup_holds_each_name_resource_id_and_identity_once() -> TestResult {
     let cases = [
         (
             asking(
@@ -654,6 +656,7 @@ fn one_lookup_holds_each_name_and_text_once() -> TestResult {
             ),
             vec!["member", "team"],
             vec!["eng", "ops"],
+            vec![],
         ),
         (
             asking(
@@ -662,6 +665,7 @@ fn one_lookup_holds_each_name_and_text_once() -> TestResult {
             ),
             vec!["file", "member", "team", "viewer"],
             vec!["eng", "x"],
+            vec![],
         ),
         (
             asking(
@@ -670,10 +674,12 @@ fn one_lookup_holds_each_name_and_text_once() -> TestResult {
             ),
             vec!["team"],
             vec!["eng", "specs"],
+            vec![],
         ),
         (
             asking(named_set("team", "eng", "member"), person("eng")),
             vec!["member", "team"],
+            vec!["eng"],
             vec!["eng"],
         ),
         (
@@ -683,9 +689,10 @@ fn one_lookup_holds_each_name_and_text_once() -> TestResult {
             ),
             vec!["member", "team"],
             vec!["eng"],
+            vec![],
         ),
     ];
-    for (asked, held, texts) in cases {
+    for (asked, held, resources, identities) in cases {
         let names = table();
         let closures = start_with(
             names.clone(),
@@ -695,7 +702,7 @@ fn one_lookup_holds_each_name_and_text_once() -> TestResult {
             100,
         );
         spin_on(closures.probe(name("service"), asked));
-        assert_eq!(sorted_calls(&names), [call(&held, &texts)]);
+        assert_eq!(sorted_calls(&names), [call(&held, &resources, &identities)]);
     }
     Ok(())
 }
@@ -716,8 +723,12 @@ fn a_lookup_that_fails_is_an_error() -> TestResult {
         (table().fail(garbled()), NO_RETRY, Reason::BadData),
         (table().leave_out("file"), NO_RETRY, Reason::BadData),
         (table().leave_out("viewer"), NO_RETRY, Reason::BadData),
-        (table().leave_out_text("x"), NO_RETRY, Reason::BadData),
-        (table().leave_out_text("alice"), NO_RETRY, Reason::BadData),
+        (table().leave_out_resource("x"), NO_RETRY, Reason::BadData),
+        (
+            table().leave_out_identity("alice"),
+            NO_RETRY,
+            Reason::BadData,
+        ),
     ];
     for (names, reply, reason) in cases {
         let events = MemoryEventStore::default();
@@ -803,25 +814,57 @@ fn an_identity_is_looked_up_as_one_text() -> TestResult {
     );
     let reply = ask(&closures, &file(VIEWER), "team:eng#member");
     assert_eq!(reply, CheckResult::NotMember(Revision(10)));
-    let expected = call(&["file", "viewer"], &["team:eng#member", "x"]);
+    let expected = call(&["file", "viewer"], &["x"], &["team:eng#member"]);
     assert_eq!(sorted_calls(&names), [expected]);
     Ok(())
 }
 
 #[test]
-fn one_text_has_one_id_as_resource_id_and_as_identity() -> TestResult {
-    let events = MemoryEventStore::default();
+fn one_text_is_looked_up_as_a_resource_id_and_as_an_identity() -> TestResult {
     let members = set(TEAM, "eng", MEMBER);
+    let alices = set(TEAM, "alice", MEMBER);
     let history = rules()?.write(Revision(3), &members, &identity("eng"));
-    let closures = start(10, views(history), events.clone());
-    let reply = ask(&closures, &members, "eng");
-    assert_eq!(reply, CheckResult::Member(Revision(10)));
-    let grounds = only(&events).map(|event| event.grounds);
-    let fact = Fact {
-        set: members,
-        subject: identity("eng"),
-    };
-    assert_eq!(grounds, Some(vec![fact]));
+    let history = history.write(Revision(3), &alices, &identity("alice"));
+    let both = table().record_identity("eng", IdentityId(identity_number("eng")));
+    let cases = [
+        (
+            both,
+            named_set("team", "eng", "member"),
+            "eng",
+            Some(Fact {
+                set: members,
+                subject: identity("eng"),
+            }),
+        ),
+        (table(), named_set("team", "eng", "member"), "eng", None),
+        (table(), named_set("team", "alice", "member"), "alice", None),
+    ];
+    for (names, asked_set, text, ground) in cases {
+        let events = MemoryEventStore::default();
+        let factory = views(history.clone());
+        let closures = start_with(
+            names.clone(),
+            Ok(Revision(10)),
+            factory.clone(),
+            events.clone(),
+            100,
+        );
+        let reply = spin_on(closures.probe(name("service"), asking(asked_set, person(text))));
+        let expected = match ground {
+            Some(_) => CheckResult::Member(Revision(10)),
+            None => CheckResult::NotMember(Revision(10)),
+        };
+        assert_eq!(reply, expected);
+        assert_eq!(created(&factory).is_empty(), ground.is_none());
+        let grounds = only(&events).map(|event| event.grounds);
+        assert_eq!(grounds, Some(ground.into_iter().collect()));
+        let asked = call(&["member", "team"], &[text], &[text]);
+        assert_eq!(sorted_calls(&names), [asked]);
+        assert_eq!(
+            told(only(&events)),
+            Some((reply, Some(Revision(10)), vec![]))
+        );
+    }
     Ok(())
 }
 
@@ -869,7 +912,7 @@ fn e51_a_resource_id_or_identity_with_no_record_is_not_member() -> TestResult {
 }
 
 #[test]
-fn a_name_with_no_record_wins_over_a_text_with_none() -> TestResult {
+fn a_name_with_no_record_wins_over_a_resource_id_or_identity_with_none() -> TestResult {
     let cases = [
         asking(named_set("folder", "unseen", "viewer"), person("alice")),
         asking(named_set("file", "x", "reader"), person("stranger")),

@@ -7,7 +7,7 @@ use common::{
 use proptest::{collection, prelude::*, sample::select};
 use sungma_check::{
     Bytecode, FactReader, Identity, NamespaceId, ReadError, Relation, RelationId, RelationReader,
-    Revision, Subject, Subjectset, Text,
+    ResourceName, Revision, Subject, Subjectset,
     testkit::{History, MemoryReader, spin_on},
 };
 
@@ -568,7 +568,7 @@ fn an_error_says_which_kind_it_is() {
 #[test]
 fn names_and_bytecode_give_back_what_they_were_built_from() -> TestResult {
     assert_eq!(Identity::new("team:eng#member").as_str(), "team:eng#member");
-    assert_eq!(Text::new("a#b:c").as_str(), "a#b:c");
+    assert_eq!(ResourceName::new("a#b:c").as_str(), "a#b:c");
     assert_eq!(code(&[2, 5])?.words(), [2, 5]);
     Ok(())
 }
