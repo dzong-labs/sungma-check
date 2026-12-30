@@ -56,7 +56,7 @@ FRG8. **Nothing stored is left out.** The answer takes in every write at or befo
 
 FRG9. **The same every time.** The same question at the same `R` always gets the same answer, or an error, whichever reader gives it and whenever. Lists may come in another order. Follows from FRG1, FRG3, FRG8 and FRA3.
 
-FRG10. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a fact is bad data, and so is one that doesn't say when it was written. So is an item given as stored at `R` that says a later revision. A fact written after `R` isn't stored at `R`, and is no part of the answer.
+FRG10. **Says what went wrong.** A read that didn't finish is a failed read. A stored item that can't be read as a fact is bad data, and so is one that doesn't say when it was written, or says a revision later than `R`.
 
 FRG11. **Ends.** Every read gives an answer or an error in bounded time. Every list is finite.
 
