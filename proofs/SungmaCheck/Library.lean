@@ -6,8 +6,9 @@ import SungmaCheck.Timeline
 # Around the evaluator
 
 The piece of `docs/check-assume-guarantee.md` around the evaluator. It chooses `R`,
-looks the question's names up, evaluates the question at `R` unless a name has no
-record, and records the event before it returns the result.
+looks up the question's names, resource ids and identities, evaluates the question
+at `R` unless one has no record, and records the event before it returns the
+result.
 One process makes many checks, whose steps may interleave, and may stop after any
 step. A run is what it did, in order.
 -/
@@ -31,46 +32,61 @@ inductive Reason where
   | notDefined
   deriving DecidableEq
 
-/-- The names Sungma has a record of, in one table, whatever each names. -/
-abbrev Names := String → Bool
+/-- What Sungma has a record of, in three tables: names, whatever each names,
+resource ids, whatever their namespace, and identities. -/
+structure Names where
+  name : String → Bool
+  resource : String → Bool
+  identity : String → Bool
 
 /-- `n`'s namespace and relation names are both on record. -/
-def Names.has (N : Names) (n : Subjectset) : Bool := N n.object.ns && N n.relation
+def Names.has (N : Names) (n : Subjectset) : Bool := N.name n.object.ns && N.name n.relation
 
 /-- Each name the subject holds is on record. An identity and a resource id are
 not names. -/
 def Names.hasSubject (N : Names) : Subject → Bool
   | .identity _ => true
   | .set m => N.has m
-  | .resource o => N o.ns
+  | .resource o => N.name o.ns
 
-/-- Sungma has a record of every namespace and relation name the question holds. -/
-def Names.cover (N : Names) (q : Question) : Bool := N.has q.set && N.hasSubject q.subject
+/-- The resource id or identity the subject holds is on record. -/
+def Names.hasSubjectText (N : Names) : Subject → Bool
+  | .identity name => N.identity name
+  | .set m => N.resource m.object.id
+  | .resource o => N.resource o.id
 
-/-- What is used of A1's names: in `S`, a name with no record is in no subjectset
-that has a rule, and in no fact's subject. -/
+/-- What a lookup of a question comes to. -/
+inductive LookedUp where
+  /-- There is an id for all it is asked. -/
+  | ids
+  /-- A namespace or relation name has no record. -/
+  | notDefined
+  /-- Each name has a record, and a resource id or identity has none. -/
+  | unused
+  deriving DecidableEq
+
+def Names.lookUp (N : Names) (q : Question) : LookedUp :=
+  if N.has q.set && N.hasSubject q.subject then
+    if N.resource q.set.object.id && N.hasSubjectText q.subject then .ids else .unused
+  else .notDefined
+
+/-- What is used of A1's lookups: in `S`, a name with no record is in no
+subjectset that has a rule, and in no fact's subject. A resource id with no
+record, or an identity with none, is in no fact. -/
 structure Names.Records (N : Names) (S : Snapshot) : Prop where
   rule : ∀ n e, S.rule n = some e → N.has n = true
-  facts : ∀ n s, S.facts n s → N.hasSubject s = true
+  under : ∀ n s, S.facts n s → N.resource n.object.id = true
+  facts : ∀ n s, S.facts n s → N.hasSubject s = true ∧ N.hasSubjectText s = true
 
-/-- A1: a question that holds a name with no record has its subject out,
-exclusions or not. -/
+/-- A1: a question that holds a name, resource id or identity with no record has
+its subject out, exclusions or not. -/
 theorem Names.out_of_uncovered {N : Names} {S : Snapshot} {q : Question} (a1 : N.Records S)
-    (uncovered : N.cover q = false) : S.Out q.set q.subject := by
+    (uncovered : N.lookUp q ≠ .ids) : S.Out q.set q.subject := by
   rintro ⟨e, rule, upper⟩
-  have listed : ∀ {X n e s}, S.Holds X n e s → ∃ n', S.facts n' s := by
-    intro X n e s h
-    induction h with
-    | fact h => exact ⟨_, h.2⟩
-    | nested _ _ _ ih => exact ih
-    | computed _ _ ih => exact ih
-    | via _ _ _ _ ih => exact ih
-    | unionLeft _ ih => exact ih
-    | unionRight _ ih => exact ih
-    | inter _ _ ih _ => exact ih
-    | excl _ _ ih => exact ih
-  obtain ⟨n, fact⟩ := listed upper
-  simp [Names.cover, a1.rule _ _ rule, a1.facts _ _ fact] at uncovered
+  obtain ⟨⟨n, fact⟩, _, _, stored⟩ := upper.has_facts
+  have subject := a1.facts _ _ fact
+  have object := a1.under _ _ stored
+  exact uncovered (by simp [Names.lookUp, a1.rule _ _ rule, object, subject.1, subject.2])
 
 /-- A reason for each cause that holds. -/
 def causeList (failed bad late limited : Bool) : List Reason :=
@@ -106,8 +122,8 @@ structure Moment where
   reply : Read Nat
   /-- What reads at each revision give. -/
   store : Nat → Store
-  /-- What looking the question's names up gave: the record, or why there is no
-  answer. -/
+  /-- What looking the question's names, resource ids and identities up gave: the
+  record, or why there is no answer. -/
   names : Read Names
 
 /-! ## A check -/
@@ -119,21 +135,23 @@ def chosen (m : Moment) (c : Check) : Choice :=
 section
 variable (limit : Nat)
 
-/-- What a check finds at `R`. The question's names are looked up first, and it
-is evaluated only when the lookup succeeds and each has a record. -/
+/-- What a check finds at `R`. The lookup comes first, and the question is
+evaluated only when it succeeds and has a record of all it was asked. -/
 def atRevision (m : Moment) (c : Check) (R : Nat) : Outcome :=
   match m.names with
-  | .ok N => if N.cover c.question then evaluate (m.store R) limit c.question R
-      else ⟨.notMember R, [], [], false⟩
+  | .ok N => match N.lookUp c.question with
+    | .ids => evaluate (m.store R) limit c.question R
+    | .notDefined | .unused => ⟨.notMember R, [], [], false⟩
   | .failed => ⟨.error true, [], [], false⟩
   | .bad => ⟨.error false, [], [], false⟩
 
 /-- The reasons of what a check finds at `R`. -/
 def reasonsAt (m : Moment) (c : Check) (R : Nat) : List Reason :=
   match m.names with
-  | .ok N => if N.cover c.question then
-        reasons (m.store R) c.question R (evaluate (m.store R) limit c.question R)
-      else [.notDefined]
+  | .ok N => match N.lookUp c.question with
+    | .ids => reasons (m.store R) c.question R (evaluate (m.store R) limit c.question R)
+    | .notDefined => [.notDefined]
+    | .unused => []
   | .failed => [.failedRead]
   | .bad => [.badData]
 
@@ -590,12 +608,19 @@ theorem evaluation_at (at_ : chosen m c = .read R) :
     evaluation limit m c = atRevision limit m c R := by
   simp only [evaluation, at_]
 
-/-- With each name on record, the question is evaluated. -/
-theorem looked_up {N : Names} (read : m.names = .ok N) (covered : N.cover c.question = true) :
+/-- With all of it on record, the question is evaluated. -/
+theorem looked_up {N : Names} (read : m.names = .ok N)
+    (found : N.lookUp c.question = .ids) :
     atRevision limit m c R = evaluate (m.store R) limit c.question R ∧
       reasonsAt limit m c R =
         reasons (m.store R) c.question R (evaluate (m.store R) limit c.question R) := by
-  simp [atRevision, reasonsAt, read, covered]
+  simp [atRevision, reasonsAt, read, found]
+
+/-- With a record missing, the check is not member from the lookup alone. -/
+theorem answered_by_lookup {N : Names} (read : m.names = .ok N)
+    (uncovered : N.lookUp c.question ≠ .ids) :
+    atRevision limit m c R = ⟨.notMember R, [], [], false⟩ := by
+  cases found : N.lookUp c.question <;> simp_all [atRevision]
 
 /-- G14: a failed read of the names is an error that says to retry, with that one
 reason, and nothing is evaluated. -/
@@ -613,37 +638,42 @@ theorem lookup_bad (read : m.names = .bad) :
 /-- G11: a name with no record gets not member from the lookup alone, whatever the
 store's reads would give. -/
 theorem unrecorded_is_not_member {N : Names} (read : m.names = .ok N)
-    (uncovered : N.cover c.question = false) :
+    (undefined : N.lookUp c.question = .notDefined) :
     atRevision limit m c R = ⟨.notMember R, [], [], false⟩ ∧
       reasonsAt limit m c R = [.notDefined] := by
-  simp [atRevision, reasonsAt, read, uncovered]
+  simp [atRevision, reasonsAt, read, undefined]
+
+/-- G11: with every name on record, a resource id or identity with none gets not
+member with no reason, whatever the store's reads would give. -/
+theorem unused_is_not_member {N : Names} (read : m.names = .ok N)
+    (unused : N.lookUp c.question = .unused) :
+    atRevision limit m c R = ⟨.notMember R, [], [], false⟩ ∧ reasonsAt limit m c R = [] := by
+  simp [atRevision, reasonsAt, read, unused]
 
 /-- A member verdict comes only of an evaluation. -/
 theorem member_was_evaluated {T : Nat} (member : (atRevision limit m c R).result = .member T) :
-    ∃ N, m.names = .ok N ∧ N.cover c.question = true ∧
+    ∃ N, m.names = .ok N ∧ N.lookUp c.question = .ids ∧
       (evaluate (m.store R) limit c.question R).result = .member T := by
   unfold atRevision at member
   split at member
   next N read =>
     split at member
-    next covered => exact ⟨N, read, covered, member⟩
-    next => cases member
+    next found => exact ⟨N, read, found, member⟩
+    all_goals cases member
   next => cases member
   next => cases member
 
-/-- G11: an error after the lookup succeeded shows that every name in the question
-has a record. -/
+/-- G11: an error after the lookup succeeded shows that every name, resource id
+and identity in the question has a record. -/
 theorem error_shows_every_name {N : Names} {again : Bool} (read : m.names = .ok N)
-    (error : (atRevision limit m c R).result = .error again) : N.cover c.question = true := by
-  cases covered : N.cover c.question with
-  | true => rfl
-  | false =>
-    rw [(unrecorded_is_not_member (limit := limit) read covered).1] at error
+    (error : (atRevision limit m c R).result = .error again) : N.lookUp c.question = .ids :=
+  Decidable.byContradiction fun uncovered => by
+    rw [answered_by_lookup (limit := limit) read uncovered] at error
     cases error
 
-/-- G11: the record of names reaches what a check finds only through whether it
-has each name in the question. -/
-theorem atRevision_names {N M : Names} (same : N.cover c.question = M.cover c.question) :
+/-- G11: the record reaches what a check finds only through what the lookup of the
+question comes to. -/
+theorem atRevision_names {N M : Names} (same : N.lookUp c.question = M.lookUp c.question) :
     atRevision limit { m with names := .ok N } c R =
         atRevision limit { m with names := .ok M } c R ∧
       reasonsAt limit { m with names := .ok N } c R =
@@ -684,7 +714,7 @@ theorem served_verdict_revision {T : Nat} (verdict : (evaluation limit m c).resu
           rcases verdict with v | v
           · exact (sound.member T v).1
           · exact (sound.notMember T v).1
-        next => rcases verdict with v | v <;> cases v <;> rfl
+        all_goals rcases verdict with v | v <;> cases v <;> rfl
       next => rcases verdict with v | v <;> cases v
       next => rcases verdict with v | v <;> cases v
     subst same
@@ -715,7 +745,7 @@ theorem verdict_holds {S : Snapshot} (at_ : chosen m c = .read R)
     (completes : S.Completes (m.store R).answers.reads) :
     (∀ T, (evaluation limit m c).result = .member T → S.In c.question.set c.question.subject) ∧
       (∀ T, (evaluation limit m c).result = .notMember T →
-        (∀ N, m.names = .ok N → N.cover c.question = false → N.Records S) →
+        (∀ N, m.names = .ok N → N.lookUp c.question ≠ .ids → N.Records S) →
         S.Out c.question.set c.question.subject) := by
   refine ⟨fun T h => member_holds at_ completes h, fun T h a1 => ?_⟩
   rw [evaluation_at at_] at h
@@ -726,8 +756,8 @@ theorem verdict_holds {S : Snapshot} (at_ : chosen m c = .read R)
     next =>
       exact (verdicts_from_reads_made (m.store R) limit c.question R).2 T h S
         (completes_of_reads completes _)
-    next uncovered =>
-      have uncovered := Bool.eq_false_iff.2 uncovered
+    all_goals
+      have uncovered : N.lookUp c.question ≠ .ids := by simp [*]
       exact Names.out_of_uncovered (a1 N read uncovered) uncovered
   next => cases h
   next => cases h
@@ -743,9 +773,9 @@ theorem retired_fact_is_not_read {acked : Acks} {start t : Nat}
     ¬ (Timeline.snapshot h R).facts b.1 b.2 :=
   Timeline.retirement_holds stored (takes_in_all_before_start a5 at_ ack before) retired again
 
-/-- G11: two records that both have, or both lack, a name of the question give
-one result. -/
-theorem reply_ignores_names {N M : Names} (same : N.cover c.question = M.cover c.question)
+/-- G11: two records whose lookups of the question come to the same give one
+result. -/
+theorem reply_ignores_names {N M : Names} (same : N.lookUp c.question = M.lookUp c.question)
     (id process number : Nat) :
     (event limit { m with names := .ok N } c id process number).result =
       (event limit { m with names := .ok M } c id process number).result := by
@@ -884,10 +914,10 @@ def Unlooked (c : Call) : Prop :=
   ∃ St q R bad recorded S completes, q.Accepts R ∧
     c = unlookedCall St q R bad recorded S completes
 
-/-- The calls on a name with no record. -/
+/-- The calls answered by the lookup alone. -/
 def Unrecorded (c : Call) : Prop :=
   ∃ (N : Names) (q : Question) (R : Nat) (recorded : Bool) (S : Snapshot), q.Accepts R ∧
-    N.Records S ∧ N.cover q = false ∧ c = unrecordedCall q R recorded S
+    N.Records S ∧ N.lookUp q ≠ .ids ∧ c = unrecordedCall q R recorded S
 
 /-- Every call a check can make. -/
 def Calls (c : Call) : Prop :=
@@ -1038,12 +1068,12 @@ theorem meets : Meets Calls :=
   meets_or Evaluator.meets (meets_or unevaluated_meets (meets_or unlooked_meets unrecorded_meets))
 
 /-- What one check returns is the result of one of the calls, about any snapshot
-that completes the reads made. When a name has no record, the snapshot is one that
-A1's names hold of. -/
+that completes the reads made. When the lookup lacks a record, the snapshot is one that
+A1's lookups hold of. -/
 theorem check_is_a_call (limit : Nat) (m : Moment) (c : Check) (id process number : Nat)
     (recorded : Bool) (S : Snapshot) (completes : ∀ R, chosen m c = .read R →
       S.Completes (made (m.store R) (evaluation limit m c).followed))
-    (a1 : ∀ N, m.names = .ok N → N.cover c.question = false → N.Records S) :
+    (a1 : ∀ N, m.names = .ok N → N.lookUp c.question ≠ .ids → N.Records S) :
     let e := event limit m c id process number
     ∃ call, Calls call ∧ call.question = c.question ∧
       call.result = handedBack recorded e.result ∧ call.reads = S ∧
@@ -1055,15 +1085,13 @@ theorem check_is_a_call (limit : Nat) (m : Moment) (c : Check) (id process numbe
     rw [evaluation_at at_] at held
     cases read : m.names with
     | ok N =>
-      cases covered : N.cover c.question with
-      | true =>
-        have found := (looked_up (limit := limit) (R := R) read covered).1
+      by_cases covered : N.lookUp c.question = .ids
+      · have found := (looked_up (limit := limit) (R := R) read covered).1
         rw [found] at held
         refine ⟨Evaluator.call (m.store R) limit c.question R recorded S held,
           .inl ⟨_, _, _, _, _, S, _, rfl⟩, rfl, ?_, rfl, rfl, ?_, ?_⟩ <;>
         simp only [event, evaluation_at at_, found, at_] <;> rfl
-      | false =>
-        have found := (unrecorded_is_not_member (limit := limit) (R := R) read covered).1
+      · have found := answered_by_lookup (limit := limit) (R := R) read covered
         refine ⟨unrecordedCall c.question R recorded S, .inr (.inr (.inr
           ⟨N, _, _, _, _, accepts, a1 N read covered, covered, rfl⟩)), rfl, ?_, rfl, rfl, ?_, ?_⟩ <;>
         simp only [event, evaluation_at at_, found, at_] <;> rfl
@@ -1094,7 +1122,7 @@ theorem Returns.is_a_call {E A : Type} {P : Process E A} {t before : List (Actio
       (recorded = true ↔ .acked e ∈ t) ∧ (recorded = false → .gaveUp e ∈ t) ∧
       ∀ S : Snapshot, (∀ R, chosen m a.check = .read R →
           S.Completes (made (m.store R) (evaluation limit m a.check).followed)) →
-        (∀ N, m.names = .ok N → N.cover a.check.question = false → N.Records S) →
+        (∀ N, m.names = .ok N → N.lookUp a.check.question ≠ .ids → N.Records S) →
         ∃ call, Calls call ∧ call.question = a.check.question ∧ call.result = a.result ∧
           call.reads = S ∧ call.recorded = (recorded = true) ∧ call.revision = found.revision ∧
           call.grounds = found.grounds := by
@@ -1119,7 +1147,7 @@ theorem returned_is_a_call {limit process : Nat} {t : List (Action Event Returne
       (recorded = true ↔ .acked e ∈ t) ∧ (recorded = false → .gaveUp e ∈ t) ∧
       ∀ S : Snapshot, (∀ R, chosen m c = .read R →
           S.Completes (made (m.store R) (evaluation limit m c).followed)) →
-        (∀ N, m.names = .ok N → N.cover c.question = false → N.Records S) →
+        (∀ N, m.names = .ok N → N.lookUp c.question ≠ .ids → N.Records S) →
         ∃ call, Calls call ∧ call.question = c.question ∧ call.result = result ∧
           call.reads = S ∧ call.recorded = (recorded = true) ∧ call.revision = e.revision ∧
           call.grounds = e.grounds := by

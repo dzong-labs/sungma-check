@@ -131,7 +131,7 @@ impl Terms {
             if let Some(fact) = fact.and_then(|fact| self.facts.get(fact))
                 && cited.insert(fact)
             {
-                grounds.push(fact.clone());
+                grounds.push(*fact);
             }
         }
         grounds

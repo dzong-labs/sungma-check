@@ -68,6 +68,19 @@ inductive Holds (X : Guess) : Subjectset → Rewrite → Subject → Prop where
   | inter {n a b s} : Holds X n a s → Holds X n b s → Holds X n (.inter a b) s
   | excl {n a b s} : Holds X n a s → ¬ X n b s → Holds X n (.excl a b) s
 
+/-- What holds at `n` rests on a fact about `s` and on one under `n`'s own resource. -/
+theorem Holds.has_facts {S : Snapshot} {X : Guess} {n : Subjectset} {e : Rewrite} {s : Subject}
+    (h : S.Holds X n e s) : (∃ m, S.facts m s) ∧ ∃ r u, S.facts ⟨n.object, r⟩ u := by
+  induction h with
+  | fact h => exact ⟨⟨_, h.2⟩, _, _, h.2⟩
+  | nested h _ _ ih => exact ⟨ih.1, _, _, h.2⟩
+  | computed _ _ ih => exact ih
+  | via h _ _ _ ih => exact ⟨ih.1, _, _, h.2⟩
+  | unionLeft _ ih => exact ih
+  | unionRight _ ih => exact ih
+  | inter _ _ ih _ => exact ih
+  | excl _ _ ih => exact ih
+
 /-- Γ: the sets that result from the guess `X`, excluded sides included. -/
 def gamma (X : Guess) : Guess := fun n e s => S.Holds X n e s
 
