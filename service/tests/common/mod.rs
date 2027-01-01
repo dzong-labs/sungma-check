@@ -325,6 +325,10 @@ pub fn world() -> Result<World, ReadError> {
         .identities(&["billing", "bob", "alice", "mallory"]))
 }
 
+pub fn files() -> Result<World, ReadError> {
+    Ok(billing_checks()?.write(3, set("file", "x", "viewer"), identity("bob")))
+}
+
 pub fn billing_checks() -> Result<World, ReadError> {
     Ok(world()?.write(2, checkers("file/viewer@1"), identity("billing")))
 }

@@ -11,7 +11,7 @@ use super::{
 };
 use crate::{ClientId, Clock};
 
-const LONGEST_ID: usize = 255;
+pub(crate) const LONGEST_ID: usize = 255;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Claims {
@@ -121,8 +121,7 @@ where
         }
     }
 
-    pub async fn validate(&self, token: Option<&str>) -> Result<Claims, TokenError> {
-        let token = token.ok_or(Cause::Missing)?;
+    pub async fn validate(&self, token: &str) -> Result<Claims, TokenError> {
         let (header, payload) = self.verify(token).await?;
         let subject = id(&payload, "sub", Cause::WithoutSubject).map(Identity::new);
         let identity = subject.as_ref().ok().cloned();

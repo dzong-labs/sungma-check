@@ -285,7 +285,7 @@ async fn a_token_is_validated_with_keys_fetched_over_http() -> TestResult {
         let fetcher = HttpFetcher::new(&settings)?;
         let validator = Validator::new(settings, fetcher, ManualClock::default());
         let token = signer.sign(&with(claims(), json!({ "iss": base }))?)?;
-        let named = validator.validate(Some(&token)).await?;
+        let named = validator.validate(&token).await?;
         assert_eq!(named.identity.as_str(), "alice");
         Ok(())
     })

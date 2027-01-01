@@ -45,7 +45,7 @@ fn rig(signers: &[&Signer]) -> Rig {
 
 impl Rig {
     async fn validate(&self, token: &str) -> Result<Claims, TokenError> {
-        self.validator.validate(Some(token)).await
+        self.validator.validate(token).await
     }
 
     async fn later(&self, signer: &Signer) -> TestResult<Result<Claims, TokenError>> {
@@ -165,10 +165,6 @@ async fn each_cause_is_told_and_names_the_identity_the_issuer_signed() -> TestRe
     let named = rig.validate(&signer.sign(&longest)?).await?;
     assert_eq!(named.identity.as_str(), at_limit);
     assert_eq!(named.client_id.0, at_limit);
-    assert_eq!(
-        rig.validator.validate(None).await,
-        Err(invalid(Cause::Missing, None))
-    );
     Ok(())
 }
 
@@ -559,7 +555,7 @@ fn spawn_many(rig: &Rig, token: &str) -> JoinSet<Result<Claims, TokenError>> {
     for _ in 0..50 {
         let validator = Arc::clone(&rig.validator);
         let token = token.to_owned();
-        asked.spawn(async move { validator.validate(Some(&token)).await });
+        asked.spawn(async move { validator.validate(&token).await });
     }
     asked
 }

@@ -134,12 +134,15 @@ impl HttpFetcher {
     }
 }
 
-fn is_secure(address: &Url) -> bool {
-    address.scheme() == "https"
-        || matches!(
+pub(crate) fn is_secure(address: &Url) -> bool {
+    match address.scheme() {
+        "https" => true,
+        "http" => matches!(
             address.host_str(),
             Some("localhost" | "127.0.0.1" | "[::1]")
-        )
+        ),
+        _ => false,
+    }
 }
 
 impl KeyFetcher for HttpFetcher {

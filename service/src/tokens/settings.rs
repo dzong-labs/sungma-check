@@ -1,8 +1,9 @@
 use std::time::Duration;
 
 use reqwest::Url;
+use serde::Deserialize;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
 pub enum Algorithm {
     RS256,
     RS384,

@@ -27,7 +27,7 @@ CI's `passed` check must succeed. It runs these, and the hooks run most of them 
 - Coverage: line coverage stays at or above 95%, measured with `cargo llvm-cov`.
 - Mutation testing: no mutant of a line the pull request changes survives `cargo mutants`.
 - Dependency audit: `cargo audit --deny warnings`, and again with `--file fuzz/Cargo.lock`, since the fuzz crate keeps its own lockfile.
-- Dependency graph: `cargo deny --locked check bans licenses sources`, under the rules in `deny.toml`.
+- Dependency graph: `cargo deny --locked --workspace check bans licenses sources`, under the rules in `deny.toml`.
 - Fuzzing: every target under `fuzz/` for 30 seconds, with `scripts/fuzz.sh`.
 - CodeQL, for Rust and for the workflows.
 - Agreement with the proofs: `scripts/compare.sh`, described below, on a change to the Rust, the proofs or the pipeline.

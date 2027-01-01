@@ -1,0 +1,314 @@
+use std::{collections::HashMap, error::Error, num::NonZeroU32, time::Duration};
+
+use sungma_check_service::{
+    ClientId,
+    settings::{Problems, RateLimit, Settings},
+    tokens::{self, Algorithm, Url},
+};
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+const LEAST: &str = r#"
+issuer = "https://issuer.test"
+audience = "check"
+[rate_limit]
+requests_per_second = 100
+"#;
+
+fn with(line: &str) -> String {
+    format!("{line}\n{LEAST}")
+}
+
+fn problems(text: &str) -> Vec<String> {
+    Settings::from_toml(text)
+        .err()
+        .map_or_else(Vec::new, |problems| problems.0)
+}
+
+fn rate(requests: u32) -> Result<NonZeroU32, &'static str> {
+    NonZeroU32::new(requests).ok_or("a rate of zero")
+}
+
+#[test]
+fn the_least_file_takes_the_defaults() -> TestResult {
+    let expected = Settings {
+        tokens: tokens::Settings::new("https://issuer.test".into(), "check".into()),
+        rate_limit: RateLimit {
+            requests_per_second: rate(100)?,
+            clients: HashMap::new(),
+        },
+        event_wait: Duration::from_secs(1),
+    };
+    assert_eq!(Settings::from_toml(LEAST)?, expected);
+    Ok(())
+}
+
+#[test]
+fn the_example_loads_with_everything_it_sets() -> TestResult {
+    let settings = Settings::from_toml(include_str!("../examples/check.toml"))?;
+    let issuer = "https://tsong.internal.example.com";
+    let mut expected = tokens::Settings::new(issuer.into(), "sungma-check".into());
+    expected.jwks_url = Some(Url::parse(&format!("{issuer}/jwks.json"))?);
+    expected.clock_skew = Duration::from_secs(30);
+    assert_eq!(settings.tokens, expected);
+    assert_eq!(settings.event_wait, Duration::from_secs(1));
+    assert_eq!(settings.rate_limit.requests_per_second, rate(100)?);
+    let clients = HashMap::from([(ClientId("billing".into()), rate(500)?)]);
+    assert_eq!(settings.rate_limit.clients, clients);
+    Ok(())
+}
+
+#[test]
+fn every_setting_is_read() -> TestResult {
+    let settings = Settings::from_toml(&with(
+        r#"algorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "EdDSA"]
+clock_skew = "00:00:01"
+jwks_max_age = "00:10:00"
+jwks_refetch = "00:00:02"
+jwks_retry = "00:00:03"
+jwks_timeout = "00:00:04"
+event_wait = "00:00:05""#,
+    ))?;
+    let tokens = settings.tokens;
+    assert_eq!(
+        tokens.algorithms,
+        [
+            Algorithm::RS256,
+            Algorithm::RS384,
+            Algorithm::RS512,
+            Algorithm::PS256,
+            Algorithm::PS384,
+            Algorithm::PS512,
+            Algorithm::ES256,
+            Algorithm::ES384,
+            Algorithm::EdDSA,
+        ]
+    );
+    assert_eq!(tokens.clock_skew, Duration::from_secs(1));
+    assert_eq!(tokens.jwks_max_age, Duration::from_secs(600));
+    assert_eq!(tokens.jwks_refetch, Duration::from_secs(2));
+    assert_eq!(tokens.jwks_retry, Duration::from_secs(3));
+    assert_eq!(tokens.jwks_timeout, Duration::from_secs(4));
+    assert_eq!(settings.event_wait, Duration::from_secs(5));
+    Ok(())
+}
+
+#[test]
+fn a_duration_is_days_hours_minutes_seconds_and_a_fraction() -> TestResult {
+    for (text, expected) in [
+        ("00:00:01", Duration::from_secs(1)),
+        ("00:00:59", Duration::from_secs(59)),
+        ("00:59:00", Duration::from_secs(59 * 60)),
+        ("23:00:00", Duration::from_secs(23 * 3600)),
+        ("1.00:00:00", Duration::from_secs(86_400)),
+        ("2.03:04:05.6", Duration::new(183_845, 600_000_000)),
+        ("00:00:00.5", Duration::from_millis(500)),
+        ("00:00:00.05", Duration::from_millis(50)),
+        ("00:00:00.0000001", Duration::from_nanos(100)),
+        ("00:00:00.1234567", Duration::from_nanos(123_456_700)),
+    ] {
+        let settings = Settings::from_toml(&with(&format!("event_wait = \"{text}\"")))
+            .map_err(|problems| format!("{text}: {problems}"))?;
+        assert_eq!(settings.event_wait, expected, "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn anything_else_is_not_a_duration() {
+    let expected = ["event_wait is not a duration in the form [d.]hh:mm:ss[.fffffff]"];
+    for text in [
+        "",
+        "1s",
+        "00:01",
+        "0:00:01",
+        "000:00:01",
+        "00:0:01",
+        "00:00:1",
+        "24:00:00",
+        "00:60:00",
+        "00:00:60",
+        "+0:00:01",
+        "00:00:01 ",
+        ".00:00:01",
+        "1.:00:01",
+        "00:00:01.",
+        "00:00:00.12345678",
+        "00:00:00.-1",
+        "00:00:00:01",
+        "a.00:00:01",
+        "999999999999999999999.00:00:00",
+        "999999999999999999.00:00:00",
+        "213503982334601.07:00:16",
+    ] {
+        assert_eq!(
+            problems(&with(&format!("event_wait = \"{text}\""))),
+            expected,
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn each_problem_is_named() {
+    let long = "c".repeat(256);
+    for (text, expected) in [
+        (
+            LEAST.replace("https://issuer.test", ""),
+            "issuer is missing or empty".into(),
+        ),
+        (
+            LEAST.replace("https://issuer.test", "http://issuer.test"),
+            "issuer must be an https address, or one on this machine".into(),
+        ),
+        (
+            LEAST.replace("https://issuer.test", "issuer"),
+            "issuer must be an https address, or one on this machine".into(),
+        ),
+        (
+            LEAST.replace("audience = \"check\"", ""),
+            "audience is missing or empty".to_owned(),
+        ),
+        (
+            with("jwks_url = \"http://issuer.test/jwks\""),
+            "jwks_url must be an https address, or one on this machine".into(),
+        ),
+        (
+            with("jwks_url = \"ftp://localhost/jwks\""),
+            "jwks_url must be an https address, or one on this machine".into(),
+        ),
+        (
+            with("jwks_url = \"\""),
+            "jwks_url must be an https address, or one on this machine".into(),
+        ),
+        (with("algorithms = []"), "algorithms is empty".into()),
+        (
+            with("algorithms = [\"ES256\", \"HS256\"]"),
+            "algorithms has one that is not a known asymmetric algorithm".into(),
+        ),
+        (
+            with("clock_skew = \"00:05:00.0000001\""),
+            "clock_skew must be at most 5 minutes".into(),
+        ),
+        (
+            with("jwks_timeout = \"00:00:00\""),
+            "jwks_timeout must be above zero".into(),
+        ),
+        (
+            with("event_wait = \"00:00:00\""),
+            "event_wait must be above zero".into(),
+        ),
+        (
+            with("jwks_refetch = \"00:00:00\""),
+            "jwks_refetch must be above zero".into(),
+        ),
+        (
+            with("jwks_retry = \"00:00:00\""),
+            "jwks_retry must be above zero".into(),
+        ),
+        (
+            with("jwks_refetch = \"01:00:00\""),
+            "jwks_refetch must be shorter than jwks_max_age".into(),
+        ),
+        (
+            with("jwks_retry = \"01:00:00\""),
+            "jwks_retry must be shorter than jwks_max_age".into(),
+        ),
+        (
+            LEAST.replace("= 100", "= 0"),
+            "rate_limit.requests_per_second must be above zero".into(),
+        ),
+        (
+            format!("{LEAST}[rate_limit.clients]\nbilling = 0\n"),
+            "rate_limit.clients.billing must be above zero".into(),
+        ),
+        (
+            format!("{LEAST}[rate_limit.clients]\n\"\" = 1\n"),
+            "rate_limit.clients has a client id that is empty or longer than 255 bytes".into(),
+        ),
+        (
+            format!("{LEAST}[rate_limit.clients]\n{long} = 1\n"),
+            "rate_limit.clients has a client id that is empty or longer than 255 bytes".into(),
+        ),
+    ] {
+        assert_eq!(problems(&text), [expected], "{text}");
+    }
+}
+
+#[test]
+fn the_edges_of_each_rule_load() {
+    let longest = "c".repeat(255);
+    for text in [
+        LEAST.replace("https://issuer.test", "http://localhost:8080"),
+        with("jwks_url = \"http://127.0.0.1/jwks\""),
+        with("clock_skew = \"00:05:00\""),
+        with("clock_skew = \"00:00:00\""),
+        with("jwks_refetch = \"00:59:59\"\njwks_retry = \"00:59:59\""),
+        format!("{LEAST}[rate_limit.clients]\n{longest} = 1\n"),
+    ] {
+        assert_eq!(problems(&text), Vec::<String>::new(), "{text}");
+    }
+}
+
+#[test]
+fn every_problem_is_reported_at_once() {
+    assert_eq!(
+        Settings::from_toml("clock_skew = \"1\"\njwks_max_age = \"00:00:00\""),
+        Err(Problems(
+            [
+                "issuer is missing or empty",
+                "audience is missing or empty",
+                "clock_skew is not a duration in the form [d.]hh:mm:ss[.fffffff]",
+                "jwks_max_age must be above zero",
+                "jwks_refetch must be shorter than jwks_max_age",
+                "jwks_retry must be shorter than jwks_max_age",
+                "rate_limit.requests_per_second must be above zero",
+            ]
+            .map(String::from)
+            .to_vec()
+        ))
+    );
+    let listed = Problems(vec!["one".into(), "two".into()]);
+    assert_eq!(listed.to_string(), "- one\n- two\n");
+}
+
+#[test]
+fn a_file_that_cannot_be_read_says_where() {
+    for (text, start, part) in [
+        (
+            with("colour = 1"),
+            "line 1, colour: ",
+            "unknown field `colour`",
+        ),
+        (
+            format!("{LEAST}burst = 1\n"),
+            "line 6, burst: ",
+            "unknown field `burst`",
+        ),
+        (
+            with("\naudience_of = 1"),
+            "line 2, audience_of: ",
+            "unknown field",
+        ),
+        (
+            with("clock_skew = 00:00:30"),
+            "line 1, clock_skew: ",
+            "invalid type",
+        ),
+        (
+            LEAST.replace("= 100", "= -1"),
+            "line 5, requests_per_second: ",
+            "-1",
+        ),
+        (with("[[["), "line 1: ", ""),
+    ] {
+        let found = problems(&text);
+        assert_eq!(found.len(), 1, "{text}");
+        assert!(
+            found
+                .iter()
+                .all(|problem| problem.starts_with(start) && problem.contains(part)),
+            "{found:?}"
+        );
+    }
+}

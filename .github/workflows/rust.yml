@@ -150,7 +150,7 @@ jobs:
 
     # Sources, licenses and banned crates; advisories are the audit job's.
     - name: Check where dependencies come from and their licenses
-      run: cargo deny --locked check bans licenses sources
+      run: cargo deny --locked --workspace check bans licenses sources
 
   # The weekly workflow fuzzes each target for longer.
   fuzz:

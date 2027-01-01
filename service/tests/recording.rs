@@ -6,12 +6,12 @@ use std::{
 };
 
 use common::{
-    FakeEvents, Mode, Numbered, TestResult, Ticks, WAIT, World, about_bob, billing_checks, held,
-    identity, recorder, request, set, source,
+    FakeEvents, Mode, Numbered, TestResult, Ticks, WAIT, about_bob, files, held, recorder, request,
+    set, source,
 };
 use serde::Serialize;
 use sungma_check::{
-    ReadError, Reason, Revision,
+    Reason, Revision,
     testkit::{down, garbled},
 };
 use sungma_check_service::{
@@ -20,10 +20,6 @@ use sungma_check_service::{
     origin,
 };
 use tokio::time::Instant;
-
-fn files() -> Result<World, ReadError> {
-    Ok(billing_checks()?.write(3, set("file", "x", "viewer"), identity("bob")))
-}
 
 fn asked(caller: &str) -> Request {
     request(caller, about_bob())
