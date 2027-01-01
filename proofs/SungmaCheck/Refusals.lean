@@ -13,7 +13,10 @@ inductive Fault where
   | badSignature
   | expired
   | otherAudience
-  | heldForAnother
+  /-- The issuer signed it, and it has no `sub`, so it names nobody. -/
+  | noSubject
+  | noClient
+  | pastLimit
   deriving DecidableEq
 
 structure Attempt where
@@ -21,10 +24,9 @@ structure Attempt where
   /-- As the deployment's own edge saw it. -/
   address : String
   fault : Fault
-  /-- The identity in a token the issuer signed, and the service it was issued to
-  where that is another. -/
-  named : Option (String × Option String)
-  signed : named = none ∨ fault ≠ .missing ∧ fault ≠ .badSignature
+  /-- The identity in a token the issuer signed. -/
+  named : Option String
+  signed : named = none ∨ fault ≠ .missing ∧ fault ≠ .badSignature ∧ fault ≠ .noSubject
 
 abbrev Cause := Fault × Option String
 
