@@ -21,13 +21,16 @@ use crate::{
 };
 
 const MOST_SKEW: Duration = Duration::from_secs(300);
+const SHORTEST_RETRY: Duration = Duration::from_secs(1);
 const EVENT_WAIT: Duration = Duration::from_secs(1);
+const HEALTH_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Settings {
     pub tokens: tokens::Settings,
     pub rate_limit: RateLimit,
     pub event_wait: Duration,
+    pub health_wait: Duration,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -63,6 +66,7 @@ struct File {
     jwks_retry: Option<String>,
     jwks_timeout: Option<String>,
     event_wait: Option<String>,
+    health_wait: Option<String>,
     rate_limit: FileRateLimit,
 }
 
@@ -103,6 +107,7 @@ impl File {
             tokens.algorithms = algorithms(&names, &mut problems);
         }
         let mut event_wait = EVENT_WAIT;
+        let mut health_wait = HEALTH_WAIT;
         for (name, text, target) in [
             ("clock_skew", self.clock_skew, &mut tokens.clock_skew),
             ("jwks_max_age", self.jwks_max_age, &mut tokens.jwks_max_age),
@@ -110,6 +115,7 @@ impl File {
             ("jwks_retry", self.jwks_retry, &mut tokens.jwks_retry),
             ("jwks_timeout", self.jwks_timeout, &mut tokens.jwks_timeout),
             ("event_wait", self.event_wait, &mut event_wait),
+            ("health_wait", self.health_wait, &mut health_wait),
         ] {
             let Some(text) = text else { continue };
             match duration(&text) {
@@ -119,13 +125,14 @@ impl File {
                 )),
             }
         }
-        check_durations(&tokens, event_wait, &mut problems);
+        check_durations(&tokens, event_wait, health_wait, &mut problems);
         let rate_limit = self.rate_limit.validate(&mut problems);
         match rate_limit {
             Some(rate_limit) if problems.is_empty() => Ok(Settings {
                 tokens,
                 rate_limit,
                 event_wait,
+                health_wait,
             }),
             _ => Err(Problems(problems)),
         }
@@ -177,28 +184,34 @@ fn algorithm(name: &str) -> Option<Algorithm> {
     Algorithm::deserialize(name).ok()
 }
 
-fn check_durations(tokens: &tokens::Settings, event_wait: Duration, problems: &mut Vec<String>) {
+fn check_durations(
+    tokens: &tokens::Settings,
+    event_wait: Duration,
+    health_wait: Duration,
+    problems: &mut Vec<String>,
+) {
     if tokens.clock_skew > MOST_SKEW {
         problems.push("clock_skew must be at most 5 minutes".into());
+    }
+    if tokens.jwks_retry < SHORTEST_RETRY {
+        problems.push("jwks_retry must be at least 1 second".into());
     }
     for (name, value) in [
         ("jwks_max_age", tokens.jwks_max_age),
         ("jwks_refetch", tokens.jwks_refetch),
-        ("jwks_retry", tokens.jwks_retry),
         ("jwks_timeout", tokens.jwks_timeout),
         ("event_wait", event_wait),
+        ("health_wait", health_wait),
     ] {
         if value.is_zero() {
             problems.push(format!("{name} must be above zero"));
         }
     }
-    for (name, value) in [
-        ("jwks_refetch", tokens.jwks_refetch),
-        ("jwks_retry", tokens.jwks_retry),
-    ] {
-        if value >= tokens.jwks_max_age {
-            problems.push(format!("{name} must be shorter than jwks_max_age"));
-        }
+    if tokens.jwks_refetch >= tokens.jwks_max_age {
+        problems.push("jwks_refetch must be shorter than jwks_max_age".into());
+    }
+    if tokens.jwks_retry >= tokens.jwks_max_age / 8 {
+        problems.push("jwks_retry must be shorter than an eighth of jwks_max_age".into());
     }
 }
 

@@ -10,6 +10,7 @@ jwks_retry = "00:00:10"
 jwks_timeout = "00:00:10"
 
 event_wait = "00:00:01"
+health_wait = "00:00:01"
 
 [rate_limit]
 requests_per_second = 100

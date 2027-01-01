@@ -1,9 +1,10 @@
-use std::{error::Error, fmt};
+use std::{convert::Infallible, error::Error, fmt};
 
 use jsonwebtoken::Header;
 use serde_json::{Map, Value};
 use sungma_check::Identity;
 use time::OffsetDateTime;
+use tokio::time::sleep;
 
 use super::{
     FetchError, KeyFetcher, Settings, jwt,
@@ -131,6 +132,13 @@ where
 
     pub async fn refresh_due(&self) -> Result<(), FetchError> {
         self.keys.refresh_due(&self.settings).await
+    }
+
+    pub async fn keep_renewed(&self) -> Infallible {
+        loop {
+            let _ = self.refresh_due().await;
+            sleep(self.settings.jwks_retry).await;
+        }
     }
 
     #[must_use]

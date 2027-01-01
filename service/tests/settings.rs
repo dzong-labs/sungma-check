@@ -38,6 +38,7 @@ fn the_least_file_takes_the_defaults() -> TestResult {
             clients: HashMap::new(),
         },
         event_wait: Duration::from_secs(1),
+        health_wait: Duration::from_secs(1),
     };
     assert_eq!(Settings::from_toml(LEAST)?, expected);
     Ok(())
@@ -52,6 +53,7 @@ fn the_example_loads_with_everything_it_sets() -> TestResult {
     expected.clock_skew = Duration::from_secs(30);
     assert_eq!(settings.tokens, expected);
     assert_eq!(settings.event_wait, Duration::from_secs(1));
+    assert_eq!(settings.health_wait, Duration::from_secs(1));
     assert_eq!(settings.rate_limit.requests_per_second, rate(100)?);
     let clients = HashMap::from([(ClientId("billing".into()), rate(500)?)]);
     assert_eq!(settings.rate_limit.clients, clients);
@@ -67,7 +69,8 @@ jwks_max_age = "00:10:00"
 jwks_refetch = "00:00:02"
 jwks_retry = "00:00:03"
 jwks_timeout = "00:00:04"
-event_wait = "00:00:05""#,
+event_wait = "00:00:05"
+health_wait = "00:00:06""#,
     ))?;
     let tokens = settings.tokens;
     assert_eq!(
@@ -90,6 +93,7 @@ event_wait = "00:00:05""#,
     assert_eq!(tokens.jwks_retry, Duration::from_secs(3));
     assert_eq!(tokens.jwks_timeout, Duration::from_secs(4));
     assert_eq!(settings.event_wait, Duration::from_secs(5));
+    assert_eq!(settings.health_wait, Duration::from_secs(6));
     Ok(())
 }
 
@@ -199,20 +203,28 @@ fn each_problem_is_named() {
             "event_wait must be above zero".into(),
         ),
         (
+            with("health_wait = \"00:00:00\""),
+            "health_wait must be above zero".into(),
+        ),
+        (
+            with("health_wait = \"1s\""),
+            "health_wait is not a duration in the form [d.]hh:mm:ss[.fffffff]".into(),
+        ),
+        (
             with("jwks_refetch = \"00:00:00\""),
             "jwks_refetch must be above zero".into(),
         ),
         (
-            with("jwks_retry = \"00:00:00\""),
-            "jwks_retry must be above zero".into(),
+            with("jwks_retry = \"00:00:00.9999999\""),
+            "jwks_retry must be at least 1 second".into(),
         ),
         (
             with("jwks_refetch = \"01:00:00\""),
             "jwks_refetch must be shorter than jwks_max_age".into(),
         ),
         (
-            with("jwks_retry = \"01:00:00\""),
-            "jwks_retry must be shorter than jwks_max_age".into(),
+            with("jwks_retry = \"00:07:30\""),
+            "jwks_retry must be shorter than an eighth of jwks_max_age".into(),
         ),
         (
             LEAST.replace("= 100", "= 0"),
@@ -243,7 +255,8 @@ fn the_edges_of_each_rule_load() {
         with("jwks_url = \"http://127.0.0.1/jwks\""),
         with("clock_skew = \"00:05:00\""),
         with("clock_skew = \"00:00:00\""),
-        with("jwks_refetch = \"00:59:59\"\njwks_retry = \"00:59:59\""),
+        with("jwks_retry = \"00:00:01\""),
+        with("jwks_refetch = \"00:59:59\"\njwks_retry = \"00:07:29\""),
         format!("{LEAST}[rate_limit.clients]\n{longest} = 1\n"),
     ] {
         assert_eq!(problems(&text), Vec::<String>::new(), "{text}");
@@ -261,7 +274,7 @@ fn every_problem_is_reported_at_once() {
                 "clock_skew is not a duration in the form [d.]hh:mm:ss[.fffffff]",
                 "jwks_max_age must be above zero",
                 "jwks_refetch must be shorter than jwks_max_age",
-                "jwks_retry must be shorter than jwks_max_age",
+                "jwks_retry must be shorter than an eighth of jwks_max_age",
                 "rate_limit.requests_per_second must be above zero",
             ]
             .map(String::from)

@@ -8,7 +8,9 @@ use std::{
 
 use tokio::time::timeout;
 
-use super::{Envelope, Event, EventStore, Origin, Payload, Source, TraceId, Unrecorded};
+use super::{
+    Envelope, Event, EventStore, Origin, Payload, ReachableStore, Source, TraceId, Unrecorded,
+};
 use crate::Clock;
 
 pub trait UniqueIds {
@@ -60,5 +62,16 @@ impl<E, C: Clock, I: UniqueIds> Recorder<E, C, I> {
             recorded_at: self.clock.now(),
             trace_id,
         }
+    }
+}
+
+impl<E, C, I> ReachableStore for Recorder<E, C, I>
+where
+    E: ReachableStore + Sync,
+    C: Sync,
+    I: Sync,
+{
+    async fn reach(&self) -> bool {
+        self.store.reach().await
     }
 }

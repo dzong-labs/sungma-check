@@ -6,8 +6,8 @@ use std::{
 };
 
 use common::{
-    TestResult, about_bob, checked, checkers, error, fact, held, identity, not_member, question,
-    received_at, request, resource, set, source, world,
+    TestResult, WAIT, about_bob, checked, checkers, error, fact, held, identity, not_member,
+    question, received_at, request, resource, set, source, world,
 };
 use serde_json::{Value, json};
 use sungma_check::{
@@ -15,7 +15,7 @@ use sungma_check::{
 };
 use sungma_check_service::{
     Answer, Checked, Filtered, RequestRecord,
-    eventing::{Envelope, Event, EventStore, JsonLines, Payload},
+    eventing::{Envelope, Event, EventStore, JsonLines, Payload, ReachableStore},
 };
 use time::{Duration, OffsetDateTime};
 
@@ -418,6 +418,40 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
     let answered = service.answer(asked).await;
     assert_eq!(answered.answer, Answer::Error { retry: true });
     assert!(written.lines()?.is_empty());
+    release.send(())?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn it_is_reached_by_a_flush_that_records_nothing() -> TestResult {
+    let written = Written::default();
+    let lines = JsonLines::new(FlushFailsOnce {
+        written: written.clone(),
+        failed: false,
+    })?;
+    assert!(!lines.reach().await);
+    assert!(lines.reach().await);
+    assert!(written.lines()?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_writer_that_is_stuck_is_not_reached() -> TestResult {
+    let (release, stuck) = mpsc::channel();
+    let lines = JsonLines::new(Stuck {
+        release: stuck,
+        written: Written::default(),
+    })?;
+    let recorded = event(let_through(), None);
+    let waited = tokio::time::timeout(WAIT, async {
+        tokio::select! {
+            biased;
+            recorded = lines.record(&recorded) => recorded.is_ok(),
+            reached = lines.reach() => reached,
+        }
+    })
+    .await;
+    assert!(waited.is_err());
     release.send(())?;
     Ok(())
 }

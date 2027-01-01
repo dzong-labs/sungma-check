@@ -5,7 +5,7 @@ use std::{
 
 use tokio::sync::{mpsc, oneshot};
 
-use super::{Event, EventStore, Payload, Unrecorded};
+use super::{Event, EventStore, Payload, ReachableStore, Unrecorded};
 
 const WAITING: usize = 1024;
 
@@ -52,10 +52,8 @@ fn stopped<T>(_: T) -> Unrecorded {
     Unrecorded("the writer has stopped".into())
 }
 
-impl<P: Payload + Sync> EventStore<P> for JsonLines {
-    async fn record(&self, event: &Event<P>) -> Result<(), Unrecorded> {
-        let mut bytes = serde_json::to_vec(event).map_err(|error| Unrecorded(error.to_string()))?;
-        bytes.push(b'\n');
+impl JsonLines {
+    async fn write(&self, bytes: Vec<u8>) -> Result<(), Unrecorded> {
         let (written, acknowledged) = oneshot::channel();
         let line = Line { bytes, written };
         self.lines.send(line).await.map_err(stopped)?;
@@ -63,5 +61,19 @@ impl<P: Payload + Sync> EventStore<P> for JsonLines {
             .await
             .map_err(stopped)?
             .map_err(|error| Unrecorded(error.to_string()))
+    }
+}
+
+impl ReachableStore for JsonLines {
+    async fn reach(&self) -> bool {
+        self.write(Vec::new()).await.is_ok()
+    }
+}
+
+impl<P: Payload + Sync> EventStore<P> for JsonLines {
+    async fn record(&self, event: &Event<P>) -> Result<(), Unrecorded> {
+        let mut bytes = serde_json::to_vec(event).map_err(|error| Unrecorded(error.to_string()))?;
+        bytes.push(b'\n');
+        self.write(bytes).await
     }
 }
