@@ -867,3 +867,14 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn the_hash_is_fnv_1a() {
+    for (text, expected) in [
+        ("", 0x811c_9dc5),
+        ("a", 0xe40c_292c),
+        ("foobar", 0xbf9c_f968),
+    ] {
+        assert_eq!(sungma_check::testkit::hash(text), expected);
+    }
+}
