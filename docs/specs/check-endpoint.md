@@ -27,7 +27,10 @@ Content-Type: application/json
 
 - The caller is the identity in the `sub` of the bearer token, and the subject is the one in the `sub` of `subject_token`. Neither can be given as a name.
 - Both tokens are JWTs whose `typ` header is `at+jwt` or `application/at+jwt`, in upper or lower case, which [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) gives an access token. An ID token isn't one.
-- A field that isn't in the table is refused, and so is one given twice.
+- The content type is `application/json`, with any parameters.
+- The body is one JSON object. A field that isn't in the table is refused, and so is one given twice.
+- A revision token is a string of decimal digits, and its number is a u64.
+- The scheme of `Authorization` is read in any case, and a request with more than one `Authorization` header has no valid bearer token.
 - `traceparent` may carry a trace id, as [Trace Context](https://www.w3.org/TR/trace-context/) gives it. The service starts a new trace when it is missing or malformed. A trace id is for correlation only, since a caller can send any.
 
 ## Response
@@ -44,7 +47,7 @@ Content-Type: application/json
 
 A revision token is a string, because its number is too big for a JavaScript number. A caller sends it back unchanged.
 
-Only a 200 holds a verdict. Every other response holds `request_id` and `error`, a short text that says what its status means. For a 400 it also says what is wrong with the request.
+Only a 200 holds a verdict. Every other response to `POST /check` holds `error`, a short text that says what its status means, and, except a 429, `request_id`. For a 400 it also says what is wrong with the request, and never repeats what was sent. Every response has `Cache-Control: no-store`, and a 401 has `WWW-Authenticate: Bearer`. The wait of a 429 is in whole seconds, rounded up, and at least 1. Another path gets a 404, and another method a 405.
 
 ## Statuses
 
@@ -77,6 +80,8 @@ Those on names, resource ids and identities are [the limits of Sungma's fact doc
 | An identity, in the `sub` of either token | 255 bytes |
 | A client id, in either token | 255 bytes |
 | The whole request, its tokens included | 16 KB, which is 16,384 bytes |
+
+The whole request is the request line, the headers and the body together, each header counted as its name, `: `, its value and a line break.
 
 ## Health
 
@@ -112,17 +117,36 @@ The logs are for whoever runs the service. They hold:
 
 ## Settings
 
-These are in the service's TOML file:
+These are in the service's TOML file. A name the service doesn't know is refused, and the service doesn't start while a setting breaks its rule. A duration is a string in the form `[d.]hh:mm:ss[.fffffff]`.
 
-- the issuer the service trusts, and the audience its tokens must name
-- the address of the issuer's signing keys, optional. Without it, the service takes the address from the issuer's discovery document. The keys are fetched over https only, unless the address is on the same machine.
-- the signing algorithms a token may use, all of them asymmetric: ES256 unless it is set
-- how far the issuer's clock and the service's may differ when a token's times are checked, 5 minutes unless it is set. That is also the most, and the service doesn't start with more.
-- the maximum age of the issuer's signing keys, 1 hour unless it is set
-- the least time between a fetch of the keys and the next that a token asks for, 30 seconds unless it is set
-- the least time between a failed fetch and the next, 10 seconds unless it is set
-- how long to wait for each request to the issuer, 10 seconds unless it is set
-- the rate limit for every caller ([G23](../check-service-assume-guarantee.md#guarantees)), and any that replace it for single client ids
-- how long to wait for an event to be recorded, 1 second unless it is set
+```toml
+issuer = "https://tsong.internal.example.com"
+audience = "sungma-check"
+jwks_max_age = "00:30:00"
+
+[rate_limit]
+requests_per_second = 100
+
+[rate_limit.clients]
+billing = 500
+```
+
+| Name | Holds | Unless it is set | Rule |
+| --- | --- | --- | --- |
+| `issuer` | The issuer the service trusts. | Required | https, unless it is on the same machine |
+| `audience` | The audience its tokens must name. | Required | Not empty |
+| `jwks_url` | The address of the issuer's signing keys. | The address in the issuer's discovery document | https, unless it is on the same machine |
+| `algorithms` | The signing algorithms a token may use. | `["ES256"]` | At least one of `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384` and `EdDSA`, all of them asymmetric |
+| `clock_skew` | How far the issuer's clock and the service's may differ when a token's times are checked. | `00:05:00` | At most 5 minutes |
+| `jwks_max_age` | The maximum age of the issuer's signing keys. | `01:00:00` | Above zero |
+| `jwks_refetch` | The least time between a fetch of the keys and the next that a token asks for. | `00:00:30` | Above zero, and shorter than `jwks_max_age` |
+| `jwks_retry` | The least time between a failed fetch and the next. | `00:00:10` | Above zero, and shorter than `jwks_max_age` |
+| `jwks_timeout` | How long to wait for each request to the issuer. | `00:00:10` | Above zero |
+| `event_wait` | How long to wait for an event to be recorded. | `00:00:01` | Above zero |
+| `rate_limit.requests_per_second` | The rate limit of every caller ([G23](../check-service-assume-guarantee.md#guarantees)). A caller may send that many at once, and then one more each time that share of a second has passed. | Required | Above zero |
+| `rate_limit.clients` | Rates that replace it for single client ids. | None | Each above zero, and each client id from 1 to 255 bytes |
+
+The file also holds:
+
 - the interval at which an event gives the counts of refused requests, and how many addresses are counted by name ([G19](../check-service-assume-guarantee.md#guarantees))
 - the limit on the facts followed in a row ([G17](../check-assume-guarantee.md#guarantees))

@@ -2,10 +2,12 @@
 # licenses they carry, and which crates and versions are banned. CI and the
 # pre-push hook leave advisories to cargo audit:
 #
-#   cargo deny check bans licenses sources
+#   cargo deny --workspace check bans licenses sources
 
 [graph]
 all-features = true
+# The service runs on Linux only.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [licenses]
 # Permissive licenses only. A dependency under any other license fails the
