@@ -5,8 +5,8 @@ import SungmaCheck.ReadsCases
 # The evaluator on the edge cases
 
 The evaluator run on the document's own rules and facts. Every question is at
-revision 1 unless the case turns on revisions, with no floor, a limit of 10
-unless the case is about the limit, and an event that is recorded.
+revision 1 unless the case turns on revisions, with no floor, and a limit of 10
+unless the case is about the limit.
 -/
 
 namespace SungmaCheck.Cases

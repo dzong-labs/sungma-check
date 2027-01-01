@@ -7,9 +7,9 @@ status: evolving
 
 # Check library assume-guarantee
 
-The Check library answers one question: is this subject a member of the closure of this subjectset? It evaluates the question at the store's latest revision, records an event, and returns member, not member or an error. A relation's name means nothing to it. What membership implies is the caller's conclusion.
+The Check library answers one question: is this subject a member of the closure of this subjectset? It evaluates the question at the store's latest revision, and returns what it found: member or not member, with what that rests on, or an error. A relation's name means nothing to it. What membership implies is the caller's conclusion.
 
-The library authorizes nobody. It answers whoever calls it, and records who that was. Authorizing the caller is the job of the Check service, the REST or gRPC service that calls the library, and [the service's document](check-service-assume-guarantee.md) says what that guarantees. The two share one run of G, A and E numbers, and each number is in one of them.
+The library authorizes nobody. It answers whoever calls it, without knowing who that is, and records nothing. Authorizing the caller, recording the event and choosing what the caller is told are the jobs of the Check service, the REST or gRPC service that calls the library, and [the service's document](check-service-assume-guarantee.md) says what that guarantees. The two share one run of G, A and E numbers, and each number is in one of them.
 
 Words follow [Sungma's glossary](https://github.com/dzong-labs/Sungma/tree/main/docs/glossary), and the storage and language rules this rests on are in [Sungma's specs](https://github.com/dzong-labs/Sungma/tree/main/docs/specs).
 
@@ -49,10 +49,10 @@ These symbols carry over to the Lean statements.
 
   A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
 - A read that fails leaves what it would have returned unknown, and so does one that returns *bad data*, an item the library can't read as what it should be. To allow for that, take the same bounds, and count an unknown answer as putting nobody in a lower bound and everybody in an upper one. The check's reads *decide* `s` when it ends up in the last lower bound, and so in, or outside the last upper bound, and so out. When every read succeeds, they decide every subject that isn't contradictory.
-- A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. The library takes the latest revision as `R` (G4), reads at it unless `z` is ahead of it, and produces two things: a *result*, which goes to the caller, and an *event*, which goes to the event store. Watch owns the events and decides who reads them.
-- A *caller* is whoever calls the library. Its identity is recorded in the event, and has no part in the result.
-- A *result* is a *verdict*, member or not member with the revision token of `R`, or an *error*, which says only whether to retry. An error is not a verdict, and a caller must never take one for not member.
-- An *event* holds the caller's identity, the question, the result, `R` when one was read, the grounds of a member verdict, and the *reasons*. For an error they are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. For a verdict there is at most one, `not_defined`, when the question holds a namespace or relation name Sungma has no record of. When every name has a record and a resource id or identity has none, the verdict has no reason. A record made after `R` counts, and A1 says what a record is of. The caller and the question are held as text, and the grounds as ids, which can be turned back into text later because an id never changes (A1). A lookup that fails makes the check an error, with that failure as its reason. Each event has an id, the id of the process that made it, and that process's next number.
+- A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. The library takes the latest revision as `R` (G4), reads at it unless `z` is ahead of it, and returns a *result*.
+- A *caller* is whoever calls the library. The library isn't told who that is.
+- A *result* is a *decision* or an *error*. A decision is a *verdict*, member or not member, with `R`, the grounds of a member verdict, and at most one reason. An error says whether to retry, and holds `R` when one was read, and the reasons. An error is not a verdict, and a caller must never take one for not member.
+- The *reasons* of an error are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. A decision has one reason, `not_defined`, when the question holds a namespace or relation name Sungma has no record of, and otherwise none. When every name has a record and a resource id or identity has none, there is no reason. A record made after `R` counts, and A1 says what a record is of. The question is text, and the grounds are ids, which can be turned back into text later because an id never changes (A1). A lookup that fails makes the check an error, with that failure as its reason.
 - *Evaluating* a question is what most of this document is about.
 
 ## Guarantees
@@ -63,7 +63,7 @@ G1. **Sound.** If the library answers member at `R`, then `s` is in the closure 
 
 G2. **Complete.** If the library answers not member at `R`, then `s` is out of the closure of `n` at `R`. Rests on A1. When `s` is contradictory, G1 and G2 allow neither verdict, so the library gives an error.
 
-G3. **Grounded.** The library reaches a member verdict from at least one fact, its grounds. The caller isn't given them (G11). Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so at `R`, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The event cites the grounds. They needn't be the fewest facts that would. Rests on A1.
+G3. **Grounded.** The library reaches a member verdict from at least one fact, its grounds. Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so at `R`, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The decision cites the grounds. They needn't be the fewest facts that would. Rests on A1.
 
 G4. **At the latest, never before the floor.** Once a check has started, it asks the store for its latest revision, and that is its `R`. A verdict names it. So a verdict takes in every write acknowledged before the check started. When a floor `z` is ahead of `R`, the library gives an error, before it evaluates anything. Rests on A5.
 
@@ -71,17 +71,13 @@ The service can ask the store for its latest itself and give the library what ca
 
 The library keeps no answer for the next check. If the latest can't be read, the library gives an error before it evaluates anything. So when the store is down, the library is down.
 
-G6. **No guesses.** The library answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of an assumption, or when its event can't be recorded. Rests on no assumption.
+G6. **No guesses.** The library answers only when what it read settles the verdict: if some reads failed, the verdict is the one it would give whatever they had returned. Otherwise it gives an error. It also gives an error when it passes a limit before reaching a verdict, or when the verdict hangs on a detected violation of an assumption. Rests on no assumption.
 
 G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the facts form. Only finitely many facts count at `R` and only finitely many relations are live, so a check that follows no subjectset twice runs out of them. Rests on A1 and A3.
 
-G9. **Decides.** The library gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, the event is recorded, it could read the latest revision (G4), and it could look up the question's names, resource ids and identities. Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a library that always gave an error would meet every other guarantee. Rests on A1.
+G9. **Decides.** The library gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, it could read the latest revision (G4), and it could look up the question's names, resource ids and identities. When one of those has no record, the verdict is not member, from the lookup alone: nothing is evaluated, so no read of a relation or a fact can make it an error. Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a library that always gave an error would meet every other guarantee. Rests on A1.
 
-G10. **Recorded.** Before a verdict is returned, an event that agrees with it has been recorded. An error has an event too, unless recording is what failed. An event can exist for a result the caller never received, because the library stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Rests on A4.
-
-G11. **Tells the caller no more than the result.** The result carries no grounds and no reasons. A verdict on a question with a name, resource id or identity Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which of them exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Any error from the evaluation, one that says to retry included, shows that every name, resource id and identity in the question has a record, since a question with one that has none is answered from the lookup alone. Rests on no assumption.
-
-G14. **Says when to retry.** An error says to retry exactly when a read made for the check failed, the one for the latest revision included, whoever made it, `z` was ahead of the latest, or the event couldn't be recorded. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
+G14. **Says when to retry.** An error says to retry exactly when a read made for the check failed, the one for the latest revision included, whoever made it, or `z` was ahead of the latest. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
 G17. **Bounded work.** An evaluation ends in an error when the path it takes reaches a subjectset it hasn't met yet by more facts in a row than a limit, which the deployment sets and no caller can raise. It evaluates no subjectset twice, so its work is bounded by the facts and relations in the view, and not by the number of paths through them. Rests on no assumption.
 
@@ -97,7 +93,7 @@ G13. **Retired for good.** A fact never counts for a relation other than the one
 
 ## Assumptions
 
-A1, A3 and A5 are about the store the library reads from, and A3 and A4 about the store it records events in, so each store has to be shown to meet its own. None of them names a product, or says how data gets into the store. Each is either *trusted* (the library cannot see it fail; a failure can break a guarantee silently) or *detectable* (the library can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it. The library reads through two readers, and what each must do for A1 and A3 to hold is in a document of its own: [`RelationReader`](relation-reader-assume-guarantee.md) and [`FactReader`](fact-reader-assume-guarantee.md). Neither looks up names, resource ids or identities, so whatever does has to meet that part of A1 itself.
+A1, A3 and A5 are about the store the library reads from, which has to be shown to meet them. None of them names a product, or says how data gets into the store. Each is either *trusted* (the library cannot see it fail; a failure can break a guarantee silently) or *detectable* (the library can see some failures, and must then give no verdict that hangs on one, per G6). An implementation that needs more, such as one with a cache, adds its own here and says which guarantees rest on it. The library reads through two readers, and what each must do for A1 and A3 to hold is in a document of its own: [`RelationReader`](relation-reader-assume-guarantee.md) and [`FactReader`](fact-reader-assume-guarantee.md). Neither looks up names, resource ids or identities, so whatever does has to meet that part of A1 itself.
 
 A1. **One complete view.** Every read in one check is answered from the view at that check's `R`. A read that succeeds returns exactly what the view holds:
 - **All of it.** Every write at or before `R` is in the view before a check reads at `R`, whatever order the writes were stored in, and no write is added to it later. So every check at `R` reads the same view.
@@ -108,17 +104,15 @@ A1. **One complete view.** Every read in one check is answered from the view at 
 
 A read that can't give all that the store holds fails. A write that hasn't been stored is another matter: neither the library nor its readers can tell that it's missing. Trusted, except that an item the library can't read as what it should be is bad data.
 
-A3. **Reads and recording end.** Every read, and every attempt to record an event, succeeds or fails in bounded time. Trusted. Used only for G7.
-
-A4. **Durable events.** Once the event store acknowledges an event, the event is never lost or changed. Trusted, but a lost event shows as a gap, as far as G10 says. Standard output doesn't meet this: a crash loses what is buffered, and a collector can lose lines without the library knowing. It is for development only.
+A3. **Reads end.** Every read succeeds or fails in bounded time. Trusted. Used only for G7.
 
 A5. **The latest covers what is acknowledged.** When the library asks the store for its latest revision, or the service does (G4), the answer is at or after the revision of every write acknowledged before the asking. In the end it reaches or passes that of every stored write. What the service gives as the store's answer is one the store gave, asked for this request. The library can't tell an old answer from a new one, and only a floor bounds how old a verdict it could give. Trusted. Without the second sentence, a retry might never help E20.
 
 A7 and A8 are about who can reach what. A deployment has to be shown to meet them.
 
-A7. **Only Write writes the facts.** Nobody else can change what the store holds, and the library itself can only read it. Whoever could would decide every verdict, so A1 rests on this. Nobody can change what the event store holds, and only the processes that run the library or the service can add to it in their name. Trusted.
+A7. **Only Write writes the facts.** Nobody else can change what the store holds, and the library itself can only read it. Whoever could would decide every verdict, so A1 rests on this. Trusted.
 
-A8. **Private connections.** What passes between the library and its stores can't be read or changed on the way, and each side knows it has reached the right one. Trusted.
+A8. **Private connections.** What passes between the library and its store can't be read or changed on the way, and each side knows it has reached the right one. Trusted.
 
 A cycle through an exclusion is not assumed away. The library gives an error when the verdict hangs on one, so G1 and G2 hold whatever the facts are.
 
@@ -133,8 +127,6 @@ A cycle through an exclusion is not assumed away. The library gives an error whe
 | G7 | A1, A3 |
 | G8 | A1 |
 | G9 | A1 |
-| G10 | A4 |
-| G11 | none |
 | G13 | A1 |
 | G14 | none |
 | G17 | none |
@@ -145,14 +137,12 @@ What somebody might try against the library, and which statement stops it. When 
 
 | Attempt | Stopped by |
 | --- | --- |
-| Learn from not member which names exist, or why somebody isn't a member | G11 |
 | Get an old answer by sending an old revision token | G4: it is only a floor, and every check reads at the latest |
 | Make up a revision token | G4: ahead of the latest it gives an error, and otherwise it is only a floor. A token isn't a secret and proves nothing. |
 | Wear the library out with a costly question | G17, G7 |
 | Get member out of a failure | G6 |
-| Get a verdict without leaving a trace | G10 |
-| Change facts or events behind the library's back | A7 |
-| Listen in, or change what a store sends on the way | A8 |
+| Change facts behind the library's back | A7 |
+| Listen in, or change what the store sends on the way | A8 |
 
 What the library doesn't stop:
 
@@ -162,10 +152,10 @@ What the library doesn't stop:
 
 ## Proofs and tests
 
-- **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result and an event. It is proved to meet G1–G3, G6, G7, G9, G11 and its part of G14 over any store that meets A1 and A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
-- **The rest is a small piece around the evaluator.** It takes the latest revision (G4), looks up the question's names, resource ids and identities, evaluates the question at that revision unless one has no record (E9, E51), and records the event before it returns the result, or returns an error when it can't (G6, G10, G14).
+- **Evaluators and stores are proved apart.** An evaluator is a pure function from a question, `R` and what each read at `R` gave, a failure included, to a result. It is proved to meet G1–G3, G6, G7, G9 and its part of G14 over any store that meets A1 and A3. A store is shown to meet its assumptions on its own. A new cache or database then leaves the evaluator's proof alone, and a new evaluator leaves the stores' alone.
+- **The rest is a small piece around the evaluator.** It takes the latest revision (G4), looks up the question's names, resource ids and identities, and evaluates the question at that revision unless one has no record (E9, E51). When it can't do one of these, it returns an error (G6, G14).
 - **The limits are proved too.** E15 and E19 become theorems: no closure satisfies E15's facts, and mixed views can give a verdict true at no revision.
-- **Replay** evaluates a recorded question again at its recorded `R`. It gives the same verdict, or an error (G5). It isn't a check, since a caller can't choose a check's `R`.
+- **Replay** evaluates a question again at the `R` of an earlier check. It gives the same verdict, or an error (G5). It isn't a check, since a caller can't choose a check's `R`.
 - **Property tests** compare the library with a slow reference evaluator that follows the model step by step, on random facts and rewrites, cycles included.
 - **Kani** checks the logic that combines member, not member and error across `|`, `&` and `!`, which is small enough to cover in full.
 
@@ -193,13 +183,13 @@ E8. **Nested exclusions.** `a ! b ! c` is `(a ! b) ! c`, so members of `b` and m
 
 ### Nothing there
 
-E9. **No live relation.** The closure is empty: not a member. If Sungma has no record of the name at all, the library still gives not member, with the reason `not_defined`. A retired relation or namespace is one Sungma has a record of. Tests G2, G11.
+E9. **No live relation.** The closure is empty: not a member. If Sungma has no record of the name at all, the library still gives not member, with the reason `not_defined`. A retired relation or namespace is one Sungma has a record of. Tests G2.
 
 E10. **No live relation on the excluded side.** An excluded side with no live relation is empty, so it takes nothing away. Retiring a relation the excluded side draws on can therefore add members to the whole. Tests G1.
 
 E11. **Before the first write.** Every closure is empty. Tests G2.
 
-E51. **No record of a resource or identity.** Every name in the question has a record, and a resource id or identity in it has none. No fact uses it, so no closure holds such a subject, and every closure of such a resource is empty: not member, from the lookup alone, with no reason. A text may have a record as a resource id and none as an identity, or the other way round. When a name has no record too, the reason is `not_defined` (E9). Tests G2, G11.
+E51. **No record of a resource or identity.** Every name in the question has a record, and a resource id or identity in it has none. No fact uses it, so no closure holds such a subject, and every closure of such a resource is empty: not member, from the lookup alone, with no reason. A text may have a record as a resource id and none as an identity, or the other way round. When a name has no record too, the reason is `not_defined` (E9). Tests G2.
 
 ### Cycles
 
@@ -237,7 +227,7 @@ E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and
 
 E46. **The latest can't be read.** Bob is removed at 20. A check with floor 10 can't read the latest. It gives an error that says to retry. When what it reads is bad data, the error says not to retry. Tests G4, G14.
 
-E50. **Two checks at one latest.** The Check service reads the latest, 10, and gives it to two checks, one about the caller and one for the caller's question. A write at 11 lands between them. Both checks are at 10, and neither asks the store again. With a floor of 11, both would be errors. Had the service's read failed, the check it gave that to would be the error of E46, with an event. Tests G4, A5.
+E50. **Two checks at one latest.** The Check service reads the latest, 10, and gives it to two checks, one about the caller and one for the caller's question. A write at 11 lands between them. Both checks are at 10, and neither asks the store again. With a floor of 11, both would be errors. Had the service's read failed, the check it gave that to would be the error of E46. Tests G4, A5.
 
 E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
@@ -263,10 +253,6 @@ E38. **A member with no grounds to cite.** `viewer` is `(editor ! (parent, q)) |
 
 E25. **A limit passed.** A chain of facts, each leading to the next subjectset, is longer than the library follows. An error, never not member. Another path might have reached a verdict first, so whether this question gives a verdict or an error can depend on the order of evaluation. If it gives a verdict, the verdict is the same one. If it gives an error and no read failed, the error says not to retry. Tests G5, G6, G14.
 
-E27. **The event store is down.** The library reaches a verdict and can't record it. The caller gets an error that says to retry. Tests G6, G10, G14.
-
-E28. **Recorded, not returned.** The library stops after the event is recorded and before the caller has the result, or the acknowledgement comes after the library gave up waiting. The event stays, for a verdict nobody received. A retry makes a second event with its own id. Tests G10.
-
 ## Non-guarantees
 
 - Nothing about what membership means. That is the caller's.
@@ -277,8 +263,7 @@ E28. **Recorded, not returned.** The library stops after the event is recorded a
 - Not that the facts are right. The library derives from what the store holds.
 - Which grounds the library reaches a member verdict from when several would do.
 - Why a subject is not a member. Not member has no grounds.
-- What happens to an event after the event store acknowledges it. A consumer, such as an audit tool or a UEBA processor, answers for its own copy, and can check it by the ids and numbers.
-- That how long a verdict takes tells the caller nothing. G11 covers what the result says.
+- That how long a verdict takes tells the caller nothing.
 - That a question which gave an error once will give one again, or that one which gave a verdict always will.
 - How long a verdict takes, or how many reads.
 - Nothing holds when a trusted assumption fails undetected. A store that breaks A1 gives wrong verdicts with real grounds.
@@ -315,7 +300,7 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 
 ### When an error says to retry (G14)
 
-**Chosen:** retry when a read failed, the revision token was ahead, or the event couldn't be recorded. Otherwise don't.
+**Chosen:** retry when a read failed or the revision token was ahead. Otherwise don't.
 
 | Option | For | Against |
 | --- | --- | --- |
@@ -323,7 +308,7 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 | Always say to retry | Never gives up too early. | A contradictory subject or a passed limit is asked about forever, and a question that passes a limit is among the most costly. |
 | **Say it by cause** | A caller can act on it without being told the cause. | The points below. |
 
-- **It tells the caller a little.** An error that says not to retry shows that the subject is contradictory, the data is bad or a limit was passed, though not which. G11 allows it, since it is part of the result.
+- **Passed on, it tells a little.** Whoever is told only that an error says not to retry learns that the subject is contradictory, the data is bad or a limit was passed, though not which. The service passes it on, and its [G11](check-service-assume-guarantee.md#guarantees) allows that.
 - **A limit isn't always permanent.** What a check meets first can depend on the order of its reads, so another try might have answered (E25). We accept that, to keep costly questions from being repeated.
 - **A token can be ahead for good.** One that names no real write never comes within reach, and the library can't tell it from one that is only early. Callers should cap their retries.
 - **Both kinds at once say to retry.** That can cost one more try before the lasting cause shows.
@@ -349,5 +334,5 @@ An evaluator may still answer in a case like E35, since G6 allows it. It just is
 - **Whether Write warns about a cycle through an exclusion.** The library gives an error when a verdict hangs on one (E15). Write can't refuse every namespace that could form one without refusing models whose facts never do, and because each namespace is written on its own, a later version of one can complete a cycle through another. It could still warn.
 - **Restoring a namespace or a relation.** A retired namespace or relation that is restored is the same one, live again, so the facts that refer to it count again, and facts about a later one of the same name don't. The epoch alone can't tell those apart once an old epoch is back, so restoring needs more than this document's rule for when a fact counts. Nothing here covers a relation that is live twice.
 - **Facts under a relation that stops reading `this` (E32).** A namespace edit can hide them and a later one bring them back, without anyone writing a fact. A relation that starts to read `this` again could count as another relation.
-- **Whether an event names the relations.** An event cites the facts behind a member verdict, and nothing for not member. It could also list each relation the library evaluated, by identifier and epoch. That would show what a not member rested on, and make events larger. `R` is already enough to replay the check.
+- **Whether a decision names the relations.** A decision cites the facts behind a member verdict, and nothing for not member. It could also list each relation the library evaluated, by identifier and epoch. That would show what a not member rested on, and make decisions larger, and the events that hold them. `R` is already enough to replay the check.
 - **Several questions at once.** A check of many questions at one `R` would let a caller guard one piece of work with answers that agree.

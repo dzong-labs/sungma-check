@@ -558,10 +558,9 @@ theorem got_of_all_known {St : Store} {D : List ReadMade} {S : Snapshot}
   cases P
   simp_all
 
-/-- The call an evaluation makes. `recorded` says whether the event was, and `S`
-fills in what the reads not made, and those that gave no answer, would have
-returned. -/
-def call (recorded : Bool) (S : Snapshot)
+/-- The call an evaluation makes. `S` fills in what the reads not made, and those
+that gave no answer, would have returned. -/
+def call (S : Snapshot)
     (completes : S.Completes (made St (evaluate St limit fuel q R).reads)) : Call where
   question := q
   revision := some R
@@ -574,18 +573,17 @@ def call (recorded : Bool) (S : Snapshot)
   unknown no_failed no_bad := got_of_all_known no_failed no_bad (completes_got_of_made completes)
   unread := fun none_ => (nomatch none_)
   limited := (evaluate St limit fuel q R).stopped = some .limit
-  recorded := recorded = true
-  result := if recorded then (evaluate St limit fuel q R).result else .error true
+  result := (evaluate St limit fuel q R).result
   grounds := (evaluate St limit fuel q R).grounds
 
 /-- Every call the evaluator can make, over any store and with any fuel. -/
 def AnyCalls (c : Call) : Prop :=
-  ∃ St limit fuel q R recorded S completes, c = call St limit fuel q R recorded S completes
+  ∃ St limit fuel q R S completes, c = call St limit fuel q R S completes
 
 /-- Those over a finite store, with fuel enough for it. -/
 def Calls (c : Call) : Prop :=
-  ∃ St limit fuel q R recorded S completes, (∃ fin : Finite St, fin.bound q.set ≤ fuel) ∧
-    c = call St limit fuel q R recorded S completes
+  ∃ St limit fuel q R S completes, (∃ fin : Finite St, fin.bound q.set ≤ fuel) ∧
+    c = call St limit fuel q R S completes
 
 /-- Whatever the store and the fuel, the calls meet G1, G2, G3, G4, G6 and
 G14. -/
@@ -593,48 +591,34 @@ theorem meets_but_decides : Guarantees.Sound AnyCalls ∧ Complete AnyCalls ∧ 
     Latest AnyCalls ∧ NoGuesses AnyCalls ∧ SaysWhenToRetry AnyCalls := by
   have facts : ∀ c, AnyCalls c →
       (∀ T, c.result = .member T → (c.revision = some T ∧ c.question.Accepts T) ∧ ¬ c.limited ∧
-        c.recorded ∧ c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
+        c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
       (∀ T, c.result = .notMember T → (c.revision = some T ∧ c.question.Accepts T) ∧
-        ¬ c.limited ∧ c.recorded ∧ c.got.DecidedOut c.question.set c.question.subject) := by
-    rintro _ ⟨St, limit, fuel, q, R, recorded, S, completes, rfl⟩
+        ¬ c.limited ∧ c.got.DecidedOut c.question.set c.question.subject) := by
+    rintro _ ⟨St, limit, fuel, q, R, S, completes, rfl⟩
     have sound := says St limit fuel q R _ (got_fits (S := S))
     refine ⟨fun T h => ?_, fun T h => ?_⟩
-    · obtain ⟨rec, h⟩ := verdict_recorded (.inl rfl) h
-      obtain ⟨rfl, accepts, limit, isIn, cites⟩ := sound.member T h
-      exact ⟨⟨rfl, accepts⟩, by simp [call, limit], rec, isIn, cites⟩
-    · obtain ⟨rec, h⟩ := verdict_recorded (.inr rfl) h
-      obtain ⟨rfl, accepts, limit, isOut⟩ := sound.notMember T h
-      exact ⟨⟨rfl, accepts⟩, by simp [call, limit], rec, isOut⟩
+    · obtain ⟨rfl, accepts, limit, isIn, cites⟩ := sound.member T h
+      exact ⟨⟨rfl, accepts⟩, by simp [call, limit], isIn, cites⟩
+    · obtain ⟨rfl, accepts, limit, isOut⟩ := sound.notMember T h
+      exact ⟨⟨rfl, accepts⟩, by simp [call, limit], isOut⟩
   obtain ⟨g1, g2, g3, g4, g6⟩ := meets_of_verdicts facts
   refine ⟨g1, g2, g3, g4, g6, ?_⟩
-  rintro _ ⟨St, limit, fuel, q, R, recorded, S, completes, rfl⟩ again h
+  rintro _ ⟨St, limit, fuel, q, R, S, completes, rfl⟩ again h
   rw [Call.ahead_iff (R := R) rfl]
-  change (again = true ↔ failed St (evaluate St limit fuel q R).reads = true ∨ ¬ q.Accepts R ∨
-    ¬ recorded = true)
-  change (if recorded then (evaluate St limit fuel q R).result else .error true) = .error again at h
-  cases recorded with
-  | true =>
-    rw [(says St limit fuel q R _ (got_fits (S := S))).retry again h]
-    simp
-  | false =>
-    cases h
-    simp
+  exact (says St limit fuel q R _ (got_fits (S := S))).retry again h
 
 /-- The evaluator's calls meet G1, G2, G3, G4, G6, G9 and G14, over every finite
 store, limit, question and revision. -/
 theorem meets : Meets Calls := by
   obtain ⟨g1, g2, g3, g4, g6, g14⟩ := meets_but_decides
   have any : ∀ c, Calls c → AnyCalls c :=
-    fun _ ⟨St, limit, fuel, q, R, recorded, S, completes, _, is⟩ =>
-      ⟨St, limit, fuel, q, R, recorded, S, completes, is⟩
+    fun _ ⟨St, limit, fuel, q, R, S, completes, _, is⟩ =>
+      ⟨St, limit, fuel, q, R, S, completes, is⟩
   refine ⟨fun c h => g1 c (any c h), fun c h => g2 c (any c h), fun c h => g3 c (any c h),
     fun c h => g4 c (any c h), fun c h => g6 c (any c h), ?_, fun c h => g14 c (any c h)⟩
-  rintro _ ⟨St, limit, fuel, q, R, recorded, S, completes, ⟨fin, enough⟩, rfl⟩ T decides chosen
-    accepts limited recorded_
+  rintro _ ⟨St, limit, fuel, q, R, S, completes, ⟨fin, enough⟩, rfl⟩ T decides chosen
+    accepts limited
   cases chosen
-  have was : recorded = true := recorded_
-  change (if recorded then (evaluate St limit fuel q R).result else .error true).AnswersAt R
-  rw [was]
   exact (says St limit fuel q R _ got_fits).decides decides accepts
     (by
       cases h : (evaluate St limit fuel q R).stopped with
@@ -645,9 +629,9 @@ theorem meets : Meets Calls := by
         | fuel => exact (never_stuck St limit fuel q R fin enough h).elim)
 
 /-- A finite store has calls. -/
-theorem has_call (fin : Finite St) (enough : fin.bound q.set ≤ fuel) (recorded : Bool) :
-    ∃ S completes, Calls (call St limit fuel q R recorded S completes) :=
-  ⟨_, (made St (evaluate St limit fuel q R).reads).least_completes, St, limit, fuel, q, R, recorded,
+theorem has_call (fin : Finite St) (enough : fin.bound q.set ≤ fuel) :
+    ∃ S completes, Calls (call St limit fuel q R S completes) :=
+  ⟨_, (made St (evaluate St limit fuel q R).reads).least_completes, St, limit, fuel, q, R,
     _, _, ⟨fin, enough⟩, rfl⟩
 
 /-- Where both give a verdict, it is the reference evaluator's. Its limit is on
@@ -661,8 +645,8 @@ theorem agrees_with_reference (limit' : Nat) {T U : Nat}
   have sound := says St limit fuel q R _ (got_fits (S := S))
   have completes : S.Completes (got St (evaluate St limit fuel q R).reads S) :=
     completes_got_of_answers whole
-  have reference : Evaluator.Calls (Evaluator.call St limit' q R true S
-      (Evaluator.completes_of_reads whole _)) := ⟨_, _, _, _, _, _, _, rfl⟩
+  have reference : Evaluator.Calls (Evaluator.call St limit' q R S
+      (Evaluator.completes_of_reads whole _)) := ⟨_, _, _, _, _, _, rfl⟩
   rcases ours with ours | ours <;> rcases theirs with theirs | theirs
   · obtain ⟨rfl, _⟩ := sound.member T ours
     rw [ours, theirs, (Evaluator.meets.latest _ reference U (.inl theirs)).1 |> Option.some.inj]

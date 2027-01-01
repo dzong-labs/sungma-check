@@ -5,8 +5,8 @@ import SungmaCheck.TimelineCases
 /-!
 # The piece around the evaluator on the edge cases
 
-E9, E15, E20, E21, E27, E28, E46 and E51 of `docs/check-assume-guarantee.md`, with runs,
-and reads that show a retired fact or relation. The limit is 10.
+E9, E15, E20, E21, E46 and E51 of `docs/check-assume-guarantee.md`, and reads that
+show a retired fact or relation. The limit is 10.
 -/
 
 namespace SungmaCheck.LibraryCases
@@ -27,80 +27,13 @@ def moment (R : Nat) (St : Store) : Moment := ⟨.ok R, fun _ => St, .ok names�
 def now (R : Nat := 1) : Moment := moment R (store rules facts)
 
 def asks (n : Subjectset := viewers file) (s : Subject := bob) (floor : Option Nat := none) :
-    Check :=
-  ⟨alice, ⟨n, s, floor⟩⟩
+    Question :=
+  ⟨n, s, floor⟩
 
-def eventOf (c : Check) (m : Moment := now) (id : Nat := 100) (number : Nat := 0) : Event :=
-  event 10 m c id 0 number
+def foundOf (q : Question) (m : Moment := now) : Found := found 10 m q
 
-/-! ## Runs: G10, E27 and E28 -/
-
-def first : Event := eventOf asks
-
-/-- The same check made again. -/
-def second : Event := eventOf asks now 101 1
-
-theorem asks_member :
-    (evaluate (store rules facts) 10 (asks).question 1).result = .member 1 := by
+theorem asks_member : (evaluate (store rules facts) 10 asks 1).result = .member 1 := by
   decide
-
-theorem first_result : first.result = .member 1 ∧ second.result = first.result :=
-  ⟨asks_member, rfl⟩
-
-theorem events_differ : second ≠ first := fun h => absurd (congrArg Event.id h) (by decide)
-
-theorem sends_first : (checks 10 0).Run [.attempt first] :=
-  run_nil.snoc (a := .attempt first) ⟨⟨now, asks, rfl⟩, rfl, by simp [events]⟩
-
-theorem sends_second {t : List (Action Event Returned)} (only : events t = [first]) :
-    (checks 10 0).Enabled t (.attempt second) :=
-  ⟨⟨now, asks, rfl⟩, by rw [only]; rfl, by rw [only]; decide⟩
-
-/-- A verdict recorded and returned. -/
-theorem verdict_run :
-    (checks 10 0).Run [.attempt first, .acked first, .reply ⟨0, asks, .member 1⟩] :=
-  (sends_first.snoc (a := .acked first) ⟨by simp, by simp, by simp⟩).snoc
-    ⟨by simp, first, (event_fixed ..).2.1, (event_fixed ..).2.2,
-      .inl ⟨by simp, first_result.1⟩⟩
-
-/-- E28: Check stops with the event recorded and nothing returned. -/
-theorem e28_recorded_not_returned : (checks 10 0).Run [.attempt first, .acked first] :=
-  Process.Run.stopped (u := [.reply ⟨0, asks, .member 1⟩]) verdict_run
-
-/-- A later event acknowledged while an earlier one is pending. If Check stops
-there, number 0 may be a gap: its event was sent and never acknowledged. -/
-theorem later_recorded_first :
-    (checks 10 0).Run [.attempt first, .attempt second, .acked second] := by
-  refine (sends_first.snoc (a := .attempt second) ?_).snoc ?_
-  · exact sends_second rfl
-  · exact ⟨by simp, by simp, by simp⟩
-
-/-- E27: the event store is down, so the caller gets an error that says to
-retry. -/
-theorem e27_store_down :
-    (checks 10 0).Run [.attempt first, .gaveUp first, .reply ⟨0, asks, .error true⟩] :=
-  (sends_first.snoc (a := .gaveUp first) ⟨by simp, by simp, by simp⟩).snoc
-    ⟨by simp, first, (event_fixed ..).2.1, (event_fixed ..).2.2, .inr ⟨by simp, rfl⟩⟩
-
-/-- E28: a retry makes a second event with its own id and the next number. -/
-def retried : List (Action Event Returned) :=
-  [.attempt first, .gaveUp first, .reply ⟨0, asks, .error true⟩, .attempt second,
-    .acked second, .reply ⟨1, asks, .member 1⟩]
-
-theorem e28_retry : (checks 10 0).Run retried := by
-  refine ((e27_store_down.snoc (a := .attempt second) ?_).snoc (a := .acked second) ?_).snoc ?_
-  · exact sends_second rfl
-  · exact ⟨by simp, by simp, by simp [events_differ]⟩
-  · exact ⟨by simp, second, (event_fixed ..).2.1, (event_fixed ..).2.2,
-      .inl ⟨by simp, first_result.2.trans first_result.1⟩⟩
-
-/-- E28: the event Check gave up on may be stored all the same, for a verdict
-nobody received, and that meets A4. -/
-theorem e28_stored_after_giving_up :
-    Durable retried (fun e => e = first ∨ e = second) := by
-  intro e mem
-  simp [retried] at mem
-  exact .inr mem
 
 /-! ## G11 and E9 -/
 
@@ -108,10 +41,10 @@ theorem e28_stored_after_giving_up :
 record of the name, and only the reasons say which it was. -/
 theorem e9_no_live_relation :
     let recorded := { now with names := .ok (names ["editor"]) }
-    (eventOf (asks (editors file))).result = .notMember 1 ∧
-      (eventOf (asks (editors file))).reasons = [.notDefined] ∧
-      (eventOf (asks (editors file)) recorded).result = .notMember 1 ∧
-      (eventOf (asks (editors file)) recorded).reasons = [] := by
+    (foundOf (asks (editors file))).result = .notMember 1 ∧
+      (foundOf (asks (editors file))).reasons = [.notDefined] ∧
+      (foundOf (asks (editors file)) recorded).result = .notMember 1 ∧
+      (foundOf (asks (editors file)) recorded).reasons = [] := by
   decide
 
 /-! ## Looking the names up -/
@@ -122,8 +55,8 @@ def unreadable : Store := ⟨fun _ => .failed, fun _ => .failed⟩
 /-- A lookup that fails is an error that says to retry, and one that reads as bad
 data an error that says not to. Each is at the `R` read, with that one reason. -/
 theorem lookup_unread :
-    let failed := eventOf asks { now with names := .failed }
-    let bad := eventOf asks { now with names := .bad }
+    let failed := foundOf asks { now with names := .failed }
+    let bad := foundOf asks { now with names := .bad }
     failed.result = .error true ∧ failed.reasons = [.failedRead] ∧ failed.revision = some 1 ∧
       bad.result = .error false ∧ bad.reasons = [.badData] ∧ bad.revision = some 1 := by
   decide
@@ -131,7 +64,7 @@ theorem lookup_unread :
 /-- G11: a name with no record, in the set or in the subject, gets not member while
 every read would fail. -/
 theorem unrecorded_while_reads_fail :
-    let of (c : Check) := eventOf c { now with store := fun _ => unreadable }
+    let of (q : Question) := foundOf q { now with store := fun _ => unreadable }
     (of (asks (editors file))).result = .notMember 1 ∧
       (of (asks (viewers file) (.set ⟨eng, "guest"⟩))).result = .notMember 1 ∧
       (of (asks (viewers file) (.resource ⟨"drive", "d"⟩))).result = .notMember 1 ∧
@@ -142,9 +75,9 @@ theorem unrecorded_while_reads_fail :
 /-- One table: `team`, a namespace's name, asked about as a relation has a record.
 So the question is evaluated, and the verdict has no reason. -/
 theorem recorded_as_something_else :
-    (eventOf (asks ⟨file, "team"⟩)).result = .notMember 1 ∧
-      (eventOf (asks ⟨file, "team"⟩)).reasons = [] ∧
-      (eventOf (asks ⟨file, "team"⟩) { now with store := fun _ => unreadable }).result =
+    (foundOf (asks ⟨file, "team"⟩)).result = .notMember 1 ∧
+      (foundOf (asks ⟨file, "team"⟩)).reasons = [] ∧
+      (foundOf (asks ⟨file, "team"⟩) { now with store := fun _ => unreadable }).result =
         .error true := by
   decide
 
@@ -173,7 +106,7 @@ theorem names_record : names.Records recordedDoc := by
 
 /-- So the hypothesis of the not member from the lookup alone can be met. -/
 theorem unrecorded_is_out : recordedDoc.Out (editors file) bob :=
-  Names.out_of_uncovered (q := (asks (editors file)).question) names_record (by decide)
+  Names.out_of_uncovered (q := asks (editors file)) names_record (by decide)
 
 /-! ## E51 -/
 
@@ -183,9 +116,9 @@ def ghost : Resource := ⟨"file", "ghost"⟩
 gets not member with no reason while every read would fail. A name with none as
 well gets `not_defined`. -/
 theorem e51_no_record_of_a_resource_or_identity :
-    let of (c : Check) := eventOf c { now with store := fun _ => unreadable }
-    let quiet (c : Check) :=
-      (of c).result = .notMember 1 ∧ (of c).reasons = [] ∧ (of c).grounds = []
+    let of (q : Question) := foundOf q { now with store := fun _ => unreadable }
+    let quiet (q : Question) :=
+      (of q).result = .notMember 1 ∧ (of q).reasons = [] ∧ (of q).grounds = []
     quiet (asks (viewers ghost)) ∧ quiet (asks (viewers file) (.identity "stranger")) ∧
       quiet (asks (viewers file) (.set ⟨⟨"team", "ghost"⟩, "member"⟩)) ∧
       quiet (asks (viewers file) (.resource ⟨"folder", "ghost"⟩)) ∧
@@ -195,7 +128,7 @@ theorem e51_no_record_of_a_resource_or_identity :
 /-- E51: `ghost` has a record as an identity and `stranger` as a resource id, so
 each is evaluated as that, and the failed reads make an error. -/
 theorem e51_one_text_has_two_records :
-    let of (c : Check) := eventOf c { now with store := fun _ => unreadable }
+    let of (q : Question) := foundOf q { now with store := fun _ => unreadable }
     (of (asks (viewers file) (.identity "ghost"))).result = .error true ∧
       (of (asks (viewers ⟨"file", "stranger"⟩))).result = .error true := by
   decide
@@ -204,22 +137,22 @@ theorem e51_one_text_has_two_records :
 theorem e51_is_out :
     recordedDoc.Out (viewers ghost) bob ∧
       recordedDoc.Out (viewers file) (.identity "stranger") :=
-  ⟨Names.out_of_uncovered (q := (asks (viewers ghost)).question) names_record (by decide),
-    Names.out_of_uncovered (q := (asks (viewers file) (.identity "stranger")).question)
+  ⟨Names.out_of_uncovered (q := asks (viewers ghost)) names_record (by decide),
+    Names.out_of_uncovered (q := asks (viewers file) (.identity "stranger"))
       names_record (by decide)⟩
 
 /-- E15, G11: an error that says not to retry is not what a name with no live
 relation gets. So it shows that the name has one, as here, or bad data. -/
 theorem e15_error_shows_a_rule :
-    (eventOf (asks (viewers file) alice)
+    (foundOf (asks (viewers file) alice)
       { now with store := fun _ => store rules e15 }).result = .error false ∧
-    (eventOf (asks (viewers file) alice)
+    (foundOf (asks (viewers file) alice)
       { now with store := fun _ => store rules e15 }).reasons = [.contradictory] := by
   decide
 
-/-- A failed read and bad data in one check: the event holds both. -/
+/-- A failed read and bad data in one check: the reasons hold both. -/
 theorem two_reasons :
-    (eventOf (asks (viewers file) alice)
+    (foundOf (asks (viewers file) alice)
       { now with store := fun _ =>
           ⟨fun n => .ok ((rules n).map (·, 0)), fun n =>
             if n = viewers file then .failed
@@ -233,28 +166,28 @@ theorem two_reasons :
 /-- E20: a floor ahead of the latest revision gets an error that says to retry,
 before anything is evaluated. -/
 theorem e20_token_ahead :
-    (eventOf (asks (viewers file) bob (some 5))).result = .error true ∧
-      (eventOf (asks (viewers file) bob (some 5))).reasons = [.tokenAhead] ∧
-      (eventOf (asks (viewers file) bob (some 5))).revision = some 1 := by
+    (foundOf (asks (viewers file) bob (some 5))).result = .error true ∧
+      (foundOf (asks (viewers file) bob (some 5))).reasons = [.tokenAhead] ∧
+      (foundOf (asks (viewers file) bob (some 5))).revision = some 1 := by
   decide
 
 /-- E46: a latest that can't be read gets an error that says to retry, and one
 that reads as bad data an error that says not to. Neither is evaluated. -/
 theorem e46_latest_unread :
-    let c := asks (viewers file) bob (some 10)
-    (eventOf c { now with reply := .failed }).result = .error true ∧
-      (eventOf c { now with reply := .failed }).reasons = [.failedRead] ∧
-      (eventOf c { now with reply := .failed }).revision = none ∧
-      (eventOf c { now with reply := .bad }).result = .error false ∧
-      (eventOf c { now with reply := .bad }).reasons = [.badData] ∧
-      (eventOf c { now with reply := .bad }).revision = none := by
+    let q := asks (viewers file) bob (some 10)
+    (foundOf q { now with reply := .failed }).result = .error true ∧
+      (foundOf q { now with reply := .failed }).reasons = [.failedRead] ∧
+      (foundOf q { now with reply := .failed }).revision = none ∧
+      (foundOf q { now with reply := .bad }).result = .error false ∧
+      (foundOf q { now with reply := .bad }).reasons = [.badData] ∧
+      (foundOf q { now with reply := .bad }).revision = none := by
   decide
 
 /-- E21: with no floor, the verdict is at the latest revision the store reports,
 and so it is with an older floor. -/
 theorem e21_no_token :
-    (eventOf (asks) (now 7)).result = .member 7 ∧
-      (eventOf (asks (viewers file) bob (some 3)) (now 7)).result = .member 7 := by
+    (foundOf (asks) (now 7)).result = .member 7 ∧
+      (foundOf (asks (viewers file) bob (some 3)) (now 7)).result = .member 7 := by
   decide
 
 /-! ## A1 -/
@@ -366,7 +299,7 @@ theorem retired_fact_instance :
     ¬ (snapshot (log stillAsks) 101).facts malloryMember.1 malloryMember.2 := by
   refine retired_fact_is_not_read (acked := fun r t => r = 101 ∧ t = 101)
     (start := 200) (x := ⟨101, [.retire malloryMember]⟩) (t := 101)
-    (m := moment 101 (store declared [(members eng, alice)])) (c := asks)
+    (m := moment 101 (store declared [(members eng, alice)])) (q := asks)
     (R := 101) (fun l h => ?_) rfl
     (by simp [log, stillAsks]) ⟨rfl, rfl⟩ (by decide) (.head _)
     fun v later _ ⟨x, hx, e, m⟩ => ?_
@@ -451,12 +384,12 @@ theorem one_view_is_met :
     simp [facts] at mem
     rcases mem with ⟨rfl, rfl⟩
     decide
-  let c := Evaluator.call (store rules facts) 10 (asks).question 1 true (doc facts)
+  let c := Evaluator.call (store rules facts) 10 asks 1 (doc facts)
     (completes_of_reads completes _)
   refine ⟨calls, ⟨fun c h => m.sound c h.1, fun c h => m.complete c h.1,
     fun c h => m.grounded c h.1, fun c h => m.latest c h.1, fun c h => m.noGuesses c h.1,
     fun c h => m.decides c h.1, fun c h => m.saysWhenToRetry c h.1⟩, fun c h => h.2, c,
-    ⟨.inl ⟨_, _, _, _, _, _, _, rfl⟩, fun _ _ => rfl⟩, ?_⟩
+    ⟨.inl ⟨_, _, _, _, _, _, rfl⟩, fun _ _ => rfl⟩, ?_⟩
   exact asks_member
 
 end SungmaCheck.LibraryCases

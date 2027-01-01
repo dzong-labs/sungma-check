@@ -54,14 +54,13 @@ structure Call where
   unread : revision = none → failedRead ∨ badData
   /-- Check passed a limit before reaching a verdict. -/
   limited : Prop
-  recorded : Prop
   result : Result
-  /-- The grounds the event cites for a member verdict. -/
+  /-- The grounds the decision cites for a member verdict. -/
   grounds : List (Subjectset × Subject)
 
-/-- Nothing failed: no read fails, Check detects no bad data, it passes no
-limit, and the event is recorded. -/
-def Call.clear (c : Call) : Prop := ¬ c.failedRead ∧ ¬ c.badData ∧ ¬ c.limited ∧ c.recorded
+/-- Nothing failed: no read fails, Check detects no bad data, and it passes no
+limit. -/
+def Call.clear (c : Call) : Prop := ¬ c.failedRead ∧ ¬ c.badData ∧ ¬ c.limited
 
 /-- There is an `R` to read at, at or after the floor. -/
 def Call.Accepts (c : Call) : Prop := ∃ R, c.revision = some R ∧ c.question.Accepts R
@@ -80,7 +79,7 @@ theorem Call.Ahead.not_accepts {c : Call} (ahead : c.Ahead) : ¬ c.Accepts :=
 theorem Call.Accepts.not_ahead {c : Call} (accepts : c.Accepts) : ¬ c.Ahead :=
   fun ahead => ahead.not_accepts accepts
 
-/-- What the check read completes `got`, so the event's grounds are grounds in it
+/-- What the check read completes `got`, so the decision's grounds are grounds in it
 too. -/
 def Call.Cites (c : Call) : Prop :=
   c.got.Cites c.question.set c.question.subject c.grounds
@@ -95,7 +94,7 @@ def Sound : Prop :=
 def Complete : Prop :=
   ∀ c, calls c → ∀ R, c.result = .notMember R → c.reads.Out c.question.set c.question.subject
 
-/-- G3. That the caller isn't given the grounds is G11. -/
+/-- G3. -/
 def Grounded : Prop := ∀ c, calls c → ∀ R, c.result = .member R → c.Cites
 
 /-- G4: a verdict is at the chosen `R`, never before the floor. What `R` takes in
@@ -104,27 +103,27 @@ def Latest : Prop :=
   ∀ c, calls c → ∀ R, c.result.AnswersAt R → c.revision = some R ∧ c.question.Accepts R
 
 /-- G6: a verdict is the one the check would give whatever the unknown answers
-are, and there is none after a limit or without a recorded event. -/
+are, and there is none after a limit. -/
 def NoGuesses : Prop :=
   ∀ c, calls c →
     (∀ R, c.result = .member R → ∀ S : Snapshot, S.Completes c.got →
       S.In c.question.set c.question.subject) ∧
     (∀ R, c.result = .notMember R → ∀ S : Snapshot, S.Completes c.got →
       S.Out c.question.set c.question.subject) ∧
-    ∀ R, c.result.AnswersAt R → ¬ c.limited ∧ c.recorded
+    ∀ R, c.result.AnswersAt R → ¬ c.limited
 
 /-- G9. -/
 def Decides : Prop :=
   ∀ c, calls c → ∀ R, c.got.Decides c.question.set c.question.subject →
-    c.revision = some R → c.question.Accepts R → ¬ c.limited → c.recorded → c.result.AnswersAt R
+    c.revision = some R → c.question.Accepts R → ¬ c.limited → c.result.AnswersAt R
 
 /-- G14. -/
 def SaysWhenToRetry : Prop :=
   ∀ c, calls c → ∀ retry, c.result = .error retry →
-    (retry = true ↔ c.failedRead ∨ c.Ahead ∨ ¬ c.recorded)
+    (retry = true ↔ c.failedRead ∨ c.Ahead)
 
 /-- The guarantees stated on calls. G5, G8 and what gets an error follow from
-them. G10 and G11 are in `Library.lean`. -/
+them. The service's G10 is in `Service.lean`. -/
 structure Meets : Prop where
   sound : Sound calls
   complete : Complete calls
@@ -238,43 +237,33 @@ theorem contradictory_completion_gets_error (g6 : NoGuesses calls) {c : Call} (h
 /-- From G6: a limit passed before a verdict gets an error. -/
 theorem limit_gets_error (g6 : NoGuesses calls) {c : Call} (hc : calls c)
     (limited : c.limited) : ∃ retry, c.result = .error retry :=
-  Result.error_of_unanswered fun R a => ((g6 c hc).2.2 R a).1 limited
-
-/-- From G6 and G14: an event that can't be recorded gets an error that says to
-retry. -/
-theorem unrecorded_says_retry (g6 : NoGuesses calls) (g14 : SaysWhenToRetry calls) {c : Call}
-    (hc : calls c) (unrecorded : ¬ c.recorded) : c.result = .error true := by
-  obtain ⟨retry, h⟩ := Result.error_of_unanswered fun R a =>
-    unrecorded ((g6 c hc).2.2 R a).2
-  rw [h, (g14 c hc retry h).2 (.inr (.inr unrecorded))]
+  Result.error_of_unanswered fun R a => (g6 c hc).2.2 R a limited
 
 /-- From G4 and G14: with the floor ahead of the latest, the error says to
 retry. -/
 theorem token_ahead_says_retry (g4 : Latest calls) (g14 : SaysWhenToRetry calls) {c : Call}
     (hc : calls c) (ahead : c.Ahead) : c.result = .error true := by
   obtain ⟨retry, h⟩ := token_ahead_gets_error g4 hc ahead.not_accepts
-  rw [h, (g14 c hc retry h).2 (.inr (.inl ahead))]
+  rw [h, (g14 c hc retry h).2 (.inr ahead)]
 
-/-- From G14: with no failed read, no floor ahead of the latest and the event
-recorded, an error says not to retry, one for a latest that read as bad data
-included. -/
+/-- From G14: with no failed read, no floor ahead of the latest, an error
+says not to retry, one for a latest that read as bad data included. -/
 theorem lasting_error_says_no_retry (g14 : SaysWhenToRetry calls) {c : Call} (hc : calls c)
-    (reads : ¬ c.failedRead) (ahead : ¬ c.Ahead) (recorded : c.recorded)
+    (reads : ¬ c.failedRead) (ahead : ¬ c.Ahead)
     {retry : Bool} (h : c.result = .error retry) : retry = false := by
   refine Bool.eq_false_iff.2 fun yes => ?_
-  rcases (g14 c hc retry h).1 yes with failed | late | unrecorded
+  rcases (g14 c hc retry h).1 yes with failed | late
   · exact reads failed
   · exact ahead late
-  · exact unrecorded recorded
 
 /-- From G2 and G9: a subject the reads decide is in gets member, whatever
 failed besides. -/
 theorem decided_in_answers_member (g2 : Complete calls) (g9 : Decides calls) {c : Call}
     (hc : calls c) {R : Nat} (at_ : c.revision = some R)
-    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited)
     (h : c.got.DecidedIn c.question.set c.question.subject) :
     c.result = .member R := by
-  rcases g9 c hc R (.inl h) at_ accepts limit recorded with a | a
+  rcases g9 c hc R (.inl h) at_ accepts limit with a | a
   · exact a
   · exact absurd (c.reads.in_upper (Reads.decidedIn_in c.completes h)) (g2 c hc _ a)
 
@@ -282,10 +271,10 @@ theorem decided_in_answers_member (g2 : Complete calls) (g9 : Decides calls) {c 
 whatever failed besides. -/
 theorem decided_out_answers_not_member (g1 : Sound calls) (g9 : Decides calls) {c : Call}
     (hc : calls c) {R : Nat} (at_ : c.revision = some R)
-    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited)
     (h : c.got.DecidedOut c.question.set c.question.subject) :
     c.result = .notMember R := by
-  rcases g9 c hc R (.inr h) at_ accepts limit recorded with a | a
+  rcases g9 c hc R (.inr h) at_ accepts limit with a | a
   · exact absurd (c.reads.in_upper (g1 c hc _ a)) (Reads.decidedOut_out c.completes h)
   · exact a
 
@@ -296,8 +285,8 @@ theorem answers_member (g2 : Complete calls) (g9 : Decides calls) {c : Call}
     (accepts : c.question.Accepts R)
     (h : c.reads.In c.question.set c.question.subject) :
     c.result = .member R := by
-  obtain ⟨reads, data, limit, recorded⟩ := clear
-  refine decided_in_answers_member g2 g9 hc at_ accepts limit recorded ?_
+  obtain ⟨reads, data, limit⟩ := clear
+  refine decided_in_answers_member g2 g9 hc at_ accepts limit ?_
   rw [c.unknown reads data]
   exact (c.reads.decidedIn_of _ _).2 h
 
@@ -308,8 +297,8 @@ theorem answers_not_member (g1 : Sound calls) (g9 : Decides calls) {c : Call}
     (accepts : c.question.Accepts R)
     (h : c.reads.Out c.question.set c.question.subject) :
     c.result = .notMember R := by
-  obtain ⟨reads, data, limit, recorded⟩ := clear
-  refine decided_out_answers_not_member g1 g9 hc at_ accepts limit recorded ?_
+  obtain ⟨reads, data, limit⟩ := clear
+  refine decided_out_answers_not_member g1 g9 hc at_ accepts limit ?_
   rw [c.unknown reads data]
   exact (c.reads.decidedOut_of _ _).2 h
 
@@ -320,7 +309,7 @@ theorem member_or_retry {c : Call}
     (isIn : ∀ S : Snapshot, S.Completes c.got → S.In c.question.set c.question.subject)
     (undecided : ¬ c.got.Decides c.question.set c.question.subject) (failed : c.failedRead)
     {R : Nat} (at_ : c.revision = some R)
-    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded) :
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited) :
     Meets (· = c) ↔ c.result = .member R ∧ c.Cites ∨ c.result = .error true := by
   constructor
   · intro meets
@@ -346,7 +335,7 @@ theorem member_or_retry {c : Call}
     · intro T a
       rcases h with h | h <;> rcases a with a | a <;> cases h.symm.trans a
       exact ⟨at_, accepts⟩
-    · refine ⟨fun _ _ => isIn, fun T no => ?_, fun _ _ => ⟨limit, recorded⟩⟩
+    · refine ⟨fun _ _ => isIn, fun T no => ?_, fun _ _ => limit⟩
       rcases h with h | h <;> cases h.symm.trans no
     · exact fun _ decides => absurd decides undecided
     · intro retry e
@@ -357,10 +346,10 @@ open Classical in
 /-- The result that meets the guarantees in the circumstances of `c`, whose own
 result is ignored. -/
 noncomputable def answer (c : Call) : Result :=
-  if c.got.Decides c.question.set c.question.subject ∧ c.Accepts ∧ ¬ c.limited ∧ c.recorded then
+  if c.got.Decides c.question.set c.question.subject ∧ c.Accepts ∧ ¬ c.limited then
     if c.got.DecidedIn c.question.set c.question.subject then .member (c.revision.getD 0)
     else .notMember (c.revision.getD 0)
-  else .error (decide (c.failedRead ∨ c.Ahead ∨ ¬ c.recorded))
+  else .error (decide (c.failedRead ∨ c.Ahead))
 
 open Classical in
 /-- The grounds that go with `answer c`, among the facts the reads returned. -/
@@ -382,40 +371,40 @@ theorem can_be_met : ∃ calls, Meets calls ∧
   refine ⟨fun c => c.result = answer c ∧ c.grounds = cited c, ?_,
     fun c => ⟨answer c, cited c, rfl, rfl⟩⟩
   have verdict : ∀ c : Call, c.result = answer c → ∀ R, c.result.AnswersAt R →
-      (c.revision = some R ∧ c.question.Accepts R) ∧ ¬ c.limited ∧ c.recorded ∧
+      (c.revision = some R ∧ c.question.Accepts R) ∧ ¬ c.limited ∧
         (c.result = .member R → c.got.DecidedIn c.question.set c.question.subject) ∧
         (c.result = .notMember R → c.got.DecidedOut c.question.set c.question.subject) := by
     intro c h R a
     unfold answer at h
     split at h
     next ok =>
-      obtain ⟨decides, ⟨T, at_, accepts⟩, limit, recorded⟩ := ok
+      obtain ⟨decides, ⟨T, at_, accepts⟩, limit⟩ := ok
       rw [at_] at h
       simp only [Option.getD_some] at h
       split at h
       next isIn =>
         rw [h] at a ⊢
         rcases a with a | a <;> cases a
-        exact ⟨⟨at_, accepts⟩, limit, recorded, fun _ => isIn, nofun⟩
+        exact ⟨⟨at_, accepts⟩, limit, fun _ => isIn, nofun⟩
       next notIn =>
         rw [h] at a ⊢
         rcases a with a | a <;> cases a
-        exact ⟨⟨at_, accepts⟩, limit, recorded, nofun, fun _ => decides.resolve_left notIn⟩
+        exact ⟨⟨at_, accepts⟩, limit, nofun, fun _ => decides.resolve_left notIn⟩
     next => rcases a with a | a <;> cases h.symm.trans a
   have noGuesses : NoGuesses fun c => c.result = answer c ∧ c.grounds = cited c := fun c h =>
-    ⟨fun R a S hS => Reads.decidedIn_in hS ((verdict c h.1 R (.inl a)).2.2.2.1 a),
-      fun R a S hS => Reads.decidedOut_out hS ((verdict c h.1 R (.inr a)).2.2.2.2 a),
-      fun R a => ⟨(verdict c h.1 R a).2.1, (verdict c h.1 R a).2.2.1⟩⟩
+    ⟨fun R a S hS => Reads.decidedIn_in hS ((verdict c h.1 R (.inl a)).2.2.1 a),
+      fun R a S hS => Reads.decidedOut_out hS ((verdict c h.1 R (.inr a)).2.2.2 a),
+      fun R a => (verdict c h.1 R a).2.1⟩
   refine ⟨fun c h R a => (noGuesses c h).1 R a _ c.completes,
     fun c h R a => (noGuesses c h).2.1 R a _ c.completes,
     fun c h R a => ?_, fun c h R a => (verdict c h.1 R a).1, noGuesses,
-    fun c ⟨h, _⟩ R decides at_ accepts limit recorded => ?_, fun c ⟨h, _⟩ retry e => ?_⟩
-  · have isIn := (verdict c h.1 R (.inl a)).2.2.2.1 a
+    fun c ⟨h, _⟩ R decides at_ accepts limit => ?_, fun c ⟨h, _⟩ retry e => ?_⟩
+  · have isIn := (verdict c h.1 R (.inl a)).2.2.1 a
     unfold Call.Cites
     rw [h.2]
     exact cited_spec c isIn
   · change c.result = answer c at h
-    rw [h, answer, ite_eq_left ⟨decides, ⟨R, at_, accepts⟩, limit, recorded⟩, at_]
+    rw [h, answer, ite_eq_left ⟨decides, ⟨R, at_, accepts⟩, limit⟩, at_]
     simp only [Option.getD_some]
     split
     · exact .inl rfl

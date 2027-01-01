@@ -1,5 +1,7 @@
 use std::{error::Error, fmt};
 
+use crate::Reason;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Revision(pub u64);
 
@@ -14,6 +16,13 @@ impl ReadError {
         match self {
             Self::Failed(_) => true,
             Self::BadData(_) => false,
+        }
+    }
+
+    pub(crate) fn reason(&self) -> Reason {
+        match self {
+            Self::Failed(_) => Reason::FailedRead,
+            Self::BadData(_) => Reason::BadData,
         }
     }
 }

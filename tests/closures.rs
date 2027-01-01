@@ -1,14 +1,10 @@
 mod common;
 
 use std::{
-    future::{self, Future},
-    pin::{Pin, pin},
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
-    task::{Context, Poll, Waker},
-    thread,
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex, PoisonError},
+    task::{Context, Poll},
 };
 
 use common::{
@@ -17,14 +13,12 @@ use common::{
 };
 use proptest::prelude::*;
 use sungma_check::{
-    Answers, Asked, CheckResult, Closures, DepthLimit, Event, EventId, EventStore, Fact,
-    HeadReader, Identity, IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject,
-    NamedSubjectset, ProcessId, Question, ReadError, ReaderFactory, Reason, Recording, Resource,
-    ResourceId, ResourceName, Revision, Subject, Subjectset, Verdict,
-    testkit::{Expr, History, Keeping, MemoryEventStore, MemoryNames, MemoryReader, spin_on},
+    Answers, Asked, CheckError, Closures, Decision, DepthLimit, Fact, HeadReader, Identity,
+    IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject, NamedSubjectset, Question,
+    ReadError, ReaderFactory, Reason, Resource, ResourceId, ResourceName, Revision, Subject,
+    Subjectset, Verdict,
+    testkit::{Expr, History, MemoryNames, MemoryReader, spin_on},
 };
-
-const PROCESS: ProcessId = ProcessId(7);
 
 struct Yield(u32);
 
@@ -100,8 +94,8 @@ impl ReaderFactory for Views {
     }
 }
 
-type Ids = Box<dyn Fn() -> EventId + Send + Sync>;
-type Started<E> = Closures<Head, Names, Views, E, Ids>;
+type Started = Closures<Head, Names, Views>;
+type Checked = Result<Decision, CheckError>;
 
 const RECORDED: [(&str, u32); 8] = [
     ("viewer", VIEWER.0),
@@ -132,35 +126,26 @@ fn table() -> MemoryNames {
     })
 }
 
-fn start_at<E: EventStore + Sync>(
-    reply: Result<Revision, ReadError>,
-    views: Views,
-    events: E,
-    limit: u32,
-) -> Started<E> {
-    start_with(table(), reply, views, events, limit)
+fn start_at(reply: Result<Revision, ReadError>, views: Views, limit: u32) -> Started {
+    start_with(table(), reply, views, limit)
 }
 
-fn start_with<E: EventStore + Sync>(
+fn start_with(
     table: MemoryNames,
     reply: Result<Revision, ReadError>,
     views: Views,
-    events: E,
     limit: u32,
-) -> Started<E> {
+) -> Started {
     let log = views.log.clone();
     let head = Head {
         reply,
         log: log.clone(),
     };
-    let names = Names { table, log };
-    let issued = AtomicU64::new(100);
-    let ids: Ids = Box::new(move || EventId(u128::from(issued.fetch_add(1, Ordering::Relaxed))));
-    Closures::new(PROCESS, head, names, views, events, ids, DepthLimit(limit))
+    Closures::new(head, Names { table, log }, views, DepthLimit(limit))
 }
 
-fn start<E: EventStore + Sync>(head: u64, views: Views, events: E) -> Started<E> {
-    start_at(Ok(Revision(head)), views, events, 100)
+fn start(head: u64, views: Views) -> Started {
+    start_at(Ok(Revision(head)), views, 100)
 }
 
 fn name(subject: &str) -> Identity {
@@ -242,94 +227,79 @@ fn views(history: History) -> Views {
     }
 }
 
-fn ask<E: EventStore + Sync>(
-    closures: &Started<E>,
-    subjectset: &Subjectset,
-    subject: &str,
-) -> CheckResult {
-    spin_on(closures.probe(name("service"), question(subjectset, subject)))
+fn ask(closures: &Started, subjectset: &Subjectset, subject: &str) -> Checked {
+    spin_on(closures.probe(&question(subjectset, subject)))
 }
 
-fn only(events: &MemoryEventStore) -> Option<Event> {
-    match events.events().as_slice() {
-        [event] => Some(event.clone()),
-        _ => None,
-    }
+fn member(revision: u64, grounds: Vec<Fact>) -> Checked {
+    Ok(Decision {
+        revision: Revision(revision),
+        verdict: Verdict::Member(grounds),
+        reason: None,
+    })
 }
 
-fn told(event: Option<Event>) -> Option<(CheckResult, Option<Revision>, Vec<Reason>)> {
-    event.map(|event| (event.result, event.revision, event.reasons))
+fn not_member(revision: u64, reason: Option<Reason>) -> Checked {
+    Ok(Decision {
+        revision: Revision(revision),
+        verdict: Verdict::NotMember,
+        reason,
+    })
 }
 
-const RETRY: CheckResult = CheckResult::Error { retry: true };
-const NO_RETRY: CheckResult = CheckResult::Error { retry: false };
+fn error(revision: Option<u64>, reason: Reason) -> Checked {
+    Err(CheckError {
+        revision: revision.map(Revision),
+        reasons: vec![reason],
+    })
+}
+
+fn alice_views() -> Vec<Fact> {
+    vec![Fact {
+        set: file(VIEWER),
+        subject: identity("alice"),
+    }]
+}
 
 #[test]
-fn a_member_is_recorded_with_its_grounds() -> TestResult {
-    let events = MemoryEventStore::default();
-    let history = write(rules()?, 3, &file(VIEWER), "alice");
-    let factory = views(history);
-    let closures = start(10, factory.clone(), events.clone());
+fn a_member_comes_with_its_grounds() -> TestResult {
+    let factory = views(write(rules()?, 3, &file(VIEWER), "alice"));
+    let closures = start(10, factory.clone());
     let asked = Question {
         floor: Some(Revision(10)),
         ..question(&file(VIEWER), "alice")
     };
-    let reply = spin_on(closures.probe(name("service"), asked.clone()));
-    assert_eq!(reply, CheckResult::Member(Revision(10)));
-    let expected = Event {
-        id: EventId(100),
-        process: PROCESS,
-        number: 0,
-        caller: name("service"),
-        question: asked,
-        result: reply,
-        revision: Some(Revision(10)),
-        grounds: vec![Fact {
-            set: file(VIEWER),
-            subject: identity("alice"),
-        }],
-        reasons: Vec::new(),
-    };
-    assert_eq!(events.events(), [expected]);
+    assert_eq!(spin_on(closures.probe(&asked)), member(10, alice_views()));
     assert_eq!(created(&factory), [Revision(10)]);
     Ok(())
 }
 
 #[test]
-fn not_member_has_no_grounds_and_no_reasons() -> TestResult {
-    let events = MemoryEventStore::default();
-    let closures = start(10, views(rules()?), events.clone());
-    let reply = ask(&closures, &file(VIEWER), "bob");
-    assert_eq!(reply, CheckResult::NotMember(Revision(10)));
-    let event = only(&events);
-    assert!(event.as_ref().is_some_and(|event| event.grounds.is_empty()));
-    assert_eq!(told(event), Some((reply, Some(Revision(10)), vec![])));
+fn not_member_has_no_reason() -> TestResult {
+    let closures = start(10, views(rules()?));
+    assert_eq!(ask(&closures, &file(VIEWER), "bob"), not_member(10, None));
     Ok(())
 }
 
+fn unusable_heads() -> [(Result<Revision, ReadError>, Checked); 3] {
+    [
+        (Ok(Revision(10)), error(Some(10), Reason::TokenAhead)),
+        (Err(down()), error(None, Reason::FailedRead)),
+        (Err(garbled()), error(None, Reason::BadData)),
+    ]
+}
+
 #[test]
-fn with_no_revision_nothing_is_evaluated_and_the_event_says_why() {
-    let cases = [
-        (
-            Ok(Revision(10)),
-            RETRY,
-            Some(Revision(10)),
-            Reason::TokenAhead,
-        ),
-        (Err(down()), RETRY, None, Reason::FailedRead),
-        (Err(garbled()), NO_RETRY, None, Reason::BadData),
-    ];
-    for (head, reply, revision, reason) in cases {
-        let events = MemoryEventStore::default();
+fn with_no_revision_nothing_is_evaluated_and_the_error_says_why() {
+    for (head, expected) in unusable_heads() {
         let factory = Views::default();
         let names = table();
-        let closures = start_with(names.clone(), head, factory.clone(), events.clone(), 100);
+        let closures = start_with(names.clone(), head, factory.clone(), 100);
         let asked = Question {
             floor: Some(Revision(11)),
             ..question(&file(VIEWER), "alice")
         };
-        assert_eq!(spin_on(closures.probe(name("service"), asked)), reply);
-        assert_eq!(told(only(&events)), Some((reply, revision, vec![reason])));
+        assert_eq!(spin_on(closures.probe(&asked)), expected);
         assert!(created(&factory).is_empty());
         assert!(names.calls().is_empty());
     }
@@ -337,26 +307,18 @@ fn with_no_revision_nothing_is_evaluated_and_the_event_says_why() {
 
 #[test]
 fn e50_two_checks_at_a_given_head_do_not_ask_the_store() -> TestResult {
-    let events = MemoryEventStore::default();
     let history = write(rules()?, 3, &file(VIEWER), "alice");
     let factory = views(write(history, 8, &file(BANNED), "alice"));
-    let closures = start(10, factory.clone(), events.clone());
+    let closures = start(10, factory.clone());
     let asked = Question {
         floor: Some(Revision(5)),
         ..question(&file(VIEWER), "alice")
     };
-    let reply = spin_on(closures.probe_at(Ok(Revision(5)), name("service"), asked.clone()));
-    assert_eq!(reply, CheckResult::Member(Revision(5)));
-    let event = only(&events);
-    assert!(
-        event
-            .as_ref()
-            .is_some_and(|event| event.caller == name("service") && event.question == asked)
-    );
-    assert_eq!(told(event), Some((reply, Some(Revision(5)), vec![])));
+    let first = spin_on(closures.probe_at(Ok(Revision(5)), &asked));
+    assert_eq!(first, member(5, alice_views()));
     let banned = question(&file(BANNED), "alice");
-    let second = spin_on(closures.probe_at(Ok(Revision(5)), name("service"), banned));
-    assert_eq!(second, CheckResult::NotMember(Revision(5)));
+    let second = spin_on(closures.probe_at(Ok(Revision(5)), &banned));
+    assert_eq!(second, not_member(5, None));
     let twice = ["lookup", "readers", "lookup", "readers"];
     assert_eq!(logged(&factory), twice);
     Ok(())
@@ -364,215 +326,117 @@ fn e50_two_checks_at_a_given_head_do_not_ask_the_store() -> TestResult {
 
 #[test]
 fn e50_nothing_is_evaluated_at_a_given_head_that_cannot_be_used() {
-    let cases = [
-        (
-            Ok(Revision(10)),
-            RETRY,
-            Some(Revision(10)),
-            Reason::TokenAhead,
-        ),
-        (Err(down()), RETRY, None, Reason::FailedRead),
-        (Err(garbled()), NO_RETRY, None, Reason::BadData),
-    ];
-    for (head, reply, revision, reason) in cases {
-        let events = MemoryEventStore::default();
+    for (head, expected) in unusable_heads() {
         let factory = Views::default();
-        let closures = start(20, factory.clone(), events.clone());
+        let closures = start(20, factory.clone());
         let asked = Question {
             floor: Some(Revision(11)),
             ..question(&file(VIEWER), "alice")
         };
-        let given = spin_on(closures.probe_at(head, name("service"), asked));
-        assert_eq!(given, reply);
-        assert_eq!(told(only(&events)), Some((reply, revision, vec![reason])));
+        assert_eq!(spin_on(closures.probe_at(head, &asked)), expected);
         assert!(logged(&factory).is_empty());
     }
 }
 
 #[test]
-fn e27_the_event_store_is_down() -> TestResult {
-    let events = MemoryEventStore::default().keeping(Keeping::Down);
-    let history = write(rules()?, 3, &file(VIEWER), "alice");
-    let closures = start(10, views(history), events.clone());
-    for subject in ["alice", "bob"] {
-        assert_eq!(ask(&closures, &file(VIEWER), subject), RETRY);
-    }
-    assert!(events.events().is_empty());
-    Ok(())
-}
-
-#[test]
-fn e27_an_error_that_cannot_be_recorded_says_to_retry() -> TestResult {
-    let history = contradictory(rules()?);
-    let closures = start(
-        10,
-        views(history),
-        MemoryEventStore::default().keeping(Keeping::Down),
-    );
-    assert_eq!(ask(&closures, &file(VIEWER), "alice"), RETRY);
-    let unread = start_at(
-        Err(garbled()),
-        Views::default(),
-        MemoryEventStore::default().keeping(Keeping::Down),
-        100,
-    );
-    assert_eq!(ask(&unread, &file(VIEWER), "alice"), RETRY);
-    Ok(())
-}
-
-struct Stalls(MemoryEventStore);
-
-impl EventStore for Stalls {
-    async fn record(&self, event: Event) -> Recording {
-        self.0.record(event).await;
-        future::pending().await
-    }
-}
-
-#[test]
-fn e28_recorded_not_returned() -> TestResult {
-    let history = write(rules()?, 3, &file(VIEWER), "alice");
-    let events = MemoryEventStore::default().keeping(Keeping::Unacknowledged);
-    let closures = start(10, views(history.clone()), events.clone());
-    for _ in 0..2 {
-        assert_eq!(ask(&closures, &file(VIEWER), "alice"), RETRY);
-    }
-    let kept: Vec<_> = events
-        .events()
-        .into_iter()
-        .map(|event| (event.id, event.number, event.result))
-        .collect();
-    let member = CheckResult::Member(Revision(10));
-    assert_eq!(kept, [(EventId(100), 0, member), (EventId(101), 1, member)]);
-
-    let stopped = MemoryEventStore::default();
-    let closures = start(10, views(history), Stalls(stopped.clone()));
-    {
-        let request = closures.probe(name("service"), question(&file(VIEWER), "alice"));
-        let mut request = pin!(request);
-        let mut context = Context::from_waker(Waker::noop());
-        for _ in 0..8 {
-            assert!(request.as_mut().poll(&mut context).is_pending());
-        }
-    }
-    assert_eq!(only(&stopped).map(|event| event.result), Some(member));
-    Ok(())
-}
-
-#[test]
 fn an_error_holds_what_the_evaluation_met() -> TestResult {
-    let events = MemoryEventStore::default();
     let mut factory = views(write(rules()?, 3, &file(VIEWER), "alice"));
     factory.fact_errors.push((file(BANNED), down()));
-    let closures = start(10, factory, events.clone());
-    assert_eq!(ask(&closures, &file(VIEWER), "alice"), RETRY);
+    let closures = start(10, factory);
     assert_eq!(
-        told(only(&events)),
-        Some((RETRY, Some(Revision(10)), vec![Reason::FailedRead]))
+        ask(&closures, &file(VIEWER), "alice"),
+        error(Some(10), Reason::FailedRead)
     );
+    Ok(())
+}
+
+#[test]
+fn an_error_holds_every_reason() -> TestResult {
+    let mut factory = views(rules()?);
+    factory.fact_errors.push((file(VIEWER), down()));
+    factory.fact_errors.push((file(BANNED), garbled()));
+    let met = ask(&start(10, factory), &file(VIEWER), "alice");
+    let expected = CheckError {
+        revision: Some(Revision(10)),
+        reasons: vec![Reason::FailedRead, Reason::BadData],
+    };
+    assert_eq!(met, Err(expected));
     Ok(())
 }
 
 #[test]
 fn a_contradictory_subject_says_not_to_retry() -> TestResult {
-    let events = MemoryEventStore::default();
-    let closures = start(10, views(contradictory(rules()?)), events.clone());
-    assert_eq!(ask(&closures, &file(VIEWER), "alice"), NO_RETRY);
-    assert_eq!(
-        told(only(&events)),
-        Some((NO_RETRY, Some(Revision(10)), vec![Reason::Contradictory]))
-    );
+    let closures = start(10, views(contradictory(rules()?)));
+    let found = ask(&closures, &file(VIEWER), "alice");
+    assert_eq!(found, error(Some(10), Reason::Contradictory));
+    assert!(found.is_err_and(|error| !error.retry()));
     Ok(())
 }
 
 #[test]
 fn a_passed_limit_is_a_reason() -> TestResult {
-    let events = MemoryEventStore::default();
     let history = rules()?.write(Revision(3), &file(VIEWER), &Subject::Subjectset(team()));
-    let closures = start_at(Ok(Revision(10)), views(history), events.clone(), 0);
-    assert_eq!(ask(&closures, &file(VIEWER), "alice"), NO_RETRY);
+    let closures = start_at(Ok(Revision(10)), views(history), 0);
     assert_eq!(
-        told(only(&events)),
-        Some((NO_RETRY, Some(Revision(10)), vec![Reason::Limit]))
+        ask(&closures, &file(VIEWER), "alice"),
+        error(Some(10), Reason::Limit)
     );
     Ok(())
 }
 
-struct Slow {
-    store: MemoryEventStore,
-    records: AtomicU64,
-}
-
-impl EventStore for Slow {
-    async fn record(&self, event: Event) -> Recording {
-        let waits = self.records.fetch_add(1, Ordering::Relaxed);
-        Yield(u32::try_from(waits * 7 % 5).unwrap_or(0)).await;
-        self.store.record(event).await
+#[test]
+fn only_a_failed_read_or_a_floor_ahead_says_to_retry() {
+    let cases = [
+        (vec![Reason::FailedRead], true),
+        (vec![Reason::TokenAhead], true),
+        (vec![Reason::BadData], false),
+        (vec![Reason::Limit], false),
+        (vec![Reason::Contradictory], false),
+        (vec![Reason::NotDefined], false),
+        (vec![Reason::FailedRead, Reason::BadData], true),
+        (vec![Reason::BadData, Reason::Limit], false),
+    ];
+    for (reasons, retry) in cases {
+        let error = CheckError {
+            revision: None,
+            reasons,
+        };
+        assert_eq!(error.retry(), retry, "{error}");
     }
 }
 
 #[test]
-fn numbers_have_no_gaps_when_requests_interleave() -> TestResult {
-    let events = MemoryEventStore::default();
-    let slow = Slow {
-        store: events.clone(),
-        records: AtomicU64::new(0),
+fn an_error_says_what_went_wrong() {
+    let cases = [
+        (Reason::FailedRead, "a read failed"),
+        (Reason::BadData, "a read gave bad data"),
+        (
+            Reason::TokenAhead,
+            "the floor is ahead of the head revision",
+        ),
+        (Reason::Limit, "the depth limit was passed"),
+        (Reason::Contradictory, "the membership is contradictory"),
+        (Reason::NotDefined, "a name has no record"),
+    ];
+    for (reason, text) in cases {
+        assert_eq!(reason.to_string(), text);
+    }
+    let error = CheckError {
+        revision: None,
+        reasons: vec![Reason::FailedRead, Reason::BadData],
     };
-    let subjects: Vec<String> = (0..20).map(|n| format!("subject{n}")).collect();
-    let recorded = (0..).zip(&subjects).fold(table(), |table, (id, subject)| {
-        table.record_identity(subject, IdentityId(id))
-    });
-    let closures = start_with(recorded, Ok(Revision(10)), views(rules()?), slow, 100);
-    let mut requests: Vec<_> = subjects
-        .iter()
-        .map(|subject| {
-            let asked = question(&file(VIEWER), subject);
-            Some(Box::pin(closures.probe(name("service"), asked)))
-        })
-        .collect();
-    let mut context = Context::from_waker(Waker::noop());
-    while requests.iter().any(Option::is_some) {
-        for slot in &mut requests {
-            if let Some(request) = slot
-                && request.as_mut().poll(&mut context).is_ready()
-            {
-                *slot = None;
-            }
-        }
-    }
-    let kept = events.events();
-    let mut numbers: Vec<_> = kept.iter().map(|event| event.number).collect();
-    assert!(!numbers.is_sorted());
-    numbers.sort_unstable();
-    assert_eq!(numbers, (0..20).collect::<Vec<_>>());
-    Ok(())
-}
-
-#[test]
-fn numbers_have_no_gaps_across_threads() -> TestResult {
-    let events = MemoryEventStore::default();
-    let closures = start(10, views(rules()?), events.clone());
-    thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                for _ in 0..25 {
-                    ask(&closures, &file(VIEWER), "alice");
-                }
-            });
-        }
-    });
-    let mut numbers: Vec<_> = events.events().iter().map(|event| event.number).collect();
-    numbers.sort_unstable();
-    assert_eq!(numbers, (0..200).collect::<Vec<_>>());
-    Ok(())
+    assert_eq!(
+        error.to_string(),
+        "no verdict: a read failed, a read gave bad data"
+    );
 }
 
 #[test]
 fn a_request_can_move_between_threads() -> TestResult {
     fn moves<T: Send>(_: &T) {}
-    let closures = start(10, views(rules()?), MemoryEventStore::default());
+    let closures = start(10, views(rules()?));
     let asked = question(&file(VIEWER), "alice");
-    moves(&closures.probe(name("service"), asked));
+    moves(&closures.probe(&asked));
     Ok(())
 }
 
@@ -634,14 +498,11 @@ fn names_reach_the_evaluator_as_their_ids() -> TestResult {
         ),
     ];
     for (set, subject, asked_set, asked_subject) in cases {
-        let events = MemoryEventStore::default();
         let history = history.clone().write(Revision(3), &set, &subject);
-        let closures = start(10, views(history), events.clone());
+        let closures = start(10, views(history));
         let asked = asking(asked_set, asked_subject);
-        let reply = spin_on(closures.probe(name("service"), asked));
-        assert_eq!(reply, CheckResult::Member(Revision(10)));
-        let grounds = only(&events).map(|event| event.grounds);
-        assert_eq!(grounds, Some(vec![Fact { set, subject }]));
+        let found = spin_on(closures.probe(&asked));
+        assert_eq!(found, member(10, vec![Fact { set, subject }]));
     }
     Ok(())
 }
@@ -694,14 +555,8 @@ fn one_lookup_holds_each_name_resource_id_and_identity_once() -> TestResult {
     ];
     for (asked, held, resources, identities) in cases {
         let names = table();
-        let closures = start_with(
-            names.clone(),
-            Ok(Revision(10)),
-            views(rules()?),
-            MemoryEventStore::default(),
-            100,
-        );
-        spin_on(closures.probe(name("service"), asked));
+        let closures = start_with(names.clone(), Ok(Revision(10)), views(rules()?), 100);
+        assert!(spin_on(closures.probe(&asked)).is_ok());
         assert_eq!(sorted_calls(&names), [call(&held, &resources, &identities)]);
     }
     Ok(())
@@ -710,45 +565,27 @@ fn one_lookup_holds_each_name_resource_id_and_identity_once() -> TestResult {
 #[test]
 fn names_are_looked_up_after_the_head_is_read() -> TestResult {
     let factory = views(rules()?);
-    let closures = start(10, factory.clone(), MemoryEventStore::default());
-    ask(&closures, &file(VIEWER), "alice");
+    let closures = start(10, factory.clone());
+    assert!(ask(&closures, &file(VIEWER), "alice").is_ok());
     assert_eq!(logged(&factory), ["head", "lookup", "readers"]);
     Ok(())
 }
 
 #[test]
 fn a_lookup_that_fails_is_an_error() -> TestResult {
+    let bad = || error(Some(10), Reason::BadData);
     let cases = [
-        (table().fail(down()), RETRY, Reason::FailedRead),
-        (table().fail(garbled()), NO_RETRY, Reason::BadData),
-        (table().leave_out("file"), NO_RETRY, Reason::BadData),
-        (table().leave_out("viewer"), NO_RETRY, Reason::BadData),
-        (table().leave_out_resource("x"), NO_RETRY, Reason::BadData),
-        (
-            table().leave_out_identity("alice"),
-            NO_RETRY,
-            Reason::BadData,
-        ),
+        (table().fail(down()), error(Some(10), Reason::FailedRead)),
+        (table().fail(garbled()), bad()),
+        (table().leave_out("file"), bad()),
+        (table().leave_out("viewer"), bad()),
+        (table().leave_out_resource("x"), bad()),
+        (table().leave_out_identity("alice"), bad()),
     ];
-    for (names, reply, reason) in cases {
-        let events = MemoryEventStore::default();
+    for (names, expected) in cases {
         let factory = views(write(rules()?, 3, &file(VIEWER), "alice"));
-        let closures = start_with(
-            names,
-            Ok(Revision(10)),
-            factory.clone(),
-            events.clone(),
-            100,
-        );
-        let asked = question(&file(VIEWER), "alice");
-        assert_eq!(
-            spin_on(closures.probe(name("service"), asked.clone())),
-            reply
-        );
-        let event = only(&events);
-        assert!(event.as_ref().is_some_and(|event| event.question == asked));
-        assert!(event.as_ref().is_some_and(|event| event.grounds.is_empty()));
-        assert_eq!(told(event), Some((reply, Some(Revision(10)), vec![reason])));
+        let closures = start_with(names, Ok(Revision(10)), factory.clone(), 100);
+        assert_eq!(ask(&closures, &file(VIEWER), "alice"), expected);
         assert!(created(&factory).is_empty());
     }
     Ok(())
@@ -774,29 +611,18 @@ fn a_name_with_no_record_is_not_defined() -> TestResult {
         ),
     ];
     for asked in cases {
-        answered_by_the_lookup(asked, vec![Reason::NotDefined])?;
+        answered_by_the_lookup(&asked, Some(Reason::NotDefined))?;
     }
     Ok(())
 }
 
 #[test]
 fn a_recorded_name_with_no_live_relation_has_no_reason() -> TestResult {
-    let events = MemoryEventStore::default();
     let factory = views(rules()?);
-    let closures = start_with(
-        table().record("reader", NameId(20)),
-        Ok(Revision(10)),
-        factory.clone(),
-        events.clone(),
-        100,
-    );
+    let names = table().record("reader", NameId(20));
+    let closures = start_with(names, Ok(Revision(10)), factory.clone(), 100);
     let asked = asking(named_set("file", "x", "reader"), person("alice"));
-    let reply = spin_on(closures.probe(name("service"), asked));
-    assert_eq!(reply, CheckResult::NotMember(Revision(10)));
-    assert_eq!(
-        told(only(&events)),
-        Some((reply, Some(Revision(10)), vec![]))
-    );
+    assert_eq!(spin_on(closures.probe(&asked)), not_member(10, None));
     assert_eq!(created(&factory), [Revision(10)]);
     Ok(())
 }
@@ -805,15 +631,9 @@ fn a_recorded_name_with_no_live_relation_has_no_reason() -> TestResult {
 fn an_identity_is_looked_up_as_one_text() -> TestResult {
     let names = table();
     let history = rules()?.write(Revision(3), &file(VIEWER), &Subject::Subjectset(team()));
-    let closures = start_with(
-        names.clone(),
-        Ok(Revision(10)),
-        views(history),
-        MemoryEventStore::default(),
-        100,
-    );
-    let reply = ask(&closures, &file(VIEWER), "team:eng#member");
-    assert_eq!(reply, CheckResult::NotMember(Revision(10)));
+    let closures = start_with(names.clone(), Ok(Revision(10)), views(history), 100);
+    let found = ask(&closures, &file(VIEWER), "team:eng#member");
+    assert_eq!(found, not_member(10, None));
     let expected = call(&["file", "viewer"], &["x"], &["team:eng#member"]);
     assert_eq!(sorted_calls(&names), [expected]);
     Ok(())
@@ -840,51 +660,26 @@ fn one_text_is_looked_up_as_a_resource_id_and_as_an_identity() -> TestResult {
         (table(), named_set("team", "alice", "member"), "alice", None),
     ];
     for (names, asked_set, text, ground) in cases {
-        let events = MemoryEventStore::default();
         let factory = views(history.clone());
-        let closures = start_with(
-            names.clone(),
-            Ok(Revision(10)),
-            factory.clone(),
-            events.clone(),
-            100,
-        );
-        let reply = spin_on(closures.probe(name("service"), asking(asked_set, person(text))));
-        let expected = match ground {
-            Some(_) => CheckResult::Member(Revision(10)),
-            None => CheckResult::NotMember(Revision(10)),
-        };
-        assert_eq!(reply, expected);
+        let closures = start_with(names.clone(), Ok(Revision(10)), factory.clone(), 100);
+        let found = spin_on(closures.probe(&asking(asked_set, person(text))));
         assert_eq!(created(&factory).is_empty(), ground.is_none());
-        let grounds = only(&events).map(|event| event.grounds);
-        assert_eq!(grounds, Some(ground.into_iter().collect()));
+        let expected = match ground {
+            Some(ground) => member(10, vec![ground]),
+            None => not_member(10, None),
+        };
+        assert_eq!(found, expected);
         let asked = call(&["member", "team"], &[text], &[text]);
         assert_eq!(sorted_calls(&names), [asked]);
-        assert_eq!(
-            told(only(&events)),
-            Some((reply, Some(Revision(10)), vec![]))
-        );
     }
     Ok(())
 }
 
-fn answered_by_the_lookup(asked: Question, reasons: Vec<Reason>) -> TestResult {
-    let events = MemoryEventStore::default();
+fn answered_by_the_lookup(asked: &Question, reason: Option<Reason>) -> TestResult {
     let factory = views(write(rules()?, 3, &file(VIEWER), "alice"));
     let names = table();
-    let closures = start_with(
-        names.clone(),
-        Ok(Revision(10)),
-        factory.clone(),
-        events.clone(),
-        100,
-    );
-    let reply = spin_on(closures.probe(name("service"), asked.clone()));
-    assert_eq!(reply, CheckResult::NotMember(Revision(10)));
-    let event = only(&events);
-    assert!(event.as_ref().is_some_and(|event| event.question == asked));
-    assert!(event.as_ref().is_some_and(|event| event.grounds.is_empty()));
-    assert_eq!(told(event), Some((reply, Some(Revision(10)), reasons)));
+    let closures = start_with(names.clone(), Ok(Revision(10)), factory.clone(), 100);
+    assert_eq!(spin_on(closures.probe(asked)), not_member(10, reason));
     assert!(created(&factory).is_empty());
     assert_eq!(names.calls().len(), 1);
     Ok(())
@@ -906,7 +701,7 @@ fn e51_a_resource_id_or_identity_with_no_record_is_not_member() -> TestResult {
         ),
     ];
     for asked in cases {
-        answered_by_the_lookup(asked, vec![])?;
+        answered_by_the_lookup(&asked, None)?;
     }
     Ok(())
 }
@@ -922,7 +717,7 @@ fn a_name_with_no_record_wins_over_a_resource_id_or_identity_with_none() -> Test
         ),
     ];
     for asked in cases {
-        answered_by_the_lookup(asked, vec![Reason::NotDefined])?;
+        answered_by_the_lookup(&asked, Some(Reason::NotDefined))?;
     }
     Ok(())
 }
@@ -950,7 +745,7 @@ fn facts() -> impl Strategy<Value = Vec<(Subjectset, Subject)>> {
 
 proptest! {
     #[test]
-    fn no_verdict_is_returned_without_its_event_stored(
+    fn a_check_gives_what_the_evaluator_does_at_the_head(
         facts in facts(),
         failures in proptest::collection::vec(
             (proptest::sample::select(subjectsets()), any_error()),
@@ -958,7 +753,6 @@ proptest! {
         ),
         head in prop_oneof![8 => Just(Ok(Revision(10))), 1 => any_error().prop_map(Err)],
         floor in proptest::option::of(5u64..15),
-        keeping in prop_oneof![Just(Keeping::Up), Just(Keeping::Down), Just(Keeping::Unacknowledged)],
     ) {
         let mut history = rules()?;
         for (subjectset, subject) in &facts {
@@ -966,30 +760,39 @@ proptest! {
         }
         let mut factory = views(history);
         factory.fact_errors = failures;
-        let events = MemoryEventStore::default();
-        let store = events.clone().keeping(keeping);
-        let closures = start_at(head, factory.clone(), store, 100);
+        let closures = start_at(head.clone(), factory.clone(), 100);
         let asked = Question {
             floor: floor.map(Revision),
             ..question(&file(VIEWER), "alice")
         };
-        let reply = spin_on(closures.probe(name("service"), asked.clone()));
-        let kept = events.events();
-        if let CheckResult::Member(revision) | CheckResult::NotMember(revision) = reply {
-            prop_assert!(matches!(keeping, Keeping::Up));
-            prop_assert!(kept.iter().any(|event| event.result == reply
-                && event.revision == Some(revision)
-                && event.question == asked));
-            let (relations, facts) = factory.readers(revision);
-            let limit = DepthLimit::default();
-            let evaluated = spin_on(sungma_check::evaluate(
-                &relations, &facts, &file(VIEWER), &identity("alice"), limit,
-            ));
-            prop_assert_eq!(
-                matches!(evaluated, Ok(Verdict::Member(_))),
-                matches!(reply, CheckResult::Member(_))
-            );
+        let found = spin_on(closures.probe(&asked));
+        let Ok(revision) = head else {
+            prop_assert!(found.is_err_and(|error| error.revision.is_none()));
+            return Ok(());
+        };
+        if floor.is_some_and(|floor| floor > revision.0) {
+            prop_assert_eq!(found, error(Some(revision.0), Reason::TokenAhead));
+            return Ok(());
         }
-        prop_assert_eq!(kept.len(), usize::from(!matches!(keeping, Keeping::Down)));
+        let (relations, facts) = factory.readers(revision);
+        let evaluated = spin_on(sungma_check::evaluate(
+            &relations, &facts, &file(VIEWER), &identity("alice"), DepthLimit(100),
+        ));
+        match (found, evaluated) {
+            (Ok(decision), Ok(verdict)) => {
+                let expected = Decision { revision, verdict, reason: None };
+                prop_assert_eq!(decision, expected);
+            }
+            (Err(error), Err(met)) => {
+                prop_assert_eq!(error.revision, Some(revision));
+                prop_assert_eq!(error.retry(), met.retry());
+                let held = |reason| error.reasons.contains(&reason);
+                prop_assert_eq!(held(Reason::FailedRead), met.failed_read);
+                prop_assert_eq!(held(Reason::BadData), met.bad_data);
+                prop_assert_eq!(held(Reason::Limit), met.limit_passed);
+                prop_assert_eq!(held(Reason::Contradictory), met.contradictory());
+            }
+            (found, evaluated) => prop_assert!(false, "{found:?} but {evaluated:?}"),
+        }
     }
 }

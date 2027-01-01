@@ -1,6 +1,6 @@
 use std::{error::Error, fmt, future::Future};
 
-use crate::{ReadError, Revision};
+use crate::{ReadError, Reason, Revision};
 
 pub trait HeadReader {
     fn head(&self) -> impl Future<Output = Result<Revision, ReadError>> + Send;
@@ -25,7 +25,7 @@ impl NoRevision {
 impl fmt::Display for NoRevision {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::FloorAhead { .. } => write!(f, "the floor is ahead of the head revision"),
+            Self::FloorAhead { .. } => Reason::TokenAhead.fmt(f),
             Self::HeadUnread(error) => write!(f, "the head revision: {error}"),
         }
     }

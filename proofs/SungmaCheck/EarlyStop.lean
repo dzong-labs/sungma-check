@@ -363,7 +363,7 @@ def bad (St : Store) (reads : List ReadMade) : Bool :=
     | .rule n => (St.rule n).isBad
     | .facts n => (St.facts n).isBad
 
-/-- The result of `q` at the revision `R`, given that the event can be recorded.
+/-- The result of `q` at the revision `R`.
 `limit` is on the facts followed from the question's subjectset, and `fuel` on
 the subjectsets being walked at once. -/
 def evaluate (St : Store) (limit fuel : Nat) (q : Question) (R : Nat) : Outcome :=
