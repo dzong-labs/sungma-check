@@ -188,6 +188,21 @@ async fn keys_are_fetched_over_https_unless_the_issuer_is_local() -> TestResult 
 }
 
 #[tokio::test]
+async fn a_response_may_be_as_large_as_the_limit() -> TestResult {
+    within(async {
+        let Reply::Body(status, mut body) = jwks()? else {
+            return Err("the keys are a body".into());
+        };
+        body.resize(256 * 1024, b' ');
+        let base = serve(|_| Ok(vec![("/keys", Reply::Body(status, body))])).await?;
+        let settings = settings(&base, Some(&format!("{base}/keys")))?;
+        assert_eq!(kids(&settings).await?, k1());
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn a_bad_response_is_a_failure() -> TestResult {
     within(async {
         let cases = [

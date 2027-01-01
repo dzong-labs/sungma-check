@@ -177,10 +177,11 @@ where
             return Err(Cause::ForAnotherService);
         }
         let now = (self.keys.now() - OffsetDateTime::UNIX_EPOCH).as_seconds_f64();
-        if now >= time(payload, "exp")?.ok_or(Cause::Malformed)? {
+        let skew = self.settings.clock_skew.as_secs_f64();
+        if now >= skew + time(payload, "exp")?.ok_or(Cause::Malformed)? {
             return Err(Cause::Expired);
         }
-        if time(payload, "nbf")?.is_some_and(|from| now < from) {
+        if time(payload, "nbf")?.is_some_and(|from| now + skew < from) {
             return Err(Cause::NotYetValid);
         }
         let identity = subject?;

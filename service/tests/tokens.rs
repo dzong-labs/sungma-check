@@ -111,8 +111,8 @@ async fn the_type_and_audience_take_their_other_forms() -> TestResult {
     for changes in [
         json!({ "aud": ["other", AUDIENCE] }),
         json!({ "nbf": null }),
-        json!({ "nbf": NOW }),
-        json!({ "exp": NOW as f64 + 0.5 }),
+        json!({ "nbf": NOW + 300 }),
+        json!({ "exp": NOW as f64 - 299.5 }),
         json!({ "anything": { "else": true } }),
     ] {
         let token = signer.sign(&with(claims(), changes.clone())?)?;
@@ -129,14 +129,15 @@ async fn each_cause_is_told_and_names_the_identity_the_issuer_signed() -> TestRe
     let past_limit = "c".repeat(256);
     let alice = Some("alice");
     let cases = [
-        (json!({ "exp": NOW }), Cause::Expired, alice),
+        (json!({ "exp": NOW - 300 }), Cause::Expired, alice),
         (json!({ "exp": -1 }), Cause::Expired, alice),
         (json!({ "exp": null }), Cause::Malformed, alice),
         (json!({ "exp": "soon" }), Cause::Malformed, alice),
-        (json!({ "nbf": NOW + 1 }), Cause::NotYetValid, alice),
+        (json!({ "nbf": NOW + 301 }), Cause::NotYetValid, alice),
         (json!({ "nbf": "0" }), Cause::Malformed, alice),
         (json!({ "aud": "other" }), Cause::ForAnotherService, alice),
         (json!({ "aud": [] }), Cause::ForAnotherService, alice),
+        (json!({ "aud": ["other"] }), Cause::ForAnotherService, alice),
         (json!({ "aud": null }), Cause::ForAnotherService, alice),
         (json!({ "aud": 1 }), Cause::Malformed, alice),
         (json!({ "aud": [AUDIENCE, 1] }), Cause::Malformed, alice),
@@ -150,7 +151,7 @@ async fn each_cause_is_told_and_names_the_identity_the_issuer_signed() -> TestRe
         (json!({ "client_id": 7 }), Cause::WithoutClientId, alice),
         (json!({ "client_id": past_limit }), Cause::PastLimit, alice),
         (
-            json!({ "sub": past_limit, "exp": NOW }),
+            json!({ "sub": past_limit, "exp": NOW - 300 }),
             Cause::Expired,
             None,
         ),
@@ -168,6 +169,29 @@ async fn each_cause_is_told_and_names_the_identity_the_issuer_signed() -> TestRe
         rig.validator.validate(None).await,
         Err(invalid(Cause::Missing, None))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_clock_skew_is_the_one_that_is_set() -> TestResult {
+    let signer = Signer::new("k1")?;
+    let mut settings = settings();
+    settings.clock_skew = Duration::ZERO;
+    let rig = rig_with(settings, &[&signer]);
+    for (changes, told) in [
+        (json!({ "nbf": NOW, "exp": NOW + 1 }), Ok(alice())),
+        (
+            json!({ "exp": NOW }),
+            Err(invalid(Cause::Expired, Some("alice"))),
+        ),
+        (
+            json!({ "nbf": NOW + 1 }),
+            Err(invalid(Cause::NotYetValid, Some("alice"))),
+        ),
+    ] {
+        let token = signer.sign(&with(claims(), changes.clone())?)?;
+        assert_eq!(rig.validate(&token).await, told, "{changes}");
+    }
     Ok(())
 }
 
@@ -634,7 +658,7 @@ async fn nothing_of_a_token_is_shown() -> TestResult {
         |changes: Value| -> TestResult<String> { signer.sign(&with(claimed.clone(), changes)?) };
     let tokens = [
         changed(json!({}))?,
-        changed(json!({ "exp": NOW }))?,
+        changed(json!({ "exp": NOW - 300 }))?,
         changed(json!({ "aud": "aud-secret" }))?,
         changed(json!({ "iss": "https://iss-secret.test" }))?,
         changed(json!({ "exp": "exp-secret" }))?,
@@ -655,6 +679,20 @@ async fn nothing_of_a_token_is_shown() -> TestResult {
             assert!(!shown.contains(part), "{shown}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_token_that_is_shown_names_nobody() -> TestResult {
+    assert_eq!(format!("{:?}", alice()), "Claims { .. }");
+    assert_eq!(
+        format!("{:?}", invalid(Cause::Expired, Some("alice"))),
+        "Invalid { cause: Expired, .. }"
+    );
+    assert_eq!(
+        format!("{CANNOT_TELL:?}"),
+        format!("CannotTell({:?})", FetchError::Unreachable)
+    );
     Ok(())
 }
 
@@ -703,6 +741,7 @@ fn the_settings_start_from_their_defaults() -> TestResult {
     let settings = settings();
     assert_eq!(settings.jwks_url, None);
     assert_eq!(settings.algorithms, [Algorithm::ES256]);
+    assert_eq!(settings.clock_skew, Duration::from_secs(300));
     assert_eq!(settings.jwks_max_age, HOUR);
     assert_eq!(settings.jwks_refetch, REFETCH);
     assert_eq!(settings.jwks_retry, RETRY);

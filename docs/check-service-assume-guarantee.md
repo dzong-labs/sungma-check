@@ -82,7 +82,7 @@ A4. **Durable events.** Once the event store acknowledges an event, the event is
 
 A6, A9 and A10 are about what stands around the service. A deployment has to be shown to meet them.
 
-A6. **A valid token names who it was issued to.** A token is valid when it is an access token, was signed by the one issuer the service trusts, was meant for the service, hasn't expired, isn't for a later time, and has both a `sub`, which is the identity it names, and a client id, which names the client it was issued to, each within [its size limit](specs/check-endpoint.md#limits). The issuer gives a token only to the identity it names, or to someone acting for it, and the token shows which, and each identity belongs to one person or service for good, and each client id to one client. Trusted. A stolen token is valid until it expires, and the service can't tell.
+A6. **A valid token names who it was issued to.** A token is valid when it is an access token, was signed by the one issuer the service trusts, was meant for the service, hasn't expired, isn't for a later time, and has both a `sub`, which is the identity it names, and a client id, which names the client it was issued to, each within [its size limit](specs/check-endpoint.md#limits). Each of these times is read with [a set allowance](specs/check-endpoint.md#settings) for the issuer's clock and the service's differing. The issuer gives a token only to the identity it names, or to someone acting for it, and the token shows which, and each identity belongs to one person or service for good, and each client id to one client. Trusted. A stolen token is valid until it expires, and the service can't tell.
 
 A9. **Private connections to the service.** What passes between a caller and the service, and between the service and the event store, can't be read or changed on the way, and each side knows it has reached the right one. Trusted.
 
@@ -130,7 +130,7 @@ What somebody might try against the service, and which statement stops it. When 
 
 What the service doesn't stop, besides [what the library doesn't](check-assume-guarantee.md#security):
 
-- **A stolen token,** until it expires.
+- **A stolen token,** until it expires (A6).
 - **One answer to a caller that stops being a checker during its request.** G12 accepts this limit.
 - **A key the issuer withdraws.** A token signed with it is accepted until the service next gets the issuer's keys, at the latest when those it holds reach the set age (G15).
 - **A caller excluded from a namespace and named for one of its relations.** It still gets answers about that relation (G12). No single fact takes a caller out of everything: to stop one, the `checker` facts that name it are retired, and it is taken out of the groups that are checkers.

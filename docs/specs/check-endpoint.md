@@ -117,6 +117,7 @@ These are in the service's TOML file:
 - the issuer the service trusts, and the audience its tokens must name
 - the address of the issuer's signing keys, optional. Without it, the service takes the address from the issuer's discovery document. The keys are fetched over https only, unless the address is on the same machine.
 - the signing algorithms a token may use, all of them asymmetric: ES256 unless it is set
+- how far the issuer's clock and the service's may differ when a token's times are checked, 5 minutes unless it is set. That is also the most, and the service doesn't start with more.
 - the maximum age of the issuer's signing keys, 1 hour unless it is set
 - the least time between a fetch of the keys and the next that a token asks for, 30 seconds unless it is set
 - the least time between a failed fetch and the next, 10 seconds unless it is set
