@@ -77,7 +77,7 @@ What an implementation assumes about its own store belongs with the implementati
 | A1, one complete view, apart from looking up names, resource ids and identities | FRG1 to FRG9 with FRA3, and FRG11 for finite lists |
 | A3, reads end | FRG11 |
 | Bad data is noticed | FRG6, FRG10 |
-| G3, every ground was read | FRG1, since the event cites these facts |
+| G3, every ground was read | FRG1, since the decision cites these facts |
 
 Check can't see FRG1 to FRG5, FRG7, FRG8 or FRA3 fail. If one does, a verdict can be wrong with nothing to show it.
 

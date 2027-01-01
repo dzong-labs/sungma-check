@@ -1,11 +1,12 @@
 mod closures;
+mod decision;
 mod evaluate;
-mod event;
 mod fact;
 mod head;
 mod name;
 mod read;
 mod reads;
+mod reason;
 mod relation;
 mod rewrite;
 mod solve;
@@ -14,8 +15,8 @@ mod term;
 pub mod testkit;
 
 pub use closures::{Closures, ReaderFactory};
+pub use decision::{CheckError, Decision, Question};
 pub use evaluate::{DepthLimit, EvaluationError, Verdict, evaluate};
-pub use event::{CheckResult, Event, EventId, EventStore, ProcessId, Question, Reason, Recording};
 pub use fact::{Fact, FactReader, IdentityId, Resource, ResourceId, Subject, Subjectset};
 pub use head::{HeadReader, NoRevision, head_revision};
 pub use name::{
@@ -23,6 +24,7 @@ pub use name::{
     ResourceName,
 };
 pub use read::{ReadError, Revision};
+pub use reason::Reason;
 pub use relation::{NameId, NamespaceId, Relation, RelationId, RelationReader};
 pub use rewrite::{Bytecode, Exclusion, Operands, Rewrite};
 

@@ -707,11 +707,11 @@ theorem e15_gets_error {calls : Call → Prop} (g1 : Sound calls)
     (set : c.question.set = viewers file ∨ c.question.set = banned file)
     (subject : c.question.subject = alice) :
     ∃ retry, c.result = .error retry ∧
-      (¬ c.failedRead → c.recorded → c.Accepts → retry = false) := by
+      (¬ c.failedRead → c.Accepts → retry = false) := by
   suffices ∃ retry, c.result = .error retry by
     obtain ⟨retry, h⟩ := this
-    exact ⟨retry, h, fun reads recorded accepts =>
-      lasting_error_says_no_retry g14 hc reads accepts.not_ahead recorded h⟩
+    exact ⟨retry, h, fun reads accepts =>
+      lasting_error_says_no_retry g14 hc reads accepts.not_ahead h⟩
   refine contradictory_gets_error g1 g2 hc ?_
   rw [facts, subject]
   rcases set with set | set <;> rw [set]

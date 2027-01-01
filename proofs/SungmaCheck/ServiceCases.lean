@@ -5,17 +5,18 @@ import SungmaCheck.Service
 /-!
 # The service on the edge cases
 
-E31, E41, E42 and E47 to E49 of `docs/check-service-assume-guarantee.md`, with runs,
-and former checkers. The checkers of every relation are the members of
+E27, E28, E31, E41, E42, E47 to E49, E52 and E53 of
+`docs/check-service-assume-guarantee.md`, with runs, and former checkers. The checkers of every relation are the members of
 `team:eng#member` unless a case says otherwise, and the limit is 10.
 -/
 
 namespace SungmaCheck.ServiceCases
 
-open Guarantees Evaluator Revision Library Service Snapshot Timeline TimelineCases Cases
+open Guarantees Evaluator Revision Library Runs Service Snapshot Timeline TimelineCases Cases
   LibraryCases
 
-def _root_.SungmaCheck.Service.Moment.both (m : Library.Moment) : Service.Moment := ⟨m, m, rfl⟩
+def _root_.SungmaCheck.Service.Moment.both (m : Library.Moment) : Service.Moment :=
+  ⟨m.reply, m.store, m.names, m.store, m.names⟩
 
 def checker : Question → Nat → Subjectset := fun _ _ => members eng
 
@@ -26,20 +27,27 @@ def at_ (R : Nat) (St : Store) : Service.Moment := .both (moment R St)
 
 def now : Service.Moment := at_ 1 (store rules facts)
 
-/-- Why the service refuses, when it does so at a chosen `R`. -/
-def refusedBecause (m : Service.Moment) (r : Check) (recorded : Bool := true)
-    (checkers : Question → Nat → Subjectset := checker) : Option Why :=
-  match Service.chosen m r with
-  | .read R =>
-    match admit checkers 10 m r R recorded with
-    | .error why => some why
-    | .ok _ => none
-  | _ => none
+def asks (n : Subjectset := viewers file) (s : Subject := bob) (floor : Option Nat := none) :
+    Request :=
+  ⟨alice, LibraryCases.asks n s floor⟩
 
-/-- The result the caller gets, or `none` for a refusal. -/
-def answer (m : Service.Moment) (r : Check) (recorded : Bool := true)
+deriving instance DecidableEq for Found, Filtered
+
+/-- What the filter came to, when it doesn't let the caller through. -/
+def refusedBecause (m : Service.Moment) (r : Request)
+    (checkers : Question → Nat → Subjectset := checker) : Option Filtered :=
+  (filtered checkers 10 m r).filter (!·.through)
+
+/-- The filter's check returned not member: the caller isn't a checker. -/
+def notChecker (R : Nat := 1) : Filtered := .checked ⟨.notMember R, some R, [], []⟩
+
+/-- A failed read kept the filter's check from a verdict. -/
+def unsettled : Filtered := .checked ⟨.error true, some 1, [], [.failedRead]⟩
+
+/-- The result of the request's question, or `none` for a refusal. -/
+def answer (m : Service.Moment) (r : Request)
     (checkers : Question → Nat → Subjectset := checker) : Option Result :=
-  (serve checkers 10 m r recorded).map (·.result)
+  (serve checkers 10 m r).map (·.result)
 
 /-! ## Who is let through: E42 and E48 -/
 
@@ -56,12 +64,12 @@ answers about `file:x#viewer`, and is refused on `file:x#owner` and
 `folder:specs#viewer`. -/
 theorem e42_one_relation :
     let m := Service.Moment.both { moment 1 (store withCheckers
-      [(relationCheckers (asks).question 0, alice), (viewers file, bob)]) with
+      [(relationCheckers LibraryCases.asks 0, alice), (viewers file, bob)]) with
       names := .ok (LibraryCases.names ["sungma.check", "checker", "file/viewer", "file/owner",
         "folder/viewer"]) }
-    answer m asks true relationCheckers = some (.member 1) ∧
-      answer m (asks (owners file)) true relationCheckers = none ∧
-      answer m (asks (viewers specs)) true relationCheckers = none := by
+    answer m asks relationCheckers = some (.member 1) ∧
+      answer m (asks (owners file)) relationCheckers = none ∧
+      answer m (asks (viewers specs)) relationCheckers = none := by
   decide
 
 def withExclusion : Subjectset → Option Rewrite := fun n =>
@@ -87,8 +95,8 @@ theorem e49_excluded :
       moment 1 (store withExclusion (linked ++ also)) with
       names := .ok (LibraryCases.names ["sungma.check", "checker"]) }
     let answers (also : Facts) :=
-      (answer (m also) asks true relationCheckers,
-        answer (m also) (asks (owners file)) true relationCheckers)
+      (answer (m also) asks relationCheckers,
+        answer (m also) (asks (owners file)) relationCheckers)
     answers [] = (some (.member 1), some (.member 1)) ∧
       answers [(checkOf "file/owner" "excluded", alice)] = (some (.member 1), none) ∧
       answers [(checkOf "file" "excluded", alice)] = (none, none) ∧
@@ -96,27 +104,23 @@ theorem e49_excluded :
   decide
 
 /-- E48: a name Sungma has no record of has no live relation, so nobody is a
-checker and the request is refused, as it is with a record of the name. -/
+checker and the request is refused, as it is with a record of the name.
+The event says that none is live, and at which revision. -/
 theorem e48_unrecorded_name :
     let recorded := Service.Moment.both { moment 1 (store rules facts) with
       names := .ok (LibraryCases.names ["editor"]) }
     answer now (asks (editors file)) = none ∧
       answer recorded (asks (editors file)) = none ∧
-      refusedBecause now (asks (editors file)) = some .notChecker := by
-  decide
-
-/-- G12: only member lets the caller through. The filter's check that can't be
-recorded gives the filter an error, and the caller is refused. -/
-theorem unrecorded_filter_refuses :
-    answer now asks false = none ∧ refusedBecause now asks false = some .unrecorded := by
+      refusedBecause now (asks (editors file)) = some (.unasked 1 .notLive) ∧
+      refusedBecause recorded (asks (editors file)) = some (.unasked 1 .notLive) := by
   decide
 
 /-- G12: a lookup that fails in the filter's check refuses, as any error there
 does, and one that fails in the question's check is the caller's error. -/
 theorem lookup_fails_in_one_check :
-    let filter : Service.Moment := ⟨{ now.filter with names := .failed }, now.question, rfl⟩
-    let question : Service.Moment := ⟨now.filter, { now.question with names := .bad }, rfl⟩
-    answer filter asks = none ∧ refusedBecause filter asks = some (.unsettled [.failedRead]) ∧
+    let filter : Service.Moment := { now with filterNames := .failed }
+    let question : Service.Moment := { now with questionNames := .bad }
+    answer filter asks = none ∧ refusedBecause filter asks = some unsettled ∧
       answer question asks = some (.error false) := by
   decide
 
@@ -130,212 +134,236 @@ def secondPath (own : Facts) : Store :=
   let St := store rules (own ++ (members eng, .set opsTeam) :: e15)
   ⟨St.rule, fun n => if n = opsTeam then .failed else St.facts n⟩
 
-/-- A failed read in the filter's check is in that check's event, and not in the
-question's. alice is let through by her own fact, and the question's error says
-not to retry. Without it the filter's check gives an error, and there is no
-question. -/
+/-- A failed read in the filter's check is among the reasons of the filter's result,
+and not of the question's. alice is let through by her own fact, and the question's
+error says not to retry. Without it the filter's check gives an error, and there is
+no question. -/
 theorem failed_read_in_the_filter :
     let ask := asks (viewers file) alice
     let through := at_ 1 (secondPath [(members eng, alice)])
     let not := at_ 1 (secondPath [])
-    let filters (m : Service.Moment) := event 10 m.filter (asksChecker checker ask 0) 100 0 0
+    let filters (m : Service.Moment) := found 10 m.filter (asksChecker checker ask 0)
     answer through ask = some (.error false) ∧
-      (event 10 through.question ask 101 0 1).reasons = [.contradictory] ∧
+      (found 10 through.question ask.question).reasons = [.contradictory] ∧
       (filters through).result = .member 1 ∧
       (filters not).result = .error true ∧ (filters not).reasons = [.failedRead] ∧
-      answer not ask = none ∧ refusedBecause not ask = some (.unsettled [.failedRead]) := by
+      answer not ask = none ∧ refusedBecause not ask = some unsettled := by
   decide
 
-/-! ## Refusals: E47 and E41 -/
+/-! ## Runs: E27, E28, E47 and E53 -/
 
 /-- mallory asks about one relation after another. -/
-def probe (n : Subjectset) : Check := ⟨mallory, ⟨n, bob, none⟩⟩
+def probe (n : Subjectset) : Request := ⟨mallory, ⟨n, bob, none⟩⟩
 
-def filterAsks (n : Subjectset) : Check := asksChecker checker (probe n) 0
+def filterAsks (n : Subjectset) : Question := asksChecker checker (probe n) 0
 
-/-- The event of the filter's check of mallory. -/
-def filtered (n : Subjectset) (id number : Nat) : Event :=
-  event 10 now.filter (filterAsks n) id 0 number
+def eventOf (r : Request) (id number : Nat) (m : Service.Moment := now) : Event :=
+  event checker 10 m r id 0 number
 
-def refusalOf (n : Subjectset) (id number : Nat) : Refusal :=
-  ⟨id, 0, number, probe n, .notChecker, 1⟩
+def first : Event := eventOf asks 100 0
 
-/-- The filter's evaluation of mallory, on either relation. -/
-theorem probe_not_member (n : Subjectset) (is : n = viewers file ∨ n = owners file) :
-    (evaluate (store rules facts) 10 (filterAsks n).question 1).result = .notMember 1 := by
-  rcases is with rfl | rfl <;> decide
+/-- The same request made again. -/
+def second : Event := eventOf asks 101 1
+
+def member : Found := found 10 now.question (LibraryCases.asks)
+
+theorem member_result : member.result = .member 1 := by decide
+
+theorem answered : serve checker 10 now asks = some member := by
+  have through : (filtered checker 10 now asks).all Filtered.through = true := by decide
+  unfold serve
+  rw [through]
+  rfl
 
 /-- mallory is refused on both relations, as not a checker. -/
 theorem probes_refused (n : Subjectset) (is : n = viewers file ∨ n = owners file) :
-    filterCheck checker now (probe n) 1 = .ok (filterAsks n) ∧
-      admit checker 10 now (probe n) 1 true = .error .notChecker := by
-  have asked : filterCheck checker now (probe n) 1 = .ok (filterAsks n) := by
-    rcases is with rfl | rfl <;> rfl
-  refine ⟨asked, ?_⟩
-  unfold admit
-  rw [asked]
-  change (match handedBack true (atRevision 10 now.filter (filterAsks n) 1).result with
-    | .member _ => Except.ok (filterAsks n)
-    | .notMember _ => .error Why.notChecker
-    | .error _ => .error (Why.unsettled (reasonsAt 10 now.filter (filterAsks n) 1))) = _
-  rw [show (atRevision 10 now.filter (filterAsks n) 1).result = .notMember 1 by
-    rcases is with rfl | rfl <;> decide]
-  rfl
+    serve checker 10 now (probe n) = none ∧
+      refusedBecause now (probe n) = some notChecker := by
+  rcases is with rfl | rfl
+  · have no : answer now (probe (viewers file)) = none := by decide
+    exact ⟨Option.map_eq_none_iff.1 no, by decide⟩
+  · have no : answer now (probe (owners file)) = none := by decide
+    exact ⟨Option.map_eq_none_iff.1 no, by decide⟩
 
-/-- G19: the reply is the same, and the refusal says whether the caller was found
-not to be a checker or that couldn't be settled. -/
+/-- E53: one event holds both results, with their grounds: that alice is a checker,
+and the verdict on bob. Of mallory it holds the filter's not member and nothing on
+bob, and of a latest that can't be read, that error alone. -/
+theorem e53_one_event_two_checks :
+    (∃ f g, first.filter = some (.checked f) ∧ first.question = some g ∧
+      f.result = .member 1 ∧ f.grounds = [(members eng, alice)] ∧
+      g.result = .member 1 ∧ g.grounds = [(viewers file, bob)]) ∧
+    (∃ f, (eventOf (probe (viewers file)) 100 0).filter = some (.checked f) ∧
+      f.result = .notMember 1 ∧ (eventOf (probe (viewers file)) 100 0).question = none) ∧
+    let unread := Service.Moment.both { moment 1 (store rules facts) with reply := .failed }
+    (eventOf asks 100 0 unread).filter = none ∧
+      ∃ g, (eventOf asks 100 0 unread).question = some g ∧ g.result = .error true ∧
+        g.reasons = [.failedRead] := by
+  refine ⟨⟨_, member, rfl, answered, ?_, ?_, member_result, ?_⟩, ⟨_, rfl, ?_, ?_⟩, rfl, _, rfl,
+    rfl, rfl⟩
+  · decide
+  · decide
+  · decide
+  · decide
+  · exact (probes_refused _ (.inl rfl)).1
+
+theorem events_differ : second ≠ first := fun h => absurd (congrArg Event.id h) (by decide)
+
+theorem told_member (recorded : Bool) :
+    told recorded (serve checker 10 now asks) =
+      .result (if recorded then .member 1 else .error true) := by
+  rw [answered]
+  cases recorded with
+  | false => rfl
+  | true => exact congrArg Answer.result member_result
+
+theorem sends_first : (service checker 10 0).Run [.attempt first] :=
+  run_nil.snoc (a := .attempt first) ⟨⟨now, asks, rfl⟩, rfl, by simp [events]⟩
+
+theorem sends_second {t : List (Action Event Reply)} (only : events t = [first]) :
+    (service checker 10 0).Enabled t (.attempt second) :=
+  ⟨⟨now, asks, rfl⟩, by rw [only]; rfl, by rw [only]; decide⟩
+
+/-- A verdict recorded and returned. -/
+theorem verdict_run : (service checker 10 0).Run
+    [.attempt first, .acked first, .reply ⟨0, asks, .result (.member 1)⟩] :=
+  (sends_first.snoc (a := .acked first) ⟨by simp, by simp, by simp⟩).snoc
+    ⟨by simp, first, rfl, rfl, .inl ⟨by simp, (told_member true).symm⟩⟩
+
+/-- E28: the service stops with the event recorded and nothing returned. -/
+theorem e28_recorded_not_returned :
+    (service checker 10 0).Run [.attempt first, .acked first] :=
+  Process.Run.stopped (u := [.reply ⟨0, asks, .result (.member 1)⟩]) verdict_run
+
+/-- A later event acknowledged while an earlier one is pending. If the service stops
+there, number 0 may be a gap: its event was sent and never acknowledged. -/
+theorem later_recorded_first :
+    (service checker 10 0).Run [.attempt first, .attempt second, .acked second] := by
+  refine (sends_first.snoc (a := .attempt second) ?_).snoc ?_
+  · exact sends_second rfl
+  · exact ⟨by simp, by simp, by simp⟩
+
+/-- E27: the event store is down, so the caller gets an error that says to
+retry. -/
+theorem e27_store_down : (service checker 10 0).Run
+    [.attempt first, .gaveUp first, .reply ⟨0, asks, .result (.error true)⟩] :=
+  (sends_first.snoc (a := .gaveUp first) ⟨by simp, by simp, by simp⟩).snoc
+    ⟨by simp, first, rfl, rfl, .inr ⟨by simp, (told_member false).symm⟩⟩
+
+/-- E28: a retry makes a second event with its own id and the next number. -/
+def retried : List (Action Event Reply) :=
+  [.attempt first, .gaveUp first, .reply ⟨0, asks, .result (.error true)⟩, .attempt second,
+    .acked second, .reply ⟨1, asks, .result (.member 1)⟩]
+
+theorem e28_retry : (service checker 10 0).Run retried := by
+  refine ((e27_store_down.snoc (a := .attempt second) ?_).snoc (a := .acked second) ?_).snoc ?_
+  · exact sends_second rfl
+  · exact ⟨by simp, by simp, by simp [events_differ]⟩
+  · exact ⟨by simp, second, rfl, rfl, .inl ⟨by simp, (told_member true).symm⟩⟩
+
+/-- E28: the event the service gave up on may be stored all the same, for a verdict
+nobody received, and that meets A4. -/
+theorem e28_stored_after_giving_up :
+    Durable retried (fun e => e = first ∨ e = second) := by
+  intro e mem
+  simp [retried] at mem
+  exact .inr mem
+
+/-- G19: the reply is the same, and the event says whether the caller was found not
+to be a checker or that couldn't be settled. -/
 theorem refusals_say_why :
     let unread := at_ 1 ⟨fun n => .ok ((rules n).map (·, 0)), fun _ => .failed⟩
     let unknown := at_ 1 ⟨fun _ => .failed, (store rules facts).facts⟩
-    refusedBecause now (probe (viewers file)) = some .notChecker ∧
+    refusedBecause now (probe (viewers file)) = some notChecker ∧
       answer unread (probe (viewers file)) = none ∧
-      refusedBecause unread (probe (viewers file)) = some (.unsettled [.failedRead]) ∧
+      refusedBecause unread (probe (viewers file)) = some unsettled ∧
       answer unknown (probe (viewers file)) = none ∧
-      refusedBecause unknown (probe (viewers file)) = some (.unsettled [.failedRead]) := by
+      refusedBecause unknown (probe (viewers file)) = some (.unasked 1 .failedRead) := by
   decide
 
-/-- One refused request: the filter's check, recorded and returned, and then the
-refusal and its event, which is recorded or given up on. -/
-theorem refuses {t : List (Action Entry Reply)} (run : (service checker 10 0).Run t)
+/-- One refused request: its event, recorded or given up on, and then the
+refusal. -/
+theorem refuses {t : List (Action Event Reply)} (run : (service checker 10 0).Run t)
     (n : Subjectset) (is : n = viewers file ∨ n = owners file) (i : Nat)
-    (ids : ∀ e ∈ events t, e.id < i) (fate : Action Entry Reply)
-    (ends : fate = .acked (.refusal (refusalOf n (i + 1) ((events t).length + 1))) ∨
-      fate = .gaveUp (.refusal (refusalOf n (i + 1) ((events t).length + 1)))) :
-    (service checker 10 0).Run (t ++ [.attempt (.filter (filtered n i (events t).length)),
-      .acked (.filter (filtered n i (events t).length)),
-      .reply (.result ⟨(events t).length, filterAsks n, .notMember 1⟩),
-      .attempt (.refusal (refusalOf n (i + 1) ((events t).length + 1))), fate,
-      .reply (.refused ((events t).length + 1) (probe n))]) := by
+    (ids : ∀ e ∈ events t, e.id < i) (fate : Action Event Reply)
+    (ends : fate = .acked (eventOf (probe n) i (events t).length) ∨
+      fate = .gaveUp (eventOf (probe n) i (events t).length)) :
+    (service checker 10 0).Run (t ++ [.attempt (eventOf (probe n) i (events t).length), fate,
+      .reply ⟨(events t).length, probe n, .refused⟩]) := by
   generalize length : (events t).length = k at ends ⊢
-  have unsent : ∀ a ∈ t, a ≠ .acked (.refusal (refusalOf n (i + 1) (k + 1))) ∧
-      a ≠ .gaveUp (.refusal (refusalOf n (i + 1) (k + 1))) := by
+  have new : ∀ a ∈ t, a ≠ .acked (eventOf (probe n) i k) ∧ a ≠ .gaveUp (eventOf (probe n) i k) := by
     intro a mem
     constructor <;> rintro rfl
     all_goals
-      have sent := run.sent (e := .refusal (refusalOf n (i + 1) (k + 1)))
+      have sent := run.sent (e := eventOf (probe n) i k)
         (by first | exact .inl mem | exact .inr mem)
       have below := ids _ (mem_events.2 sent)
-      change i + 1 < i at below
+      change i < i at below
       omega
-  have unreturned : ∀ b, .reply (.result b) ∈ t → b.number < k := by
+  have unreturned : ∀ b, .reply b ∈ t → b.number < k := by
     intro b mem
-    obtain ⟨before, after, rfl, _, e, found, kind, how⟩ := run.enabled mem
-    have sent := how.sent run.stopped
-    have below := run.number_lt (mem_events.2 (List.mem_append_left _ sent))
-    have same : (service checker 10 0).number e = b.number := by
-      rcases kind with rfl | rfl <;> exact how.1
-    omega
-  have unrefused : ∀ j r, .reply (.refused j r) ∈ t → j < k := by
-    intro j r mem
     obtain ⟨before, after, rfl, _, e, number, _, how⟩ := run.enabled mem
-    have sent := run.stopped.sent how
+    have sent := run.stopped.sent (how.imp And.left And.left)
     have below := run.number_lt (mem_events.2 (List.mem_append_left _ sent))
     change e.number < _ at below
     omega
-  have own : (filtered n i k).id = i ∧ (filtered n i k).number = k ∧
-      (filtered n i k).check = filterAsks n := event_fixed ..
-  have found : (filtered n i k).result = .notMember 1 := by
-    rcases is with rfl | rfl <;> rfl
-  have new : ∀ a ∈ t, a ≠ .acked (.filter (filtered n i k)) ∧
-      a ≠ .gaveUp (.filter (filtered n i k)) := by
-    intro a mem
-    constructor <;> rintro rfl
-    all_goals
-      have sent := run.sent (e := .filter (filtered n i k))
-        (by first | exact .inl mem | exact .inr mem)
-      have below := ids _ (mem_events.2 sent)
-      change (filtered n i k).id < i at below
-      omega
-  have one := run.snoc (a := Action.attempt (Entry.filter (filtered n i k)))
-    ⟨⟨now, probe n, 1, filterAsks n, rfl, (probes_refused n is).1,
-        by change _ = event 10 now.filter _ (filtered n i k).id 0 (filtered n i k).number
-           rw [own.1, own.2.1]; rfl⟩,
-      own.2.1.trans length.symm, fun e mem same => by
-        have below := ids e mem
-        change e.id = (filtered n i k).id at same
-        omega⟩
-  have two := one.snoc (a := Action.acked (Entry.filter (filtered n i k)))
-    ⟨by simp, fun h => by
-      rcases List.mem_append.1 h with h | h
-      · exact (new _ h).1 rfl
-      · simp at h,
-    fun h => by
-      rcases List.mem_append.1 h with h | h
-      · exact (new _ h).2 rfl
-      · simp at h⟩
-  have three := two.snoc (a := Action.reply (Reply.result ⟨k, filterAsks n, .notMember 1⟩))
-    ⟨fun b mem => by
-      simp at mem
-      exact Nat.ne_of_lt (unreturned b mem),
-    .filter (filtered n i k), filtered n i k, .inl rfl, own.2.1, own.2.2,
-    .inl ⟨by simp, found⟩⟩
-  have sent : events (t ++ [.attempt (.filter (filtered n i k))] ++
-      [.acked (.filter (filtered n i k))] ++
-      [.reply (.result ⟨k, filterAsks n, .notMember 1⟩)]) =
-      events t ++ [.filter (filtered n i k)] := by
-    simp [events, Action.attempted]
-  have four := three.snoc (a := Action.attempt (Entry.refusal (refusalOf n (i + 1) (k + 1))))
-    ⟨⟨now, true, rfl, (probes_refused n is).2, fun c asked => by
-        obtain rfl : filterAsks n = c := Except.ok.inj ((probes_refused n is).1.symm.trans asked)
-        refine ⟨filtered n i k, ?_, by simp, by simp, ?_⟩
-        · change _ = event 10 now.filter _ (filtered n i k).id 0 (filtered n i k).number
-          rw [own.1, own.2.1]; rfl
-        · rw [own.2.1, found]
-          simp [handedBack], rfl⟩,
-      by
-        rw [sent]
-        simp [service, Entry.number, refusalOf, length],
-      fun e mem same => by
-        rw [sent] at mem
-        change e.id = i + 1 at same
-        rcases List.mem_append.1 mem with mem | mem
-        · have := ids e mem
-          omega
-        · rw [List.mem_singleton.1 mem] at same
-          change (filtered n i k).id = i + 1 at same
-          omega⟩
-  have five := four.snoc (a := fate) (by
-    have pending : Pending (t ++ [.attempt (.filter (filtered n i k))] ++
-        [.acked (.filter (filtered n i k))] ++
-        [.reply (.result ⟨k, filterAsks n, .notMember 1⟩)] ++
-        [.attempt (.refusal (refusalOf n (i + 1) (k + 1)))])
-        (.refusal (refusalOf n (i + 1) (k + 1))) := by
+  have one := run.snoc (a := Action.attempt (eventOf (probe n) i k))
+    ⟨⟨now, probe n, rfl⟩, length.symm, fun e mem same => by
+      have below := ids e mem
+      change e.id = i at same
+      omega⟩
+  have two := one.snoc (a := fate) (by
+    have pending : Pending (t ++ [.attempt (eventOf (probe n) i k)]) (eventOf (probe n) i k) := by
       refine ⟨by simp, fun h => ?_, fun h => ?_⟩ <;> simp at h
-      · exact (unsent _ h).1 rfl
-      · exact (unsent _ h).2 rfl
+      · exact (new _ h).1 rfl
+      · exact (new _ h).2 rfl
     rcases ends with rfl | rfl <;> exact pending)
-  have six := five.snoc (a := Action.reply (Reply.refused (k + 1) (probe n)))
-    ⟨fun r' mem => by
-      rcases ends with rfl | rfl <;> simp at mem <;>
-        exact absurd (unrefused _ _ mem) (by omega),
-    refusalOf n (i + 1) (k + 1), rfl, rfl, by rcases ends with rfl | rfl <;> simp⟩
-  simpa using six
+  have refused : ∀ recorded, Answer.refused = told recorded (eventOf (probe n) i k).question := by
+    intro recorded
+    change _ = told recorded (serve checker 10 now (probe n))
+    rw [(probes_refused n is).1]
+    rfl
+  have three := two.snoc (a := Action.reply ⟨k, probe n, .refused⟩)
+    ⟨fun b mem => by
+      rcases ends with rfl | rfl <;> simp at mem <;> exact Nat.ne_of_lt (unreturned b mem),
+    eventOf (probe n) i k, rfl, rfl, by
+      rcases ends with rfl | rfl
+      · exact .inl ⟨by simp, refused _⟩
+      · exact .inr ⟨by simp, refused _⟩⟩
+  simpa using three
 
-/-- E47: each refusal has an event that names who asked and what. The second
+/-- E47, E27: each refusal has an event that names who asked and what. The second
 couldn't be recorded, and mallory is refused all the same. -/
 theorem e47_refusals_recorded :
     (service checker 10 0).Run
-      [.attempt (.filter (filtered (viewers file) 100 0)),
-        .acked (.filter (filtered (viewers file) 100 0)),
-        .reply (.result ⟨0, filterAsks (viewers file), .notMember 1⟩),
-        .attempt (.refusal (refusalOf (viewers file) 101 1)),
-        .acked (.refusal (refusalOf (viewers file) 101 1)),
-        .reply (.refused 1 (probe (viewers file))),
-        .attempt (.filter (filtered (owners file) 102 2)),
-        .acked (.filter (filtered (owners file) 102 2)),
-        .reply (.result ⟨2, filterAsks (owners file), .notMember 1⟩),
-        .attempt (.refusal (refusalOf (owners file) 103 3)),
-        .gaveUp (.refusal (refusalOf (owners file) 103 3)),
-        .reply (.refused 3 (probe (owners file)))] := by
+      [.attempt (eventOf (probe (viewers file)) 100 0),
+        .acked (eventOf (probe (viewers file)) 100 0),
+        .reply ⟨0, probe (viewers file), .refused⟩,
+        .attempt (eventOf (probe (owners file)) 101 1),
+        .gaveUp (eventOf (probe (owners file)) 101 1),
+        .reply ⟨1, probe (owners file), .refused⟩] := by
   have one := refuses (t := []) run_nil (viewers file) (.inl rfl) 100 (by simp [events]) _ (.inl rfl)
-  have ids : ∀ a b : Nat, (filtered (viewers file) a b).id = a := fun _ _ => (event_fixed ..).1
-  refine refuses one (owners file) (.inr rfl) 102 (fun e mem => ?_) _ (.inr rfl)
+  refine refuses one (owners file) (.inr rfl) 101 (fun e mem => ?_) _ (.inr rfl)
   simp [events, Action.attempted] at mem
-  rcases mem with rfl | rfl
-  · change (filtered (viewers file) 100 0).id < 102
-    rw [ids]; omega
-  · change 101 < 102
-    omega
+  subst mem
+  change 100 < 101
+  omega
+
+/-- E52: alice is told the same of `stranger`, whom Sungma has no record of, and of
+mallory, who isn't a member. -/
+theorem e52_two_that_look_alike :
+    let toldOf (s : Subject) := told true (serve checker 10 now (asks (viewers file) s))
+    toldOf (.identity "stranger") = .result (.notMember 1) ∧
+      toldOf mallory = toldOf (.identity "stranger") := by
+  have is : ∀ s, answer now (asks (viewers file) s) = some (.notMember 1) →
+      told true (serve checker 10 now (asks (viewers file) s)) = .result (.notMember 1) := by
+    intro s h
+    obtain ⟨f, served, result⟩ := Option.map_eq_some_iff.1 h
+    rw [served]
+    exact congrArg Answer.result result
+  have stranger := is (.identity "stranger") (by decide)
+  exact ⟨stranger, (is mallory (by decide)).trans stranger.symm⟩
+
+/-! ## Attempts without a valid token: E41 -/
 
 def tokenless (address : String) : Refusals.Attempt := ⟨0, address, .missing, none, .inl rfl⟩
 
@@ -421,8 +449,8 @@ theorem e31_answered_at_100 :
 /-- E31: at 102 she is refused, whatever a store that agrees with the history
 there gives. -/
 theorem e31_refused_at_102 (St : Store)
-    (c : (snapshot (log e31) 102).Completes St.answers.reads) (recorded : Bool) :
-    serve checker 10 (at_ 102 St) (probe (viewers file)) recorded = none := by
+    (c : (snapshot (log e31) 102).Completes St.answers.reads) :
+    serve checker 10 (at_ 102 St) (probe (viewers file)) = none := by
   refine not_a_checker_is_refused (R := 102) rfl c fun _ _ _ => not_in_of_this (fun e hr => ?_)
     fun u h => ?_
   · exact (Option.some.inj (e31_unchanged.rules_of_rule (fun _ k => k) hr)).symm
@@ -432,7 +460,7 @@ theorem e31_refused_at_102 (St : Store)
 /-- E31: membership read at 100 and the question at 102 would tell her of bob,
 added after she stopped being a checker. -/
 theorem e31_two_revisions_leak :
-    (evaluate at100 10 (filterAsks (viewers file)).question 100).result = .member 100 ∧
+    (evaluate at100 10 (filterAsks (viewers file)) 100).result = .member 100 ∧
       (evaluate at102 10 (probe (viewers file)).question 102).result = .member 102 := by
   decide
 
@@ -440,11 +468,10 @@ theorem e31_two_revisions_leak :
 `team:eng#member` at 15, and by E18's history the namespace `team` is retired and
 declared again, so at 35 she is refused. -/
 theorem retired_team_membership_is_not_passed_on (St : Store)
-    (c : (snapshot (log e18) 35).Completes St.answers.reads) (q : Question) (none_ : q.floor = none)
-    (recorded : Bool) :
-    serve checker 10 (at_ 35 St) ⟨alice, q⟩ recorded = none :=
+    (c : (snapshot (log e18) 35).Completes St.answers.reads) (q : Question) (none_ : q.floor = none) :
+    serve checker 10 (at_ 35 St) ⟨alice, q⟩ = none :=
   not_a_checker_is_refused (R := 35)
-    (by simp [Service.chosen, Library.chosen, choose, at_, Moment.both, moment, none_]) c fun _ _ _ isIn =>
+    (by simp [Service.chosen, choose, at_, Moment.both, moment, none_]) c fun _ _ _ isIn =>
     Snapshot.not_in_and_out _ _ _ ⟨isIn, e18_refers_to_the_first_relation.2.2⟩
 
 /-! ## Checkers of a retired relation -/
@@ -471,14 +498,14 @@ def askedAt (R : Nat) : Service.Moment :=
 /-- G12, E48: she is let through at 15, and refused once the relation is retired
 and once another of its name is declared. -/
 theorem retired_viewer_checker_is_refused :
-    answer (askedAt 15) asks true ofViewer = some (.notMember 15) ∧
-      answer (askedAt 25) asks true ofViewer = none ∧
-      answer (askedAt 35) asks true ofViewer = none ∧
-      refusedBecause (askedAt 35) asks true ofViewer = some .notChecker := by
+    answer (askedAt 15) asks ofViewer = some (.notMember 15) ∧
+      answer (askedAt 25) asks ofViewer = none ∧
+      answer (askedAt 35) asks ofViewer = none ∧
+      refusedBecause (askedAt 35) asks ofViewer = some (notChecker 35) := by
   decide
 
 /-- The hypotheses of `retired_checkers_are_refused` hold together. -/
-theorem retired_checkers_instance : serve ofViewer 10 (askedAt 35) asks true = none := by
+theorem retired_checkers_instance : serve ofViewer 10 (askedAt 35) asks = none := by
   refine retired_checkers_are_refused (p := 0) (k := 30) (x := viewer) (R := 35)
     (S := ⟨withCheckers, fun n s => n = viewerCheckers 0 ∧ s = alice⟩) rfl ⟨?_, ?_, ?_⟩ rfl
     (by decide) (fun _ _ h => h.1) fun e h => (Option.some.inj h).symm
@@ -525,7 +552,7 @@ mallory is acknowledged at instant 101, a check starts at 200, and the floor she
 sends, 50, is one at which she was a checker. -/
 theorem former_checker_instance :
     serve checker 10 (at_ 101 (store declared [(members eng, alice)]))
-      ⟨mallory, ⟨viewers file, bob, some 50⟩⟩ true = none := by
+      ⟨mallory, ⟨viewers file, bob, some 50⟩⟩ = none := by
   refine former_checker_is_refused (acked := fun r t => r = 101 ∧ t = 101)
     (start := 200) (v := 101) (t := 101) (R := 101) (h := log stillAsks)
     (fun l h => ?_) rfl (store_agrees stillAsks_unchanged stillAsks_at_101) ⟨rfl, rfl⟩ (by decide)
@@ -542,7 +569,7 @@ theorem former_checker_instance :
 /-- A checker lost by namespace versions: `team` is retired at 20, which is
 acknowledged at instant 20, and alice asks at 200. -/
 theorem namespace_former_checker_is_refused :
-    serve checker 10 (at_ 35 teamAt35) asks true = none := by
+    serve checker 10 (at_ 35 teamAt35) asks = none := by
   refine former_checker_is_refused (acked := fun r t => r = 20 ∧ t = 20)
     (start := 200) (v := 20) (t := 20) (R := 35) (h := log e18)
     (fun l h => ?_) rfl (teamAt35_reflects.completes e18_consistent.oneVersion) ⟨rfl, rfl⟩

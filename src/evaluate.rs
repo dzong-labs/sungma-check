@@ -1,9 +1,10 @@
 use std::{collections::HashMap, error::Error, fmt, mem, ops::RangeFrom};
 
 use crate::{
-    Bytecode, Fact, FactReader, NameId, ReadError, RelationReader, Revision, Rewrite, Subject,
-    Subjectset,
+    Bytecode, Fact, FactReader, NameId, ReadError, Reason, RelationReader, Revision, Rewrite,
+    Subject, Subjectset,
     reads::{List, Reads, Rule, relation_of},
+    reason::write_no_verdict,
     solve::{Walked, solve},
     term::{Node, Proof, Term, Terms, Value},
 };
@@ -41,6 +42,18 @@ impl EvaluationError {
         self.failed_read
     }
 
+    pub(crate) fn reasons(self) -> Vec<Reason> {
+        [
+            (self.failed_read, Reason::FailedRead),
+            (self.bad_data, Reason::BadData),
+            (self.limit_passed, Reason::Limit),
+            (self.contradictory(), Reason::Contradictory),
+        ]
+        .into_iter()
+        .filter_map(|(met, reason)| met.then_some(reason))
+        .collect()
+    }
+
     pub(crate) fn note(&mut self, error: &ReadError) {
         match error {
             ReadError::Failed(_) => self.failed_read = true,
@@ -51,16 +64,7 @@ impl EvaluationError {
 
 impl fmt::Display for EvaluationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let reasons: Vec<_> = [
-            (self.failed_read, "a read failed"),
-            (self.bad_data, "a read gave bad data"),
-            (self.limit_passed, "the depth limit was passed"),
-            (self.contradictory(), "the membership is contradictory"),
-        ]
-        .into_iter()
-        .filter_map(|(met, reason)| met.then_some(reason))
-        .collect();
-        write!(f, "no verdict: {}", reasons.join(", "))
+        write_no_verdict(f, &self.reasons())
     }
 }
 

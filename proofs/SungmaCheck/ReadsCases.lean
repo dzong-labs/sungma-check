@@ -81,7 +81,7 @@ theorem e23_failed_read_that_does_not_matter :
 /-- E23: so Check answers. -/
 theorem e23_answered {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
     {R : Nat} (at_ : c.revision = some R)
-    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded)
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited)
     (set : c.question.set = viewers file) :
     (c.got = failing editorOrOwner "editor" e23 → c.question.subject = alice →
       c.result = .member R) ∧
@@ -91,11 +91,11 @@ theorem e23_answered {calls : Call → Prop} (meets : Meets calls) {c : Call} (h
       c.result = .notMember R) := by
   obtain ⟨union, inter, excl⟩ := e23_failed_read_that_does_not_matter
   refine ⟨fun got subject =>
-      decided_in_answers_member meets.complete meets.decides hc at_ accepts limit recorded ?_,
+      decided_in_answers_member meets.complete meets.decides hc at_ accepts limit ?_,
     fun got subject =>
-      decided_out_answers_not_member meets.sound meets.decides hc at_ accepts limit recorded ?_,
+      decided_out_answers_not_member meets.sound meets.decides hc at_ accepts limit ?_,
     fun got subject =>
-      decided_out_answers_not_member meets.sound meets.decides hc at_ accepts limit recorded ?_⟩ <;>
+      decided_out_answers_not_member meets.sound meets.decides hc at_ accepts limit ?_⟩ <;>
   rw [got, set, subject] <;> assumption
 
 def ownerNotBanned : Rewrite := .excl (.computed "owner") right
@@ -194,11 +194,11 @@ give an error that says to retry, and nothing else. -/
 theorem e35_member_or_retry {c : Call} (failed : c.failedRead) (got : c.got = noSuchParent)
     (set : c.question.set = viewers file) (subject : c.question.subject = alice)
     {R : Nat} (at_ : c.revision = some R)
-    (accepts : c.question.Accepts R) (limit : ¬ c.limited) (recorded : c.recorded) :
+    (accepts : c.question.Accepts R) (limit : ¬ c.limited) :
     Meets (· = c) ↔ c.result = .member R ∧ c.Cites ∨ c.result = .error true := by
   obtain ⟨isIn, undecided⟩ := e35_in_every_completion_but_undecided
   rw [← got, ← set, ← subject] at isIn undecided
-  exact member_or_retry isIn undecided failed at_ accepts limit recorded
+  exact member_or_retry isIn undecided failed at_ accepts limit
 
 def editorOrOwnerNotEditor : Rewrite :=
   .union (.computed "editor") (.excl (.computed "owner") (.computed "editor"))
@@ -365,10 +365,10 @@ theorem e20_says_retry {calls : Call → Prop} (meets : Meets calls) {c : Call} 
 to retry. -/
 theorem e25_limit_passed {calls : Call → Prop} (meets : Meets calls) {c : Call} (hc : calls c)
     (limited : c.limited) : ∃ retry, c.result = .error retry ∧
-      (¬ c.failedRead → c.Accepts → c.recorded → retry = false) := by
+      (¬ c.failedRead → c.Accepts → retry = false) := by
   obtain ⟨retry, h⟩ := limit_gets_error meets.noGuesses hc limited
-  exact ⟨retry, h, fun reads accepts recorded =>
-    lasting_error_says_no_retry meets.saysWhenToRetry hc reads accepts.not_ahead recorded h⟩
+  exact ⟨retry, h, fun reads accepts =>
+    lasting_error_says_no_retry meets.saysWhenToRetry hc reads accepts.not_ahead h⟩
 
 /-- E25: when the same question over the same reads gives a verdict twice, in
 whatever order each was evaluated, the verdict is the same one. -/
@@ -384,11 +384,5 @@ theorem e25_same_verdict {calls : Call → Prop} (meets : Meets calls) {c₁ c�
     (fun c h => meets.latest c ?_) (.inl rfl) (.inr rfl) (by rw [question]) (by rw [question])
     a₁ a₂
   all_goals rcases h with rfl | rfl <;> assumption
-
-/-- E27: with the event store down, the caller gets an error that says to
-retry. -/
-theorem e27_event_store_down {calls : Call → Prop} (meets : Meets calls) {c : Call}
-    (hc : calls c) (down : ¬ c.recorded) : c.result = .error true :=
-  unrecorded_says_retry meets.noGuesses meets.saysWhenToRetry hc down
 
 end SungmaCheck.Cases

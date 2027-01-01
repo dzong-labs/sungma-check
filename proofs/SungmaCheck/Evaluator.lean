@@ -263,8 +263,7 @@ def ahead (q : Question) (R : Nat) : Bool := q.floor.any (R < ·)
 def search (St : Store) (limit : Nat) (q : Question) (R : Nat) : List Subjectset × Bool :=
   if ahead q R then ([], false) else explore St.answers q.set limit []
 
-/-- The result of `q` at the revision `R`, given that the event can be
-recorded. -/
+/-- The result of `q` at the revision `R`. -/
 def evaluate (St : Store) (limit : Nat) (q : Question) (R : Nat) : Outcome :=
   let A := St.answers
   let (V, limited) := search St limit q R
@@ -1334,10 +1333,9 @@ theorem says (St : Store) (limit : Nat) (q : Question) (R : Nat) (Q : Reads)
         · rw [eq] at h ⊢
           exact errorRetry again h
 
-/-- The call an evaluation makes. `recorded` says whether the event was, and `S`
-fills in what the reads not made, and those that gave no answer, would have
-returned. -/
-def call (St : Store) (limit : Nat) (q : Question) (R : Nat) (recorded : Bool) (S : Snapshot)
+/-- The call an evaluation makes. `S` fills in what the reads not made, and those
+that gave no answer, would have returned. -/
+def call (St : Store) (limit : Nat) (q : Question) (R : Nat) (S : Snapshot)
     (completes : S.Completes (made St (evaluate St limit q R).followed)) : Call where
   question := q
   revision := some R
@@ -1351,96 +1349,74 @@ def call (St : Store) (limit : Nat) (q : Question) (R : Nat) (recorded : Bool) (
     got_of_all_known (Bool.eq_false_iff.2 failed) (Bool.eq_false_iff.2 bad) completes
   unread := fun none_ => (nomatch none_)
   limited := (evaluate St limit q R).limited = true
-  recorded := recorded = true
-  result := if recorded then (evaluate St limit q R).result else .error true
+  result := (evaluate St limit q R).result
   grounds := (evaluate St limit q R).grounds
 
 /-- Every call the evaluator can make, over every store. -/
 def Calls (c : Call) : Prop :=
-  ∃ St limit q R recorded S completes, c = call St limit q R recorded S completes
+  ∃ St limit q R S completes, c = call St limit q R S completes
 
-theorem call_accepts (St : Store) (limit : Nat) (q : Question) (R : Nat) (recorded : Bool)
+theorem call_accepts (St : Store) (limit : Nat) (q : Question) (R : Nat)
     (S : Snapshot) (completes : S.Completes (made St (evaluate St limit q R).followed)) :
-    (call St limit q R recorded S completes).Accepts ↔ q.Accepts R :=
+    (call St limit q R S completes).Accepts ↔ q.Accepts R :=
   ⟨fun ⟨_, at_, accepts⟩ => by cases at_; exact accepts, fun accepts => ⟨R, rfl, accepts⟩⟩
-
-theorem verdict_recorded {recorded : Bool} {r verdict : Result} {T : Nat}
-    (v : verdict = .member T ∨ verdict = .notMember T)
-    (h : (if recorded then r else .error true) = verdict) : recorded = true ∧ r = verdict := by
-  cases recorded with
-  | true => exact ⟨rfl, h⟩
-  | false => rcases v with rfl | rfl <;> cases h
 
 /-- What each verdict comes with gives G1, G2, G3, G4 and G6. -/
 theorem meets_of_verdicts {C : Call → Prop}
     (facts : ∀ c, C c →
       (∀ T, c.result = .member T → (c.revision = some T ∧ c.question.Accepts T) ∧ ¬ c.limited ∧
-        c.recorded ∧ c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
+        c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
       (∀ T, c.result = .notMember T → (c.revision = some T ∧ c.question.Accepts T) ∧
-        ¬ c.limited ∧ c.recorded ∧ c.got.DecidedOut c.question.set c.question.subject)) :
+        ¬ c.limited ∧ c.got.DecidedOut c.question.set c.question.subject)) :
     Sound C ∧ Complete C ∧ Grounded C ∧ Latest C ∧ NoGuesses C := by
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · intro c hc T h
-    exact Reads.decidedIn_in c.completes ((facts c hc).1 T h).2.2.2.1
+    exact Reads.decidedIn_in c.completes ((facts c hc).1 T h).2.2.1
   · intro c hc T h
-    exact Reads.decidedOut_out c.completes ((facts c hc).2 T h).2.2.2
+    exact Reads.decidedOut_out c.completes ((facts c hc).2 T h).2.2
   · intro c hc T h
-    exact ((facts c hc).1 T h).2.2.2.2
+    exact ((facts c hc).1 T h).2.2.2
   · intro c hc T h
     rcases h with h | h
     · exact ((facts c hc).1 T h).1
     · exact ((facts c hc).2 T h).1
   · intro c hc
-    refine ⟨fun T h S hS => Reads.decidedIn_in hS ((facts c hc).1 T h).2.2.2.1,
-      fun T h S hS => Reads.decidedOut_out hS ((facts c hc).2 T h).2.2.2, fun T h => ?_⟩
+    refine ⟨fun T h S hS => Reads.decidedIn_in hS ((facts c hc).1 T h).2.2.1,
+      fun T h S hS => Reads.decidedOut_out hS ((facts c hc).2 T h).2.2, fun T h => ?_⟩
     rcases h with h | h
-    · exact ⟨((facts c hc).1 T h).2.1, ((facts c hc).1 T h).2.2.1⟩
-    · exact ⟨((facts c hc).2 T h).2.1, ((facts c hc).2 T h).2.2.1⟩
+    · exact ((facts c hc).1 T h).2.1
+    · exact ((facts c hc).2 T h).2.1
 
 /-- The evaluator's calls meet G1, G2, G3, G4, G6, G9 and G14, over every store,
 limit, question and revision. -/
 theorem meets : Meets Calls := by
   have facts : ∀ c, Calls c →
       (∀ T, c.result = .member T → (c.revision = some T ∧ c.question.Accepts T) ∧ ¬ c.limited ∧
-        c.recorded ∧ c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
+        c.got.DecidedIn c.question.set c.question.subject ∧ c.Cites) ∧
       (∀ T, c.result = .notMember T → (c.revision = some T ∧ c.question.Accepts T) ∧
-        ¬ c.limited ∧ c.recorded ∧ c.got.DecidedOut c.question.set c.question.subject) := by
-    rintro _ ⟨St, limit, q, R, recorded, S, completes, rfl⟩
+        ¬ c.limited ∧ c.got.DecidedOut c.question.set c.question.subject) := by
+    rintro _ ⟨St, limit, q, R, S, completes, rfl⟩
     have sound := says St limit q R (got St (evaluate St limit q R).followed S) (got_agrees _ _ _)
     refine ⟨fun T h => ?_, fun T h => ?_⟩
-    · obtain ⟨rec, h⟩ := verdict_recorded (.inl rfl) h
-      obtain ⟨rfl, accepts, limit, isIn, cites⟩ := sound.member T h
-      exact ⟨⟨rfl, accepts⟩, Bool.eq_false_iff.1 limit, rec, isIn, cites⟩
-    · obtain ⟨rec, h⟩ := verdict_recorded (.inr rfl) h
-      obtain ⟨rfl, accepts, limit, isOut⟩ := sound.notMember T h
-      exact ⟨⟨rfl, accepts⟩, Bool.eq_false_iff.1 limit, rec, isOut⟩
+    · obtain ⟨rfl, accepts, limit, isIn, cites⟩ := sound.member T h
+      exact ⟨⟨rfl, accepts⟩, Bool.eq_false_iff.1 limit, isIn, cites⟩
+    · obtain ⟨rfl, accepts, limit, isOut⟩ := sound.notMember T h
+      exact ⟨⟨rfl, accepts⟩, Bool.eq_false_iff.1 limit, isOut⟩
   obtain ⟨g1, g2, g3, g4, g6⟩ := meets_of_verdicts facts
   refine ⟨g1, g2, g3, g4, g6, ?_, ?_⟩
-  · rintro _ ⟨St, limit, q, R, recorded, S, completes, rfl⟩ T decides at_ accepts unlimited rec
+  · rintro _ ⟨St, limit, q, R, S, completes, rfl⟩ T decides at_ accepts unlimited
     cases at_
     have sound := says St limit q R (got St (evaluate St limit q R).followed S) (got_agrees _ _ _)
-    change recorded = true at rec
-    change (if recorded then (evaluate St limit q R).result else .error true).AnswersAt R
-    rw [ite_eq_left rec]
     exact sound.decides decides accepts (Bool.eq_false_iff.2 unlimited)
-  · rintro _ ⟨St, limit, q, R, recorded, S, completes, rfl⟩ again h
+  · rintro _ ⟨St, limit, q, R, S, completes, rfl⟩ again h
     have sound := says St limit q R (made St (evaluate St limit q R).followed) (made_agrees _ _)
-    cases recorded with
-    | false =>
-      cases h
-      exact ⟨fun _ => .inr (.inr Bool.false_ne_true), fun _ => rfl⟩
-    | true =>
-      rw [Call.ahead_iff (R := R) rfl]
-      refine (sound.retry again h).trans ⟨fun x => x.imp id .inl, fun x => ?_⟩
-      rcases x with x | x | x
-      · exact .inl x
-      · exact .inr x
-      · exact (x rfl).elim
+    rw [Call.ahead_iff (R := R) rfl]
+    exact sound.retry again h
 
 /-- Any store and question have a call, so `meets` leaves none out. -/
-theorem has_call (St : Store) (limit : Nat) (q : Question) (R : Nat) (recorded : Bool) :
-    ∃ S completes, Calls (call St limit q R recorded S completes) :=
-  ⟨_, Reads.least_completes _, St, limit, q, R, recorded, _, _, rfl⟩
+theorem has_call (St : Store) (limit : Nat) (q : Question) (R : Nat) :
+    ∃ S completes, Calls (call St limit q R S completes) :=
+  ⟨_, Reads.least_completes _, St, limit, q, R, _, _, rfl⟩
 
 /-! ## Beyond `Meets` -/
 

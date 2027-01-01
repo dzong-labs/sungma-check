@@ -7,9 +7,9 @@ status: evolving
 
 # Check service assume-guarantee
 
-The Check service takes a question over REST or gRPC, authorizes the caller, and answers with what the [Check library](check-assume-guarantee.md) gives. The library evaluates the question and records its event. The service finds out who the caller and the subject are, refuses a request it can't answer, and records the refusal.
+The Check service takes a question over REST or gRPC, authorizes the caller, and answers with what the [Check library](check-assume-guarantee.md) gives. The library evaluates the question. The service finds out who the caller and the subject are, refuses a request it can't answer, and records an event before it answers.
 
-The service rests on [the library's guarantees](check-assume-guarantee.md#guarantees), and the result it returns is the library's, so what they say of a result holds for the service's callers. They aren't repeated here. The two documents share one run of G, A and E numbers, and each number is in one of them. Words follow [Sungma's glossary](https://github.com/dzong-labs/Sungma/tree/main/docs/glossary).
+The service rests on [the library's guarantees](check-assume-guarantee.md#guarantees), and the answer it gives is taken from the library's result, so what they say of a verdict or an error holds for the service's callers, with one exception. When the event isn't recorded, the caller gets an error that says to retry ([G10](#guarantees)), whatever the library returned. So [G9](check-assume-guarantee.md#guarantees) then owes the caller no verdict, and a failure to record joins the causes for which [G14](check-assume-guarantee.md#guarantees) says to retry. The library's guarantees aren't repeated here. The two documents share one run of G, A and E numbers, and each number is in one of them. Words follow [Sungma's glossary](https://github.com/dzong-labs/Sungma/tree/main/docs/glossary).
 
 This says what the service must do.
 
@@ -18,10 +18,12 @@ This says what the service must do.
 The symbols and the words of [the library's model](check-assume-guarantee.md#model) carry over, *caller* excepted.
 
 - A *caller* is the service that sends the request to the Check service. A person asks through a service, and is then the subject and not the caller.
-- A *request* is a question sent to the service, with a token for the caller and one for the subject. These tokens name identities. A *revision token* names a revision, and is another thing.
+- A *request* is a question sent to the service, with a token for the caller and one for the subject. These tokens name identities. It is *well formed* when its question keeps to the grammar and the size limits. A *revision token* names a revision, and is another thing.
 - A *checker* of a relation is a member of that relation's `checker` subjectset. For the relation `r` of namespace `N`, that is `sungma.check:N/r#checker`. By [Sungma's authorization spec](https://github.com/dzong-labs/Sungma/blob/main/docs/specs/sungma-authorization.md), a caller is one when a fact names it, itself or through a group, for the relation or for the whole of `N`, and no `excluded` fact names it for the relation, for `N` or for all of Check.
 - The *filter* stands in front of the service's handlers. It authorizes the caller, by a call to the library that asks whether the caller is a checker of the relation in the question. That call is one check, and the caller's question is another.
-- A *refusal* is what the caller gets when the service ends a request before there is a result. It isn't a result, and it has an event of its own (G19).
+- An *answer* is what the caller gets of its question's result: the verdict with the revision token of `R`, or an error, which says only whether to retry.
+- A *refusal* is what the caller gets when the service ends a request without putting its question to the library. It isn't an answer.
+- An *event* is the record of a request. G19 says what it holds when the request isn't well formed, or has no valid token for the caller or for the subject. For any other request, it holds the request: its id, when it was received, the caller's identity and the question. It holds the result of the filter's check and that of the question's, each a decision or an error, with its grounds and reasons as [the library](check-assume-guarantee.md#model) returned them. Where the filter had no relation to ask about, because none of the name is live or that couldn't be read, the event says so in place of its result, and names the `R` at which that was so. A refused request has no result for its question. When there is no `R` to read at, the filter makes no check, and the event has only the question's error. The caller and the question are held as text. Each event has an id, the id of the process that made it, and that process's next number. Events go to the event store. Watch owns them and decides who reads them.
 
 ## Guarantees
 
@@ -35,27 +37,37 @@ G12. **Authorizes the caller.** The service evaluates a question only for a call
 
 Rests on [A1](check-assume-guarantee.md#assumptions), on [A5](check-assume-guarantee.md#assumptions) for how soon a former checker is refused, on A6 for who the caller is, and on A10 for a fact on a namespace, or on all of Check, reaching a relation.
 
-G15. **Knows the caller.** The caller is the identity its token names, never one that the request states. A request without a valid caller token is refused before anything else in it is looked at. A caller token is one that was issued to the caller itself. One that it holds for somebody else is good only as a subject token, and is refused as a caller token. Otherwise a service could act as any person who came to it, ask about every relation that person is a checker of, and the event would name the wrong caller. The service gives this identity to the library as the caller of both checks, so the event of each names it and not the Check service. Rests on A6.
+G10. **Recorded.** Each well-formed request with a valid token for the caller and for the subject has one event. G19 says what is recorded of the others. Before a verdict is returned, the request's event, which agrees with it, has been recorded. An error has an event too, unless recording is what failed. When the event of a request that isn't refused can't be recorded, the caller gets an error that says to retry, whatever the library returned. That takes in a question that was never evaluated: one that got the error of G4, one whose lookup failed, and one answered from the lookup alone ([G9](check-assume-guarantee.md#guarantees)). An event can exist for an answer the caller never received, because the service stopped, or gave up on recording, in between. A process's numbers have no gaps except where an event wasn't recorded, or is still being recorded, so a missing event shows, unless every later event of that process is missing too. Rests on A4.
+
+G11. **Tells the caller no more than the answer.** The answer carries no grounds and no reasons. A verdict on a question with a name, resource id or identity Sungma has no record of is not member, the same as for any subject that is out, so not member never tells the caller which of them exist. Another answer can: member shows that the relation exists, and an error that says not to retry shows that something is stored under the name. Any error from the evaluation, one that says to retry included, shows that every name, resource id and identity in the question has a record, since a question with one that has none is answered from the lookup alone ([G9](check-assume-guarantee.md#guarantees)). Rests on no assumption.
+
+G15. **Knows the caller.** The caller is the identity its token names, never one that the request states. A request without a valid caller token is refused before anything else in it is looked at. A caller token is one that was issued to the caller itself. One that it holds for somebody else is good only as a subject token, and is refused as a caller token. Otherwise a service could act as any person who came to it, ask about every relation that person is a checker of, and the event would name the wrong caller. The event names this identity as the caller, and not the Check service. Rests on A6.
 
 G16. **Knows the subject.** The subject is the identity that a second token names, the subject's own, and never one that the request states. So a caller can ask only about somebody whose token it holds. One that asks about itself sends its own token as both, which is the only case of one token for two parts. A question without a valid subject token is refused. The library takes a subject of any kind, but a subjectset or a resource member has no token, so only Sungma's own services can ask about one. Rests on A6.
 
-G18. **Keeps tokens to itself.** No key, and no token that a request presents as one, appears in a result, a refusal, an event or a log. An event names the caller and the subject by identity. Rests on no assumption.
+G18. **Keeps tokens to itself.** No key, and no token that a request presents as one, appears in an answer, a refusal, an event or a log. An event names the caller and the subject by identity. Rests on no assumption.
 
-G19. **Records refusals.** Refusals are recorded too, as results are ([G10](check-assume-guarantee.md#guarantees)):
-- **From a known caller,** each has an event that says who the caller was, what it asked and why it was refused. It takes the process's next number, as G10 says of the others. When the question broke the grammar or a size limit, or the subject token wasn't valid, the event says only that, and holds nothing of what was sent.
+G19. **Records refusals.** Refusals are recorded too, as answers are (G10):
+- **From a known caller,** each has an event that says who the caller was, what it asked and why it was refused, which is what the filter's result says. It is the request's one event, and takes the process's next number, as G10 says of the others. When the question broke the grammar or a size limit, or the subject token wasn't valid, the event says only that, and holds nothing of what was sent.
 - **Without a valid caller token,** each has an event too, since an attempt to get in is what someone watching for attacks needs to see. It says when, from what network address, and what was wrong with the token: none, badly signed, expired, meant for another service, or held for somebody else (G15). The address is the one that the deployment's own edge saw, never one that the request states. When the issuer did sign the token, the event names the identity in it and, where that is another, the service it was issued to. It holds nothing else of what was sent.
 - **Those events are kept apart** from the rest, with room and numbers of their own, so a flood of them can't keep a verdict from being recorded. When they come faster than they can be recorded, the ones left out are counted by cause and address, for a limited number of addresses, and the rest by cause alone. An event gives the counts at a set interval, so a flood shows as one. A process that stops loses at most the counts of one interval.
 - If a refusal can't be recorded, the request is refused all the same.
 
-Rests on [A4](check-assume-guarantee.md#assumptions).
+Rests on A4.
 
-G20. **Keeps names from other callers.** Member shows that a relation exists, and an error can show that something is stored under the name ([G11](check-assume-guarantee.md#guarantees)). Only a checker of the relation gets that far (G12). A name with no live relation has no checkers, so the service refuses that question, whether or not Sungma has a record of the name. Rests on no assumption.
+G20. **Keeps names from other callers.** Member shows that a relation exists, and an error can show that something is stored under the name (G11). Only a checker of the relation gets that far (G12). A name with no live relation has no checkers, so the service refuses that question, whether or not Sungma has a record of the name. Rests on no assumption.
 
 G21. **Bounded requests.** A request past a size limit is refused before it is evaluated. What one evaluation may cost is [G17](check-assume-guarantee.md#guarantees). Rests on no assumption.
 
+G22. **Ends.** Every request ends in an answer or a refusal. A check ends ([G7](check-assume-guarantee.md#guarantees)). The service waits a bounded time for an event to be acknowledged, and then counts it as not recorded (G10, G19), so an event store that never answers holds up no request for longer. Rests on [A1 and A3](check-assume-guarantee.md#assumptions).
+
 ## Assumptions
 
-The service rests on [the library's assumptions](check-assume-guarantee.md#assumptions) too, and they are stated there: A1, A3 to A5, A7 and A8. *Trusted* means the same here: the service cannot see it fail.
+The service rests on [the library's assumptions](check-assume-guarantee.md#assumptions) too, and they are stated there: A1, A3, A5, A7 and A8. *Trusted* means the same here: the service cannot see it fail.
+
+A4 is about the store the service records events in, which has to be shown to meet it.
+
+A4. **Durable events.** Once the event store acknowledges an event, the event is never lost or changed, and the store holds only events that the service's own processes sent. Trusted, but a lost event shows as a gap, as far as G10 says. Standard output doesn't meet this: a crash loses what is buffered, and a collector can lose lines without the service knowing. It is for development only.
 
 A6, A9 and A10 are about what stands around the service. A deployment has to be shown to meet them.
 
@@ -68,12 +80,15 @@ A10. **Every relation is linked to its namespace.** From the write that introduc
 | Guarantee | Rests on |
 | --- | --- |
 | G12 | A1, A5, A6, A10 |
+| G10 | A4 |
+| G11 | none |
 | G15 | A6 |
 | G16 | A6 |
 | G18 | none |
 | G19 | A4 |
 | G20 | none |
 | G21 | none |
+| G22 | A1, A3 |
 
 ## Security
 
@@ -88,7 +103,10 @@ What somebody might try against the service, and which statement stops it. When 
 | Ask about somebody who never came to the caller | G16 |
 | Reach a set whose relation one isn't a checker of, by pointing a fact of one's own at it | G16: only for somebody whose token one holds |
 | Learn which names exist | G20, and the one refusal of G12 |
+| Learn from not member which names exist, or why somebody isn't a member | G11 |
 | Wear the service out with an oversized request | G21 |
+| Get a verdict without leaving a trace | G10 |
+| Change events, or add false ones | A4 |
 | Act without leaving a trace, or try one relation after another | G19: refusals are recorded too |
 | Fill the event store without a token, so that no verdict can be recorded | G19: those events are kept apart |
 | Try to get in without a valid token, unseen | G19: each attempt has an event, or is counted in one |
@@ -104,7 +122,7 @@ What the service doesn't stop, besides [what the library doesn't](check-assume-g
 
 ## Proofs and tests
 
-- **The filter is a small piece in front of the library.** It asks the library whether the caller is a checker, and lets the question through only when the verdict is member (G12). What the library's verdicts mean is proved apart from it, as [the library's document](check-assume-guarantee.md#proofs-and-tests) says.
+[The library's proofs](check-assume-guarantee.md#proofs-and-tests) say what its verdicts mean. The service's are of the filter in front of it (G12), and of what one process does, step by step, while its requests interleave and may stop after any step (G10, G19).
 
 ## Edge cases
 
@@ -116,11 +134,21 @@ E42. **A checker of one relation.** The billing service is in `sungma.check:invo
 
 E31. **No longer a checker.** Mallory's service is in `sungma.check:file/viewer#checker` until 101, when that fact is retired. At 102 bob is added. If its membership were evaluated at 100 and the question at 102, it would learn something written after it stopped being a checker. Both are evaluated at one `R` from one view, so it is answered at 100 or refused. Tests G12.
 
-E48. **Nobody is a checker of a relation that isn't live.** Of the two questions in [E9](check-assume-guarantee.md#nothing-there), one names a retired relation and the other a name Sungma has no record of. The service evaluates neither: the relation has no checkers, so both are refused, and the event is a refusal's. Tests G12, G19, G20.
+E48. **Nobody is a checker of a relation that isn't live.** Of the two questions in [E9](check-assume-guarantee.md#nothing-there), one names a retired relation and the other a name Sungma has no record of. The service evaluates neither: the relation has no checkers, so both are refused, and each event says that no relation of the name is live, and at which `R`. Tests G12, G19, G20.
 
 E47. **A refused request.** The billing service asks about one relation after another and is refused on each. Each refusal has an event that names the service and what it asked about. Tests G19.
 
 E49. **An excluded caller.** The billing service is a checker of all of `invoice`, through a group it's in. An `excluded` fact names it for `invoice/payer`. It gets answers about `invoice:7#viewer`, and is refused on `invoice:7#payer`. With the fact on `invoice`, or on all of Check, it is refused on both. Tests G12.
+
+### Recording
+
+E27. **The event store is down.** The library reaches a verdict on the caller's question and the service can't record it. The caller gets an error that says to retry. A caller that isn't a checker is refused, as it would have been. Tests G10, G19.
+
+E28. **Recorded, not returned.** The service stops after the event is recorded and before the caller has the answer, or the acknowledgement comes after the service has stopped waiting for it (G22). The event stays, for a verdict nobody received. A retry makes a second event with its own id. Tests G10, G22.
+
+E52. **Two that look alike.** A checker of `file/viewer` asks about `file:x#viewer`, once for somebody Sungma has no record of and once for somebody it has, who isn't a member. Both answers are not member, with nothing to tell them apart but the revision token. Tests G11.
+
+E53. **One event, two checks.** The billing service asks whether bob is in `invoice:7#viewer`. The one event holds that billing is a checker of `invoice/viewer`, with the facts that show it, and the verdict on bob. When billing isn't one, it holds the filter's not member, and no result for bob. When the latest can't be read, it holds that error alone. Tests G10, G12, G19.
 
 ### Tokens
 
@@ -137,13 +165,13 @@ E44. **A way round `checker`.** The billing service isn't a checker of `team/mem
 [The library's non-guarantees](check-assume-guarantee.md#non-guarantees) hold for the service too.
 
 - Not that whoever sends a token is the one it was issued to (A6).
+- What happens to an event after the event store acknowledges it. A consumer, such as an audit tool or a UEBA processor, answers for its own copy, and can check it by the ids and numbers.
 
 ## Open questions
 
 - **How other services evaluate.** Write and Read guard their work with questions on Sungma's own relations, and the service answers no caller about those. They need a way to evaluate without it, such as the library or a private route.
 - **Guarding a read of the past.** Sungma's authorization spec authorizes a read at the snapshot it reads. The proposal is to authorize at the latest, so someone who has lost access can't read history.
-- **An event for the caller's membership.** Whether evaluating that leaves an event of its own, apart from the one for the question or the refusal.
 - **How a token shows whether it is the caller's own.** In the standard form of a JWT access token (RFC 9068), `client_id` names the client a token was issued to, and `sub` names the client itself when nobody else is involved. A caller token would then be one where both name the same client. That depends on what the issuer puts in them.
-- **When the caller's membership can't be settled.** A failed read while evaluating it refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. So does a check that couldn't be recorded: while the event store is down, every caller is refused. The same happens to a caller made a checker after `R`. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same.
+- **When the caller's membership can't be settled.** A failed read while evaluating it refuses the caller, and the refusal doesn't say to retry, though a retry might let them through. The same happens to a caller made a checker after `R`. Saying to retry would help that caller, but would tell apart refusals that G12 keeps the same.
 - **Asking about somebody who isn't there.** A job that runs at night has no token of bob's, so it can't ask about him (G16). It may need a separate operation, with checkers of its own.
 - **How many requests a caller may send.** A limit is a guarantee of the service, and depends on the protocol it speaks: how a caller is told to slow down, and what counts as one caller before its token is known.

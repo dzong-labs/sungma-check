@@ -7,9 +7,9 @@ use std::{
 };
 
 use crate::{
-    Answers, Asked, Bytecode, Event, EventStore, FactReader, Identity, IdentityId, Name, NameId,
-    NameReader, ReadError, Recording, Relation, RelationId, RelationReader, ResourceId,
-    ResourceName, Revision, Subject, Subjectset,
+    Answers, Asked, Bytecode, FactReader, Identity, IdentityId, Name, NameId, NameReader,
+    ReadError, Relation, RelationId, RelationReader, ResourceId, ResourceName, Revision, Subject,
+    Subjectset,
 };
 
 pub fn spin_on<T>(future: impl Future<Output = T>) -> T {
@@ -304,46 +304,5 @@ impl NameReader for MemoryNames {
                 self.unanswered_identity.as_ref(),
             ),
         })
-    }
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-pub enum Keeping {
-    #[default]
-    Up,
-    Down,
-    Unacknowledged,
-}
-
-#[derive(Clone, Default, Debug)]
-pub struct MemoryEventStore {
-    events: Arc<Mutex<Vec<Event>>>,
-    keeping: Keeping,
-}
-
-impl MemoryEventStore {
-    #[must_use]
-    pub fn keeping(mut self, keeping: Keeping) -> Self {
-        self.keeping = keeping;
-        self
-    }
-
-    #[must_use]
-    pub fn events(&self) -> Vec<Event> {
-        let events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-        events.clone()
-    }
-}
-
-impl EventStore for MemoryEventStore {
-    async fn record(&self, event: Event) -> Recording {
-        if self.keeping != Keeping::Down {
-            let mut events = self.events.lock().unwrap_or_else(PoisonError::into_inner);
-            events.push(event);
-        }
-        match self.keeping {
-            Keeping::Up => Recording::Acknowledged,
-            Keeping::Down | Keeping::Unacknowledged => Recording::Failed,
-        }
     }
 }
