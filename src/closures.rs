@@ -1,8 +1,8 @@
 use crate::{
-    CheckError, Decision, DepthLimit, FactReader, HeadReader, NameReader, NoRevision, Question,
-    ReadError, Reason, RelationReader, Revision, Subject, Subjectset, Verdict, evaluate,
-    head::choose,
-    name::{LookedUp, look_up},
+    CheckError, Decision, DepthLimit, FactReader, HeadReader, Name, NameReader, NoRevision,
+    Question, ReadError, Reason, RelationReader, Revision, Subject, Subjectset, Verdict, evaluate,
+    head_revision,
+    name::{LookedUp, look_up, look_up_relation},
 };
 
 pub trait ReaderFactory {
@@ -17,6 +17,12 @@ pub struct Closures<H, N, F> {
     names: N,
     factory: F,
     limit: DepthLimit,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LiveEpoch {
+    pub revision: Revision,
+    pub epoch: Option<Revision>,
 }
 
 fn unread(revision: Option<Revision>, error: &ReadError) -> CheckError {
@@ -51,17 +57,45 @@ where
         }
     }
 
+    async fn revision(&self, floor: Option<Revision>) -> Result<Revision, CheckError> {
+        head_revision(&self.head, floor)
+            .await
+            .map_err(|none| no_revision(&none))
+    }
+
+    pub async fn epoch(&self, namespace: &Name, relation: &Name) -> Result<LiveEpoch, CheckError> {
+        let revision = self.revision(None).await?;
+        let epoch = self
+            .live_epoch(namespace, relation, revision)
+            .await
+            .map_err(|error| unread(Some(revision), &error))?;
+        Ok(LiveEpoch { revision, epoch })
+    }
+
+    async fn live_epoch(
+        &self,
+        namespace: &Name,
+        relation: &Name,
+        revision: Revision,
+    ) -> Result<Option<Revision>, ReadError> {
+        let Some(id) = look_up_relation(&self.names, namespace, relation).await? else {
+            return Ok(None);
+        };
+        let (relations, _) = self.factory.readers(revision);
+        let relation = relations.relation(id).await?;
+        Ok(relation.map(|live| live.epoch))
+    }
+
     pub async fn probe(&self, question: &Question) -> Result<Decision, CheckError> {
-        let head = self.head.head().await;
-        self.probe_at(head, question).await
+        let revision = self.revision(question.floor).await?;
+        self.probe_at(question, revision).await
     }
 
     pub async fn probe_at(
         &self,
-        head: Result<Revision, ReadError>,
         question: &Question,
+        revision: Revision,
     ) -> Result<Decision, CheckError> {
-        let revision = choose(head, question.floor).map_err(|none| no_revision(&none))?;
         let looked_up = look_up(&self.names, &question.set, &question.subject)
             .await
             .map_err(|error| unread(Some(revision), &error))?;

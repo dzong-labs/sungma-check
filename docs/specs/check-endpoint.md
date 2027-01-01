@@ -58,7 +58,7 @@ Only a 200 holds a verdict. Every other response holds `request_id` and `error`,
 | 500 | `INTERNAL` | An error on the service's side that another try won't clear, such as bad data in the store or the depth limit. | No |
 | 503 | `UNAVAILABLE` | An error that another try may clear: a failed read, a floor ahead of the latest, or an event that couldn't be recorded. | Yes |
 
-- The bearer token is looked at first, then the caller's rate limit, then the rest of the request, and then whether the caller is a checker. The first that fails gives the status.
+- The bearer token is looked at first, then the caller's rate limit, then the rest of the request, then whether the caller is a checker, and last whether its `revision` is ahead of the latest. The first that fails gives the status.
 - A 403 doesn't say which of its two causes it was.
 - A 500 or a 503 isn't a verdict, and doesn't say whether it came from the caller's check or the question's.
 - A token whose `sub` or client id is past its limit isn't valid: 401 for the bearer token, and 400 for the subject's.

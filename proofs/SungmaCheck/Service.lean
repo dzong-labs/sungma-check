@@ -6,10 +6,10 @@ import SungmaCheck.Runs
 
 `docs/check-service-assume-guarantee.md` in front of the library. The filter asks
 the library whether the caller is a checker of the relation in the question, and
-only a member verdict lets the question through, to a check of its own. Not member
-refuses the caller, and an error there is the caller's error. Each request has one
-event, which holds what both checks returned and is recorded
-before the caller is told anything.
+only a member verdict lets the question through, to a check of its own, each at the
+latest it reads for itself. Not member refuses the caller, and an error there is the
+caller's error. Each request has one event, which holds what both checks returned
+and is recorded before the caller is told anything.
 -/
 
 namespace SungmaCheck.Service
@@ -22,80 +22,60 @@ structure Request where
   caller : Subject
   question : Question
 
-/-- What one request's two checks find. The service reads the latest once and gives
-it to both (G12). The rest each check reads for itself. -/
+/-- What one request finds. The filter reads the latest to find the live relation of
+the name, and each of the two checks reads it again, in that order. -/
 structure Moment where
-  reply : Read Nat
-  filterStore : Nat → Store
-  filterNames : Read Names
-  questionStore : Nat → Store
-  questionNames : Read Names
+  epochReply : Read Nat
+  epochStore : Nat → Store
+  filter : Library.Moment
+  question : Library.Moment
 
-/-- What the filter's check finds. -/
-def Moment.filter (m : Moment) : Library.Moment := ⟨m.reply, m.filterStore, m.filterNames⟩
-
-/-- What the question's check finds. -/
-def Moment.question (m : Moment) : Library.Moment := ⟨m.reply, m.questionStore, m.questionNames⟩
-
-/-- Why the filter asked nothing. -/
-inductive Unasked where
-  | notLive
-  | failedRead
-  | badData
-  deriving DecidableEq
+/-- At `R`, the latest the filter first read, the relation the request asks about is
+live, with the rewrite `x` and the epoch `p`. -/
+def Moment.Live (m : Moment) (r : Request) (R : Nat) (x : Rewrite) (p : Nat) : Prop :=
+  m.epochReply = .ok R ∧ (m.epochStore R).rule r.question.set = .ok (some (x, p))
 
 /-- What the filter came to. -/
 inductive Filtered where
-  /-- What the library returned on whether the caller is a checker. -/
-  | checked (f : Found)
-  /-- At `R` there was no live relation to ask about, or it couldn't be read. -/
-  | unasked (R : Nat) (why : Unasked)
+  /-- What the library returned on whether the caller is a checker of the relation whose
+  epoch is `p`. -/
+  | checked (p : Nat) (f : Found)
+  /-- At `R` there was no live relation to ask about. -/
+  | notLive (R : Nat)
+  /-- Whether there was one couldn't be read, at `R` or for want of one. -/
+  | unread (R : Option Nat) (bad : Bool)
 
 /-- Whether the caller is a checker, as far as the filter could tell. Member lets it
 through, not member refuses it, and an error is handed back to it. -/
 def Filtered.result : Filtered → Result
-  | .checked f => f.result
-  | .unasked R .notLive => .notMember R
-  | .unasked _ .failedRead => .error true
-  | .unasked _ .badData => .error false
-
-/-- The revision the filter came to that at. -/
-def Filtered.revision : Filtered → Option Nat
-  | .checked f => f.revision
-  | .unasked R _ => some R
-
-def chosen (m : Moment) (r : Request) : Choice := choose r.question.floor m.reply
+  | .checked _ f => f.result
+  | .notLive R => .notMember R
+  | .unread _ bad => .error !bad
 
 section
-variable (checker : Question → Nat → Subjectset) (limit : Nat)
+variable (checker : Subjectset → Nat → Subjectset) (limit : Nat)
 
 /-- The filter's question: is the caller in the closure of
 `sungma.check:N/r#checker`. `p` is the epoch of `N/r`, and `checker` says which
-subjectset that relation's checkers are. -/
+subjectset that relation's checkers are. It has no floor. -/
 def asksChecker (r : Request) (p : Nat) : Question :=
-  ⟨checker r.question p, r.caller, r.question.floor⟩
+  ⟨checker r.question.set p, r.caller, none⟩
 
-/-- What the filter comes to at `R`. -/
-def filter (m : Moment) (r : Request) (R : Nat) : Filtered :=
-  match (m.filter.store R).rule r.question.set with
-  | .ok (some (_, p)) => .checked (found limit m.filter (asksChecker checker r p))
-  | .ok none => .unasked R .notLive
-  | .failed => .unasked R .failedRead
-  | .bad => .unasked R .badData
-
-/-- What the filter comes to, or `none` with nothing to read at, when it asks
-nothing. -/
-def filtered (m : Moment) (r : Request) : Option Filtered :=
-  match chosen m r with
-  | .read R => some (filter checker limit m r R)
-  | _ => none
+def filter (m : Moment) (r : Request) : Filtered :=
+  match m.epochReply with
+  | .ok R => match (m.epochStore R).rule r.question.set with
+    | .ok (some (_, p)) => .checked p (found limit m.filter (asksChecker checker r p))
+    | .ok none => .notLive R
+    | .failed => .unread (some R) false
+    | .bad => .unread (some R) true
+  | .failed => .unread none false
+  | .bad => .unread none true
 
 /-- What the library returned for the request's question, or `none` when the filter
-didn't let it through. With nothing to read at, that is its error, and neither
-question is evaluated. -/
+didn't let it through. -/
 def serve (m : Moment) (r : Request) : Option Found :=
-  match (filtered checker limit m r).map Filtered.result with
-  | none | some (.member _) => some (found limit m.question r.question)
+  match (filter checker limit m r).result with
+  | .member _ => some (found limit m.question r.question)
   | _ => none
 
 end
@@ -108,8 +88,7 @@ structure Event where
   process : Nat
   number : Nat
   request : Request
-  /-- `none` when there was nothing to read at, so that the filter asked nothing. -/
-  filter : Option Filtered
+  filter : Filtered
   /-- What the library returned for the question, or `none` when it wasn't put to
   the library. -/
   question : Option Found
@@ -127,10 +106,10 @@ def handedBack (recorded : Bool) (r : Result) : Result :=
 /-- G11, G12: what the caller is told, from what its event holds: the question's
 result, an error when the filter couldn't tell, and otherwise a refusal. It holds no
 grounds or reasons. -/
-def told (recorded : Bool) (filter : Option Filtered) : Option Found → Answer
+def told (recorded : Bool) (filter : Filtered) : Option Found → Answer
   | some f => .result (handedBack recorded f.result)
-  | none => match filter.map Filtered.result with
-    | some (.error again) => .result (handedBack recorded (.error again))
+  | none => match filter.result with
+    | .error again => .result (handedBack recorded (.error again))
     | _ => .refused
 
 /-- What is sent back for the request whose event has this number. -/
@@ -140,14 +119,14 @@ structure Reply where
   answer : Answer
 
 section
-variable (checker : Question → Nat → Subjectset) (limit process : Nat)
+variable (checker : Subjectset → Nat → Subjectset) (limit process : Nat)
 
 /-- What the caller is told of a request. `recorded` says whether its event was. -/
 def toldOf (recorded : Bool) (m : Moment) (r : Request) : Answer :=
-  told recorded (filtered checker limit m r) (serve checker limit m r)
+  told recorded (filter checker limit m r) (serve checker limit m r)
 
 def event (m : Moment) (r : Request) (id process number : Nat) : Event :=
-  ⟨id, process, number, r, filtered checker limit m r, serve checker limit m r⟩
+  ⟨id, process, number, r, filter checker limit m r, serve checker limit m r⟩
 
 /-- Each request has one event, sent once both its checks have returned, and
 nothing is sent back until that was acknowledged or given up on. -/
@@ -165,11 +144,11 @@ end
 /-! ## Recording: G10 and G19 -/
 
 section
-variable {checker : Question → Nat → Subjectset} {limit process : Nat}
+variable {checker : Subjectset → Nat → Subjectset} {limit process : Nat}
   {t before after : List (Action Event Reply)} {r : Request} {k : Nat} {answer : Answer}
   {result : Result} {e : Event} {R : Nat}
 
-theorem told_verdict {recorded : Bool} {g : Option Filtered} {o : Option Found}
+theorem told_verdict {recorded : Bool} {g : Filtered} {o : Option Found}
     (h : .result result = told recorded g o) (verdict : result.AnswersAt R) :
     recorded = true ∧ ∃ f, o = some f ∧ f.result = result := by
   cases o with
@@ -184,9 +163,9 @@ theorem told_verdict {recorded : Bool} {g : Option Filtered} {o : Option Found}
     | true => exact ⟨rfl, f, rfl, rfl⟩
     | false => rcases verdict with v | v <;> cases v
 
-theorem told_refused {recorded : Bool} {g : Option Filtered} {o : Option Found}
+theorem told_refused {recorded : Bool} {g : Filtered} {o : Option Found}
     (h : .refused = told recorded g o) :
-    o = none ∧ ∀ again, g.map Filtered.result ≠ some (.error again) := by
+    o = none ∧ ∀ again, g.result ≠ .error again := by
   cases o with
   | some f => cases h
   | none =>
@@ -239,20 +218,16 @@ end
 /-! ## The service's guarantees -/
 
 section
-variable {checker : Question → Nat → Subjectset} {limit process : Nat} {m : Moment} {r : Request}
-  {out : Found} {R : Nat} {S : Snapshot}
+variable {checker : Subjectset → Nat → Subjectset} {limit process : Nat} {m : Moment}
+  {r : Request} {out : Found} {R T U : Nat} {S S' : Snapshot}
 
-theorem filtered_at (at_ : chosen m r = .read R) :
-    filtered checker limit m r = some (filter checker limit m r R) := by
-  simp only [filtered, at_]
+theorem filter_live {x : Rewrite} {p : Nat} (live : m.Live r R x p) :
+    filter checker limit m r = .checked p (found limit m.filter (asksChecker checker r p)) := by
+  simp [filter, live.1, live.2]
 
-theorem filter_live {x : Rewrite} {p : Nat}
-    (live : (m.filter.store R).rule r.question.set = .ok (some (x, p))) :
-    filter checker limit m r R = .checked (found limit m.filter (asksChecker checker r p)) := by
-  simp [filter, live]
-
-theorem filter_chosen (at_ : chosen m r = .read R) (p : Nat) :
-    Library.chosen m.filter (asksChecker checker r p) = .read R := at_
+theorem filter_chosen (at_ : m.filter.reply = .ok T) (p : Nat) :
+    Library.chosen m.filter (asksChecker checker r p) = .read T :=
+  (congrArg (choose none) at_).trans latest_read
 
 theorem found_revision {m : Library.Moment} {q : Question} (at_ : Library.chosen m q = .read R) :
     (found limit m q).revision = some R := by
@@ -260,63 +235,65 @@ theorem found_revision {m : Library.Moment} {q : Question} (at_ : Library.chosen
   rw [at_]
   rfl
 
-/-- What the filter comes to names the chosen `R`, whether or not it asked. -/
-theorem filter_revision (at_ : chosen m r = .read R) :
-    (filter checker limit m r R).revision = some R := by
-  unfold filter
-  split
-  next p _ => exact found_revision (filter_chosen at_ p)
-  all_goals rfl
+/-- What the filter came to, in each case it can come to. Each names the revision it
+was at: the latest its own check read, or the one it looked for the relation at. -/
+theorem filter_cases :
+    (∃ R x p, m.Live r R x p ∧
+        filter checker limit m r = .checked p (found limit m.filter (asksChecker checker r p))) ∨
+      (∃ R, m.epochReply = .ok R ∧ (m.epochStore R).rule r.question.set = .ok none ∧
+        filter checker limit m r = .notLive R) ∨
+      ∃ bad, filter checker limit m r = .unread m.epochReply.known bad := by
+  unfold filter Moment.Live
+  cases reply : m.epochReply with
+  | ok R =>
+    cases rule : (m.epochStore R).rule r.question.set with
+    | ok o =>
+      cases o with
+      | none => exact .inr (.inl ⟨R, rfl, rule, by simp [rule]⟩)
+      | some y => exact .inl ⟨R, y.1, y.2, ⟨rfl, rule⟩, by simp [rule]⟩
+    | _ => exact .inr (.inr ⟨_, by simp [rule, Read.known]; rfl⟩)
+  | _ => exact .inr (.inr ⟨_, rfl⟩)
 
-/-- A member or a not member of the filter is at the chosen `R`. -/
-theorem filter_answers_at (at_ : chosen m r = .read R) {T : Nat}
-    (answers : (filter checker limit m r R).result.AnswersAt T) : T = R := by
-  unfold filter at answers
-  split at answers
-  next p _ =>
-    have same := (Library.served_verdict_revision (limit := limit) answers).1
-    rw [filter_chosen at_] at same
-    exact (Choice.read.inj same).symm
-  all_goals rcases answers with h | h <;> cases h
-  rfl
+/-- G4, G12: a latest that can't be read, when the filter looks for the live relation
+or when its check starts, lets nobody through. The caller gets an error, which says not
+to retry only of bad data. -/
+theorem unread_latest_lets_nobody_through (bad : Bool)
+    (unread : m.epochReply = (if bad then .bad else .failed) ∨
+      (∃ R x p, m.Live r R x p) ∧ m.filter.reply = (if bad then .bad else .failed)) :
+    serve checker limit m r = none ∧
+      toldOf checker limit true m r = .result (.error !bad) := by
+  have is : (filter checker limit m r).result = .error !bad := by
+    rcases unread with h | ⟨⟨R, x, p, live⟩, h⟩
+    · cases bad <;> simp at h <;> simp [filter, h, Filtered.result]
+    · rw [filter_live live]
+      cases bad <;> simp at h <;>
+        simp [Filtered.result, found, evaluation, Library.chosen, choose, h, Choice.retry]
+  have none_ : serve checker limit m r = none := by simp [serve, is]
+  exact ⟨none_, by simp [toldOf, none_, told, is, handedBack]⟩
 
-/-- With nothing to read at, the filter asks nothing and the library's error is
-served. -/
-theorem serve_unread (none_ : ∀ R, chosen m r ≠ .read R) :
-    serve checker limit m r = some (found limit m.question r.question) := by
-  have : filtered checker limit m r = none := by
-    unfold filtered
-    split
-    next R at_ => exact (none_ R at_).elim
-    next => rfl
-  simp [serve, this]
-
-/-- G12: a caller let through is a member of the checkers of the relation live at
-`R`, by a check of its own. -/
-theorem let_through (at_ : chosen m r = .read R) {T : Nat}
-    (h : (filter checker limit m r R).result = .member T) :
-    ∃ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) ∧
-      filter checker limit m r R = .checked (found limit m.filter (asksChecker checker r p)) ∧
-      (found limit m.filter (asksChecker checker r p)).result = .member R ∧
-      (evaluate (m.filter.store R) limit (asksChecker checker r p) R).result = .member R ∧
+/-- G12: a caller let through is a member of the checkers of a relation of the name
+live at `R`, by a check of its own at the latest `T` that it read. -/
+theorem let_through (h : (filter checker limit m r).result = .member T) :
+    ∃ R x p, m.Live r R x p ∧
+      filter checker limit m r = .checked p (found limit m.filter (asksChecker checker r p)) ∧
+      m.filter.reply = .ok T ∧
+      (found limit m.filter (asksChecker checker r p)).result = .member T ∧
+      (evaluate (m.filter.store T) limit (asksChecker checker r p) T).result = .member T ∧
       ∃ N, m.filter.names = .ok N ∧ N.lookUp (asksChecker checker r p) = .ids := by
-  obtain rfl := filter_answers_at at_ (.inl h)
-  cases live : (m.filter.store T).rule r.question.set with
-  | failed => simp [filter, live, Filtered.result] at h
-  | bad => simp [filter, live, Filtered.result] at h
-  | ok o =>
-    cases o with
-    | none => simp [filter, live, Filtered.result] at h
-    | some y =>
-      obtain ⟨x, p⟩ := y
-      have is := filter_live (checker := checker) (limit := limit) live
-      have member : (found limit m.filter (asksChecker checker r p)).result = .member T :=
-        (congrArg Filtered.result is).symm.trans h
-      have atR : (found limit m.filter (asksChecker checker r p)).result =
-          (atRevision limit m.filter (asksChecker checker r p) T).result :=
-        congrArg Outcome.result (evaluation_at (filter_chosen at_ p))
-      obtain ⟨N, read, covered, evaluated⟩ := member_was_evaluated (atR.symm.trans member)
-      exact ⟨x, p, rfl, is, member, evaluated, N, read, covered⟩
+  rcases filter_cases (checker := checker) (limit := limit) (m := m) (r := r) with
+    ⟨R, x, p, live, is⟩ | ⟨R, _, _, is⟩ | ⟨bad, is⟩
+  · rw [is] at h
+    have member : (found limit m.filter (asksChecker checker r p)).result = .member T := h
+    have at_ := (Library.served_verdict_revision (limit := limit) (.inl member)).1
+    have atT : (found limit m.filter (asksChecker checker r p)).result =
+        (atRevision limit m.filter (asksChecker checker r p) T).result :=
+      congrArg Outcome.result (evaluation_at at_)
+    obtain ⟨N, read, covered, evaluated⟩ := member_was_evaluated (atT.symm.trans member)
+    exact ⟨R, x, p, live, is, chosen_latest at_, member, evaluated, N, read, covered⟩
+  · rw [is] at h
+    cases h
+  · rw [is] at h
+    cases h
 
 /-- What a request that isn't refused gets is what the library gives for its
 question. -/
@@ -325,295 +302,295 @@ theorem served_is_the_librarys (h : serve checker limit m r = some out) :
   unfold serve at h
   split at h
   next => exact (Option.some.inj h).symm
-  next => exact (Option.some.inj h).symm
   next => cases h
 
-/-- G12: the question is answered only for a checker, at the same revision, and is
-evaluated when the lookup succeeds and has a record of each name, resource id and
-identity in it. -/
-theorem serve_at (at_ : chosen m r = .read R) (h : serve checker limit m r = some out) :
-    (filter checker limit m r R).result = .member R ∧
-      out.result = (atRevision limit m.question r.question R).result ∧
-      out.grounds = (atRevision limit m.question r.question R).grounds ∧
-      ∀ N, m.question.names = .ok N → N.lookUp r.question = .ids →
-        out.result = (evaluate (m.question.store R) limit r.question R).result := by
-  have is := evaluation_at (limit := limit) (m := m.question) (q := r.question) at_
-  obtain rfl := served_is_the_librarys h
-  have result : (found limit m.question r.question).result =
-      (atRevision limit m.question r.question R).result := congrArg Outcome.result is
-  have member : (filter checker limit m r R).result = .member R := by
-    simp only [serve, filtered_at at_, Option.map_some] at h
-    split at h
-    next no => cases no
-    next T is =>
-      have is := Option.some.inj is
-      exact filter_answers_at at_ (.inl is) ▸ is
-    next => cases h
-  exact ⟨member, result, congrArg Outcome.grounds is,
-    fun N read covered => result.trans (congrArg Outcome.result (looked_up read covered).1)⟩
+/-- G12: the question is put to the library only for a checker. -/
+theorem served_was_let_through (h : serve checker limit m r = some out) :
+    ∃ T, (filter checker limit m r).result = .member T := by
+  unfold serve at h
+  split at h
+  next T is => exact ⟨T, is⟩
+  next => cases h
+
+/-- G12: the filter comes to the same whatever floor the request has. -/
+theorem filter_ignores_the_floor (floor : Option Nat) :
+    filter checker limit m ⟨r.caller, r.question.set, r.question.subject, floor⟩ =
+      filter checker limit m r := rfl
 
 /-- G12: a filter whose lookup fails lets nobody through. -/
-theorem failed_lookup_lets_nobody_through (at_ : chosen m r = .read R)
-    (failed : ∀ N, m.filter.names ≠ .ok N) : serve checker limit m r = none :=
+theorem failed_lookup_lets_nobody_through (failed : ∀ N, m.filter.names ≠ .ok N) :
+    serve checker limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
-    let ⟨_, _, _, _, _, _, N, read, _⟩ := let_through at_ (serve_at at_ h).1
+    let ⟨_, through⟩ := served_was_let_through h
+    let ⟨_, _, _, _, _, _, _, _, N, read, _⟩ := let_through through
     failed N read
 
 /-- G12: a filter whose question holds a name, resource id or identity with no
 record lets nobody through. -/
-theorem unrecorded_name_lets_nobody_through (at_ : chosen m r = .read R)
+theorem unrecorded_name_lets_nobody_through
     (unrecorded : ∀ p N, m.filter.names = .ok N →
       N.lookUp (asksChecker checker r p) ≠ .ids) : serve checker limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
-    let ⟨_, p, _, _, _, _, N, read, covered⟩ := let_through at_ (serve_at at_ h).1
+    let ⟨_, through⟩ := served_was_let_through h
+    let ⟨_, _, p, _, _, _, _, _, N, read, covered⟩ := let_through through
     unrecorded p N read covered
 
-/-- G4, G14: with nothing to read at, the error is given before anything is
-evaluated, and says not to retry only of a latest that read as bad data. -/
-theorem no_revision_evaluates_nothing (none_ : ∀ R, chosen m r ≠ .read R) :
-    ∃ f, serve checker limit m r = some f ∧ f.result = .error (chosen m r).retry ∧
-      f.grounds = [] := by
-  have same := Library.no_revision_evaluates_nothing (limit := limit) (m := m.question)
-    (q := r.question) none_
-  exact ⟨_, serve_unread none_, congrArg Outcome.result same, congrArg Outcome.grounds same⟩
+/-- G4, G14: with nothing to read at when the question's check starts, a caller let
+through gets the error before its question is evaluated, and it says not to retry only
+of a latest that read as bad data. -/
+theorem no_revision_evaluates_nothing (none_ : ∀ U, Library.chosen m.question r.question ≠ .read U)
+    (h : serve checker limit m r = some out) :
+    out.result = .error (Library.chosen m.question r.question).retry ∧ out.grounds = [] := by
+  have same := Library.no_revision_evaluates_nothing (limit := limit) none_
+  obtain rfl := served_is_the_librarys h
+  exact ⟨congrArg Outcome.result same, congrArg Outcome.grounds same⟩
 
-/-- G4: a served verdict is at the chosen `R`, which is at or after the floor. -/
-theorem served_verdict_revision (h : serve checker limit m r = some out) {T : Nat}
-    (verdict : out.result.AnswersAt T) : chosen m r = .read T ∧ r.question.Accepts T := by
+/-- G4: a served verdict is at the `U` its own check chose, which is at or after the
+floor. -/
+theorem served_verdict_revision (h : serve checker limit m r = some out)
+    (verdict : out.result.AnswersAt U) :
+    Library.chosen m.question r.question = .read U ∧ r.question.Accepts U := by
   obtain rfl := served_is_the_librarys h
   exact Library.served_verdict_revision (limit := limit) verdict
 
-/-- G4: a served verdict is at what reading the latest gave both checks. -/
-theorem served_verdict_at_latest (h : serve checker limit m r = some out) {T : Nat}
-    (verdict : out.result.AnswersAt T) : m.reply = .ok T :=
+/-- G4: a served verdict is at what reading the latest gave its own check. -/
+theorem served_verdict_at_latest (h : serve checker limit m r = some out)
+    (verdict : out.result.AnswersAt U) : m.question.reply = .ok U :=
   chosen_latest (served_verdict_revision h verdict).1
 
+/-- G12: a served verdict is at a revision no earlier than the one at which the caller
+was found to be a checker. Rests on the latest never going back (A5). -/
+theorem verdict_no_earlier_than_the_filters (a5 : Forward m.filter.reply m.question.reply)
+    (h : serve checker limit m r = some out) (verdict : out.result.AnswersAt U) :
+    ∃ T, (filter checker limit m r).result = .member T ∧ T ≤ U :=
+  let ⟨T, through⟩ := served_was_let_through h
+  let ⟨_, _, _, _, _, reply, _⟩ := let_through through
+  ⟨T, through, a5 T U reply (served_verdict_at_latest h verdict)⟩
+
 /-- G12: a caller let through is a checker in any snapshot that agrees with what
-the filter's reads at `R` give. -/
-theorem let_through_is_a_checker (at_ : chosen m r = .read R)
-    (through : (filter checker limit m r R).result = .member R)
-    (completes : S.Completes (m.filter.store R).answers.reads) :
-    ∃ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) ∧
-      S.In (checker r.question p) r.caller := by
-  obtain ⟨x, p, live, _, member, _⟩ := let_through at_ through
-  exact ⟨x, p, live, member_holds (limit := limit) (filter_chosen at_ p) completes member⟩
+the filter's reads at `T` give. -/
+theorem let_through_is_a_checker (through : (filter checker limit m r).result = .member T)
+    (completes : S.Completes (m.filter.store T).answers.reads) :
+    ∃ R x p, m.Live r R x p ∧ S.In (checker r.question.set p) r.caller := by
+  obtain ⟨R, x, p, live, _, reply, member, _⟩ := let_through through
+  exact ⟨R, x, p, live, member_holds (limit := limit) (filter_chosen reply p) completes member⟩
 
-/-- G12: the caller is a checker and the verdict holds in one snapshot, any that
-agrees with what the two checks' reads at `R` give. A1 makes the view at `R` one. A
-not member from the lookup alone rests on A1's lookups. -/
-theorem one_snapshot (at_ : chosen m r = .read R)
+/-- G12: the caller is a checker in a snapshot at `T`, and the verdict holds in one at
+`U`, any that agree with what each check's reads give. A1 makes the view at each
+revision one. A not member from the lookup alone rests on A1's lookups. -/
+theorem two_snapshots (through : (filter checker limit m r).result = .member T)
+    (asked : Library.chosen m.question r.question = .read U)
     (h : serve checker limit m r = some out)
-    (c₁ : S.Completes (m.filter.store R).answers.reads)
-    (c₂ : S.Completes (m.question.store R).answers.reads) :
-    (∃ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) ∧
-        S.In (checker r.question p) r.caller) ∧
-      (∀ T, out.result = .member T → S.In r.question.set r.question.subject) ∧
-      (∀ T, out.result = .notMember T →
-        (∀ N, m.question.names = .ok N → N.lookUp r.question ≠ .ids → N.Records S) →
-        S.Out r.question.set r.question.subject) := by
-  have through := (serve_at at_ h).1
+    (c : S.Completes (m.filter.store T).answers.reads)
+    (c' : S'.Completes (m.question.store U).answers.reads) :
+    (∃ R x p, m.Live r R x p ∧ S.In (checker r.question.set p) r.caller) ∧
+      (∀ V, out.result = .member V → S'.In r.question.set r.question.subject) ∧
+      (∀ V, out.result = .notMember V →
+        (∀ N, m.question.names = .ok N → N.lookUp r.question ≠ .ids → N.Records S') →
+        S'.Out r.question.set r.question.subject) := by
   obtain rfl := served_is_the_librarys h
-  exact ⟨let_through_is_a_checker at_ through c₁,
-    verdict_holds (m := m.question) at_ c₂⟩
+  exact ⟨let_through_is_a_checker through c, verdict_holds (m := m.question) asked c'⟩
 
-/-- G12: a caller that isn't a checker, by what the filter's reads give, isn't let
+/-- G12: a caller that isn't a checker at `T`, by what the filter's reads give, isn't let
 through. `refused_or_unsettled` says what it gets. -/
-theorem not_a_checker_is_not_let_through (at_ : chosen m r = .read R)
-    (c : S.Completes (m.filter.store R).answers.reads)
-    (no : ∀ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) →
-      ¬ S.In (checker r.question p) r.caller) :
+theorem not_a_checker_is_not_let_through (at_ : m.filter.reply = .ok T)
+    (c : S.Completes (m.filter.store T).answers.reads)
+    (no : ∀ R x p, m.Live r R x p → ¬ S.In (checker r.question.set p) r.caller) :
     serve checker limit m r = none := by
   refine Option.eq_none_iff_forall_ne_some.2 fun _ h => ?_
-  obtain ⟨x, p, live, isIn⟩ := let_through_is_a_checker at_ (serve_at at_ h).1 c
-  exact no x p live isIn
+  obtain ⟨V, through⟩ := served_was_let_through h
+  obtain ⟨_, _, _, _, _, reply, _⟩ := let_through through
+  obtain rfl : T = V := Read.ok.inj (at_.symm.trans reply)
+  obtain ⟨R, x, p, live, isIn⟩ := let_through_is_a_checker through c
+  exact no R x p live isIn
 
-/-- G12: when no relation of the name is live at `R`, or that can't be read,
-nobody is let through. -/
-theorem nobody_through_unless_live (at_ : chosen m r = .read R)
-    (no : ∀ x p, (m.filter.store R).rule r.question.set ≠ .ok (some (x, p))) :
+/-- G12: when no relation of the name is live at the latest the filter first read, or
+that can't be read, nobody is let through. -/
+theorem nobody_through_unless_live (no : ∀ R x p, ¬ m.Live r R x p) :
     serve checker limit m r = none :=
   Option.eq_none_iff_forall_ne_some.2 fun _ h =>
-    let ⟨x, p, live, _⟩ := let_through at_ (serve_at at_ h).1
-    no x p live
+    let ⟨_, through⟩ := served_was_let_through h
+    let ⟨R, x, p, live, _⟩ := let_through through
+    no R x p live
 
 /-- G12: a fact on a retired relation's checkers makes nobody a checker of a later
-one of the same name. `p` is the retired relation's epoch and `k` the live one's. The two
-have different checker subjectsets, and every fact is written for the retired
-one's. -/
-theorem retired_checkers_are_not_let_through {p k : Nat} {x : Rewrite} (at_ : chosen m r = .read R)
-    (c : S.Completes (m.filter.store R).answers.reads)
-    (live : (m.filter.store R).rule r.question.set = .ok (some (x, k)))
-    (apart : checker r.question p ≠ checker r.question k)
-    (only : ∀ n s, S.facts n s → n = checker r.question p)
-    (this : ∀ e, S.rule (checker r.question k) = some e → e = .this) :
+one of the same name, once the filter has read the later one as live. `p` is the retired
+relation's epoch and `k` the live one's. The two have different checker subjectsets, and
+every fact is written for the retired one's. -/
+theorem retired_checkers_are_not_let_through {p k : Nat} {x : Rewrite}
+    (at_ : m.filter.reply = .ok T)
+    (c : S.Completes (m.filter.store T).answers.reads)
+    (live : m.Live r R x k)
+    (apart : checker r.question.set p ≠ checker r.question.set k)
+    (only : ∀ n s, S.facts n s → n = checker r.question.set p)
+    (this : ∀ e, S.rule (checker r.question.set k) = some e → e = .this) :
     serve checker limit m r = none := by
-  refine not_a_checker_is_not_let_through at_ c fun _ k' live' => ?_
-  obtain rfl : k = k' := by
-    rw [live] at live'
-    exact (Prod.mk.inj (Option.some.inj (Read.ok.inj live'))).2
+  refine not_a_checker_is_not_let_through at_ c fun R' _ k' live' => ?_
+  obtain rfl : R = R' := Read.ok.inj (live.1.symm.trans live'.1)
+  obtain rfl : k = k' :=
+    (Prod.mk.inj (Option.some.inj (Read.ok.inj (live.2.symm.trans live'.2)))).2
   exact not_in_of_this this fun u f => (apart (only _ _ f).symm).elim
 
 /-- G12: somebody who stopped being a checker in a write acknowledged before the
-first of the two checks started, at revision `v`, and has not been one again up
-to `R`, isn't let through, whatever floor it sends. It can be by any change: a retired
-fact, a rewrite, a retired namespace or relation. Rests on A1 and A5. -/
+request was received, at `start`, at revision `v`, and has not been one again up to
+`T`, isn't let through, whatever floor it sends. It can be by any change: a retired
+fact, a rewrite, a retired namespace or relation. The relation is the one live at an `R`
+that takes that write in too. Rests on A1 and A5. -/
 theorem former_checker_is_not_let_through {acked : Acks} {start v t : Nat} {h : Timeline.History}
-    (a5 : ∀ l, m.reply = .ok l → ∃ q, start ≤ q ∧ Covers acked l q)
-    (at_ : chosen m r = .read R)
-    (a1 : (Timeline.snapshot h R).Completes (m.filter.store R).answers.reads)
+    (a5 : ∀ l, m.epochReply = .ok l → ∃ q, start ≤ q ∧ Covers acked l q)
+    (a5' : ∀ l, m.filter.reply = .ok l → ∃ q, start ≤ q ∧ Covers acked l q)
+    (at_ : m.filter.reply = .ok T)
+    (a1 : (Timeline.snapshot h T).Completes (m.filter.store T).answers.reads)
     (ack : acked v t) (before : t < start)
-    (gone : ∀ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) →
-      ∀ R', v ≤ R' → R' ≤ R → ¬ (Timeline.snapshot h R').In (checker r.question p) r.caller) :
-    serve checker limit m r = none :=
-  not_a_checker_is_not_let_through at_ a1 fun x p live =>
-    gone x p live R (takes_in_all_before_start a5 at_ ack before) (Nat.le_refl _)
+    (gone : ∀ R x p, v ≤ R → m.Live r R x p →
+      ∀ T', v ≤ T' → T' ≤ T →
+        ¬ (Timeline.snapshot h T').In (checker r.question.set p) r.caller) :
+    serve checker limit m r = none := by
+  have takes_in : ∀ {reply : Read Nat} {l : Nat},
+      (∀ l, reply = .ok l → ∃ q, start ≤ q ∧ Covers acked l q) → reply = .ok l → v ≤ l :=
+    fun a5 is => takes_in_all_before_start (floor := none) a5 ((congrArg (choose none) is).trans latest_read) ack before
+  exact not_a_checker_is_not_let_through at_ a1 fun R x p live =>
+    gone R x p (takes_in a5 live.1) live T (takes_in a5' at_) (Nat.le_refl _)
 
 /-- G12: a caller not let through is refused when the filter came to not member,
 whether or not the event was recorded. Otherwise the filter couldn't tell, and the
 caller gets that error, or one that says to retry when the event wasn't recorded. -/
-theorem refused_or_unsettled (recorded : Bool) (at_ : chosen m r = .read R)
-    (not : serve checker limit m r = none) :
+theorem refused_or_unsettled (recorded : Bool) (not : serve checker limit m r = none) :
     (toldOf checker limit recorded m r = .refused ∧
-        (filter checker limit m r R).result = .notMember R) ∨
+        ∃ T, (filter checker limit m r).result = .notMember T) ∨
       ∃ again, toldOf checker limit recorded m r = .result (handedBack recorded (.error again)) ∧
-        (filter checker limit m r R).result = .error again := by
-  simp only [toldOf, not, told, filtered_at at_, Option.map_some]
-  cases is : (filter checker limit m r R).result with
-  | member T => simp [serve, filtered_at at_, is] at not
-  | notMember T => exact .inl ⟨rfl, filter_answers_at at_ (.inr is) ▸ rfl⟩
+        (filter checker limit m r).result = .error again := by
+  simp only [toldOf, not, told]
+  cases is : (filter checker limit m r).result with
+  | member T => simp [serve, is] at not
+  | notMember T => exact .inl ⟨rfl, T, rfl⟩
   | error again => exact .inr ⟨again, rfl, rfl⟩
 
-/-- G12: nobody is refused who is a checker. The filter came to not member, and in any
-snapshot that agrees with what its reads at `R` give, the caller is out of the checkers
-of the relation live there, if one is. A not member from the lookup alone rests on A1's
-lookups. -/
-theorem refused_is_no_checker {recorded : Bool} (at_ : chosen m r = .read R)
-    (refused : toldOf checker limit recorded m r = .refused)
-    (c : S.Completes (m.filter.store R).answers.reads)
-    (a1 : ∀ p N, m.filter.names = .ok N → N.lookUp (asksChecker checker r p) ≠ .ids →
-      N.Records S) :
-    (filter checker limit m r R).result = .notMember R ∧
-      ∀ x p, (m.filter.store R).rule r.question.set = .ok (some (x, p)) →
-        S.Out (checker r.question p) r.caller := by
-  rcases refused_or_unsettled recorded at_ (told_refused refused.symm).1 with
-    ⟨_, out⟩ | ⟨_, error, _⟩
-  · refine ⟨out, fun x p live => ?_⟩
+/-- G12: nobody is refused who is a checker. The filter came to not member, and when it
+found a relation live, its check read a latest `T`. In any snapshot that agrees with what
+its reads at `T` give, the caller is out of the checkers of that relation. A not member
+from the lookup alone rests on A1's lookups. -/
+theorem refused_is_no_checker {recorded : Bool}
+    (refused : toldOf checker limit recorded m r = .refused) :
+    (∃ T, (filter checker limit m r).result = .notMember T) ∧
+      ∀ R x p, m.Live r R x p → ∃ T, m.filter.reply = .ok T ∧
+        ∀ S : Snapshot, S.Completes (m.filter.store T).answers.reads →
+          (∀ N, m.filter.names = .ok N → N.lookUp (asksChecker checker r p) ≠ .ids →
+            N.Records S) → S.Out (checker r.question.set p) r.caller := by
+  rcases refused_or_unsettled recorded (told_refused refused.symm).1 with
+    ⟨_, T, out⟩ | ⟨_, error, _⟩
+  · refine ⟨⟨T, out⟩, fun R x p live => ?_⟩
     rw [filter_live live] at out
-    exact (verdict_holds (limit := limit) (filter_chosen at_ p) c).2 R out (a1 p)
+    have at_ := (Library.served_verdict_revision (limit := limit) (.inr out)).1
+    exact ⟨T, chosen_latest at_, fun S c a1 => (verdict_holds (limit := limit) at_ c).2 T out a1⟩
   · rw [error] at refused
     cases refused
 
 /-- G20: a question about a name the store gives no live relation of is refused,
 whatever record there is of the name. -/
-theorem not_live_is_refused (recorded : Bool) (at_ : chosen m r = .read R)
-    (none_ : (m.filter.store R).rule r.question.set = .ok none) :
+theorem not_live_is_refused (recorded : Bool) (at_ : m.epochReply = .ok R)
+    (none_ : (m.epochStore R).rule r.question.set = .ok none) :
     toldOf checker limit recorded m r = .refused := by
-  have is : filter checker limit m r R = .unasked R .notLive := by simp [filter, none_]
-  simp [toldOf, serve, filtered_at at_, is, told, Filtered.result]
+  have is : filter checker limit m r = .notLive R := by simp [filter, at_, none_]
+  simp [toldOf, serve, is, told, Filtered.result]
 
 /-- The same request with other records of names. -/
 def Moment.withNames (m : Moment) (N M : Names) : Moment :=
-  { m with filterNames := .ok N, questionNames := .ok M }
+  { m with filter := { m.filter with names := .ok N }, question := { m.question with names := .ok M } }
 
 /-- G11: what the service makes of a request is the same under two pairs of records
 when, for each check, the lookups of its question come to the same. -/
 theorem reply_ignores_names {N N' M M' : Names}
-    (filter_ : ∀ R x p, chosen m r = .read R →
-      (m.filter.store R).rule r.question.set = .ok (some (x, p)) →
+    (filter_ : ∀ R x p, m.Live r R x p →
       N.lookUp (asksChecker checker r p) = N'.lookUp (asksChecker checker r p))
     (question : M.lookUp r.question = M'.lookUp r.question) :
     serve checker limit (m.withNames N M) r = serve checker limit (m.withNames N' M') r ∧
-      filtered checker limit (m.withNames N M) r = filtered checker limit (m.withNames N' M') r := by
+      filter checker limit (m.withNames N M) r = filter checker limit (m.withNames N' M') r := by
   have asked : found limit (m.withNames N M).question r.question =
       found limit (m.withNames N' M').question r.question :=
     found_ignores_names (m := m.question) question
-  have same : ∀ R, chosen m r = .read R →
-      filter checker limit (m.withNames N M) r R =
-        filter checker limit (m.withNames N' M') r R := by
-    intro R at_
+  have one : filter checker limit (m.withNames N M) r =
+      filter checker limit (m.withNames N' M') r := by
     unfold filter
-    change (match (m.filter.store R).rule r.question.set with
-      | .ok (some (_, p)) => _ | .ok none => _ | .failed => _ | .bad => _) =
-      (match (m.filter.store R).rule r.question.set with
-      | .ok (some (_, p)) => _ | .ok none => _ | .failed => _ | .bad => _)
-    cases live : (m.filter.store R).rule r.question.set with
-    | ok o =>
-      cases o with
-      | none => rfl
-      | some y =>
-        exact congrArg Filtered.checked
-          (found_ignores_names (m := m.filter) (filter_ R _ _ at_ live))
+    change (match m.epochReply with
+      | .ok R => (match (m.epochStore R).rule r.question.set with
+        | .ok (some (_, p)) => _ | .ok none => _ | .failed => _ | .bad => _)
+      | .failed => _ | .bad => _) =
+      (match m.epochReply with
+      | .ok R => (match (m.epochStore R).rule r.question.set with
+        | .ok (some (_, p)) => _ | .ok none => _ | .failed => _ | .bad => _)
+      | .failed => _ | .bad => _)
+    cases reply : m.epochReply with
+    | ok R =>
+      cases rule : (m.epochStore R).rule r.question.set with
+      | ok o =>
+        cases o with
+        | none => simp [rule]
+        | some y =>
+          simp only [rule]
+          exact congrArg (Filtered.checked _)
+            (found_ignores_names (m := m.filter) (filter_ R _ _ ⟨reply, rule⟩))
+      | _ => simp [rule]
     | _ => rfl
-  have one : filtered checker limit (m.withNames N M) r =
-      filtered checker limit (m.withNames N' M') r := by
-    cases at_ : chosen m r with
-    | read R => rw [filtered_at (m := m.withNames N M) at_,
-        filtered_at (m := m.withNames N' M') at_, same R at_]
-    | _ =>
-      have (L L' : Names) : chosen (m.withNames L L') r = chosen m r := rfl
-      simp only [filtered, this, at_]
   exact ⟨by simp only [serve, one, asked], one⟩
 
 /-- G19: the event of a request whose question wasn't put to the library holds what
-the filter came to at a chosen `R`, which didn't let the caller through, and names
-that `R`. -/
+the filter came to, which didn't let the caller through. It names the latest the
+filter's check read, or the one the filter looked for a live relation at, when there was
+one. -/
 theorem unserved_event {e : Event} {t : List (Action Event Reply)}
     (run : (service checker limit process).Run t) (mem : .attempt e ∈ t)
     (unserved : e.question = none) :
-    ∃ m R f, chosen m e.request = .read R ∧ f = filter checker limit m e.request R ∧
-      e.filter = some f ∧ (∀ T, f.result ≠ .member T) ∧ f.revision = some R := by
+    ∃ m, e.filter = filter checker limit m e.request ∧ (∀ T, e.filter.result ≠ .member T) ∧
+      ((∃ p f, e.filter = .checked p f ∧ ∀ T, m.filter.reply = .ok T → f.revision = some T) ∨
+        (∃ R, m.epochReply = .ok R ∧ e.filter = .notLive R) ∨
+        ∃ bad, e.filter = .unread m.epochReply.known bad) := by
   obtain ⟨m, made_⟩ := made_event run mem
   have q : serve checker limit m e.request = none :=
     (congrArg Event.question made_).symm.trans unserved
-  have f : e.filter = filtered checker limit m e.request := congrArg Event.filter made_
-  cases at_ : chosen m e.request with
-  | read R =>
-    rw [filtered_at at_] at f
-    exact ⟨m, R, _, at_, rfl, f, fun T is => by simp [serve, filtered_at at_, is] at q,
-      filter_revision at_⟩
-  | _ =>
-    rw [serve_unread (by simp [at_])] at q
-    cases q
+  have f : e.filter = filter checker limit m e.request := congrArg Event.filter made_
+  refine ⟨m, f, fun T is => by simp [serve, ← f, is] at q, ?_⟩
+  rcases filter_cases (checker := checker) (limit := limit) (m := m) (r := e.request) with
+    ⟨_, _, p, _, is⟩ | ⟨R, reply, _, is⟩ | ⟨bad, is⟩
+  · exact .inl ⟨p, _, f.trans is, fun T at_ => found_revision (filter_chosen at_ p)⟩
+  · exact .inr (.inl ⟨R, reply, f.trans is⟩)
+  · exact .inr (.inr ⟨bad, f.trans is⟩)
 
 /-- G19: a refusal is sent only after its own event was acknowledged, or after
 recording failed, and that event holds that the filter came to not member. It is sent
 all the same. -/
 theorem recorded_before_refused {before after : List (Action Event Reply)} {k : Nat}
     (run : (service checker limit process).Run (before ++ .reply ⟨k, r, .refused⟩ :: after)) :
-    ∃ e f R, .attempt e ∈ before ∧ e.number = k ∧ e.request = r ∧ e.question = none ∧
-      e.filter = some f ∧ f.result = .notMember R ∧ (.acked e ∈ before ∨ .gaveUp e ∈ before) := by
+    ∃ e T, .attempt e ∈ before ∧ e.number = k ∧ e.request = r ∧ e.question = none ∧
+      e.filter.result = .notMember T ∧ (.acked e ∈ before ∨ .gaveUp e ∈ before) := by
   obtain ⟨e, sent, number, request, how⟩ := recorded_before_answered run
   have ⟨_, same⟩ : ∃ recorded, .refused = told recorded e.filter e.question :=
     how.elim (fun h => ⟨true, h.2⟩) fun h => ⟨false, h.2⟩
   have ⟨unserved, no⟩ := told_refused same
-  obtain ⟨_, _, f, _, _, held, out, _⟩ := unserved_event run.stopped sent unserved
-  rw [held] at no
-  cases is : f.result with
+  obtain ⟨_, _, out, _⟩ := unserved_event run.stopped sent unserved
+  cases is : e.filter.result with
   | member T => exact (out T is).elim
-  | error again => exact (no again (congrArg some is)).elim
+  | error again => exact (no again is).elim
   | notMember T =>
-    exact ⟨e, f, T, sent, number, request, unserved, held, is, how.imp And.left And.left⟩
+    exact ⟨e, T, sent, number, request, unserved, is, how.imp And.left And.left⟩
 
-/-- G12: in a run, an event that holds a result for its question holds, when an `R`
-was chosen, that the filter's check returned member at the same `R`. So nobody else
-is told a result. -/
+/-- G12: in a run, an event that holds a result for its question holds that the
+filter's check returned member, at the latest `T` it read. So nobody else is told a
+result. -/
 theorem question_only_for_a_checker {e : Event} {out : Found} {t : List (Action Event Reply)}
     (run : (service checker limit process).Run t) (mem : .attempt e ∈ t)
     (answered : e.question = some out) :
-    ∃ m, out = found limit m.question e.request.question ∧
-      ∀ R, chosen m e.request = .read R → ∃ p f,
-        f = found limit m.filter (asksChecker checker e.request p) ∧
-        e.filter = some (.checked f) ∧ f.result = .member R ∧ f.revision = some R ∧
-        out.revision = some R := by
+    ∃ (m : Moment) (T p : Nat) (f : Found), out = found limit m.question e.request.question ∧
+      f = found limit m.filter (asksChecker checker e.request p) ∧
+      e.filter = .checked p f ∧ f.result = .member T ∧ f.revision = some T := by
   obtain ⟨m, made_⟩ := made_event run mem
   have q : serve checker limit m e.request = some out :=
     (congrArg Event.question made_).symm.trans answered
   have is := served_is_the_librarys q
-  refine ⟨m, is, fun R at_ => ?_⟩
-  obtain ⟨_, p, _, checked, member, _⟩ := let_through at_ (serve_at at_ q).1
-  have f : e.filter = filtered checker limit m e.request := congrArg Event.filter made_
-  rw [filtered_at at_, checked] at f
-  exact ⟨p, _, rfl, f, member, found_revision (filter_chosen at_ p), is ▸ found_revision at_⟩
+  obtain ⟨T, through⟩ := served_was_let_through q
+  obtain ⟨_, _, p, _, checked, reply, member, _⟩ := let_through through
+  have f : e.filter = filter checker limit m e.request := congrArg Event.filter made_
+  exact ⟨m, T, p, _, is, rfl, f.trans checked, member, found_revision (filter_chosen reply p)⟩
 
 /-- Every result told in a run is that of one of the library's calls, which meets
 `Library.meets`, an error because the filter couldn't tell, or one that says to retry
@@ -630,7 +607,7 @@ theorem told_is_a_call {t : List (Action Event Reply)} {k : Nat} {result : Resul
           (∀ N, m.question.names = .ok N → N.lookUp r.question ≠ .ids → N.Records S) →
           ∃ call, Library.Calls call ∧ call.question = r.question ∧ call.result = f.result ∧
             call.reads = S ∧ call.revision = f.revision ∧ call.grounds = f.grounds) ∨
-        ∃ f again, e.question = none ∧ e.filter = some f ∧ f.result = .error again ∧
+        ∃ again, e.question = none ∧ e.filter.result = .error again ∧
           result = handedBack recorded (.error again)) := by
   obtain ⟨before, after, rfl⟩ := List.append_of_mem mem
   obtain ⟨e, sent, number, request, how⟩ := recorded_before_answered run
@@ -653,8 +630,7 @@ theorem told_is_a_call {t : List (Action Event Reply)} {k : Nat} {result : Resul
     simp only [told] at same
     split at same
     next again unsettled =>
-      obtain ⟨f, held, says⟩ := Option.map_eq_some_iff.1 unsettled
-      exact .inr ⟨f, again, rfl, held, says, Answer.result.inj same⟩
+      exact .inr ⟨again, rfl, unsettled, Answer.result.inj same⟩
     next => cases same
   | some f =>
     rw [is] at same
@@ -662,10 +638,11 @@ theorem told_is_a_call {t : List (Action Event Reply)} {k : Nat} {result : Resul
     exact .inl ⟨_, rfl, Answer.result.inj same,
       fun S completes a1 => check_is_a_call limit m.question r.question S completes a1⟩
 
-/-- What the filter's check returned is that of one of the library's calls too. -/
-theorem filter_is_a_call {R : Nat} {f : Found}
-    (checked : filter checker limit m r R = .checked f) :
-    ∃ p, f = found limit m.filter (asksChecker checker r p) ∧
+/-- What the filter's check returned is that of one of the library's calls too, on the
+checkers of the relation the event names: the one the filter found live, by its epoch. -/
+theorem filter_is_a_call {p : Nat} {f : Found}
+    (checked : filter checker limit m r = .checked p f) :
+    (∃ R x, m.Live r R x p) ∧ f = found limit m.filter (asksChecker checker r p) ∧
       ∀ S : Snapshot, (∀ R, Library.chosen m.filter (asksChecker checker r p) = .read R →
           S.Completes (made (m.filter.store R)
             (evaluation limit m.filter (asksChecker checker r p)).followed)) →
@@ -674,9 +651,9 @@ theorem filter_is_a_call {R : Nat} {f : Found}
         ∃ call, Library.Calls call ∧ call.question = asksChecker checker r p ∧
           call.result = f.result ∧ call.reads = S ∧ call.revision = f.revision ∧
           call.grounds = f.grounds := by
-  unfold filter at checked
-  split at checked <;> cases checked
-  next p _ => exact ⟨p, rfl, fun S c a1 => check_is_a_call limit m.filter _ S c a1⟩
+  rcases filter_cases (checker := checker) (limit := limit) (m := m) (r := r) with
+    ⟨R, x, _, live, is⟩ | ⟨_, _, _, is⟩ | ⟨_, is⟩ <;> rw [is] at checked <;> cases checked
+  exact ⟨⟨R, x, live⟩, rfl, fun S c a1 => check_is_a_call limit m.filter _ S c a1⟩
 
 /-- G10 with the library's G14: an error the caller is told says to retry exactly
 when a read failed, the floor was ahead of the latest, or the event wasn't

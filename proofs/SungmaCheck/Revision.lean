@@ -41,6 +41,10 @@ abbrev Acks := Nat → Nat → Prop
 acknowledged before it. -/
 def Covers (acked : Acks) (l q : Nat) : Prop := ∀ r t, acked r t → t < q → r ≤ l
 
+/-- A5: the latest never goes back, so the answer to a later ask is at or after that
+to an earlier one. -/
+def Forward (earlier later : Read Nat) : Prop := ∀ l k, earlier = .ok l → later = .ok k → l ≤ k
+
 /-! ## G4 -/
 
 variable {acked : Acks} {start R l : Nat} {floor : Option Nat} {reply : Read Nat}
@@ -70,6 +74,8 @@ theorem takes_in_all_before_start (a5 : ∀ l, reply = .ok l → ∃ q, start �
     r ≤ R := by
   obtain ⟨q, order, covers⟩ := a5 R (chosen_latest h)
   exact covers r t ack (Nat.lt_of_lt_of_le before order)
+
+theorem latest_read : choose none (.ok l) = .read l := rfl
 
 /-- G4: a floor ahead of what the store reports gets no revision to read at. -/
 theorem floor_ahead {z : Nat} (behind : l < z) : choose (some z) (.ok l) = .ahead l := by

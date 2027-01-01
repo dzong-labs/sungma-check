@@ -1,7 +1,8 @@
 use std::{collections::HashMap, future::Future, hash::Hash, sync::Arc};
 
 use crate::{
-    IdentityId, NameId, NamespaceId, ReadError, Resource, ResourceId, Subject, Subjectset,
+    IdentityId, NameId, NamespaceId, ReadError, RelationId, Resource, ResourceId, Subject,
+    Subjectset,
 };
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -123,6 +124,24 @@ pub(crate) async fn look_up<N: NameReader + Sync>(
     let resolved = set.resolve(&ids).zip(subject.resolve(&ids));
     Ok(resolved.map_or(LookedUp::Unused, |(set, subject)| {
         LookedUp::Ids(set, subject)
+    }))
+}
+
+pub(crate) async fn look_up_relation<N: NameReader + Sync>(
+    reader: &N,
+    namespace: &Name,
+    relation: &Name,
+) -> Result<Option<RelationId>, ReadError> {
+    let asked = Asked {
+        names: distinct(vec![namespace, relation]),
+        ..Asked::default()
+    };
+    let answers = reader.ids(&asked).await?;
+    let ids = found("name", &asked.names, &answers.names, Name::as_str)?;
+    let recorded = ids.get(namespace).zip(ids.get(relation));
+    Ok(recorded.map(|(namespace, name)| RelationId {
+        namespace: NamespaceId(namespace.0),
+        name: *name,
     }))
 }
 

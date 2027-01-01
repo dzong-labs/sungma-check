@@ -112,7 +112,7 @@ FRE11. **Writes stored out of order.** Writes stamped 5, 6 and 7 are stored in t
 - Whether the subjectset's relation is live. A retired one can still have facts stored under it.
 - The order of a list.
 - Whether a resource exists.
-- What the latest revision is. Whoever starts the check asks for that.
+- What the latest revision is. The library asks for that, and in playback the revision is given.
 
 ## Choices
 

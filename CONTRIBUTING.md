@@ -21,7 +21,7 @@ Then send a pull request against `main`. Each pull request is squashed into one 
 CI's `passed` check must succeed. It runs these, and the hooks run most of them locally:
 
 - Formatting: `cargo fmt --all --check`.
-- Lints: `cargo clippy --workspace --all-targets --all-features` with warnings denied. The crate forbids `unsafe` and denies `unwrap`, `expect`, `panic!`, indexing and their kin, tests included: failures are values, and tests return `Result` and propagate with `?`.
+- Lints: `cargo clippy --workspace --all-targets --all-features` with warnings denied. Both crates, the library and `service/`, forbid `unsafe` and deny `unwrap`, `expect`, `panic!`, indexing and their kin, tests included: failures are values, and tests return `Result` and propagate with `?`.
 - Docs: `cargo doc --workspace --no-deps` with warnings denied.
 - Tests: `cargo test --workspace`, in the dev and release profiles.
 - Coverage: line coverage stays at or above 95%, measured with `cargo llvm-cov`.
@@ -52,7 +52,7 @@ scripts/linux.sh mutants --workspace
 
 As in CI on a pull request, `mutants` tests only the lines changed since the branch left `origin/main`, committed or not. The build stays in the container and is discarded with it; named volumes keep the toolchain, the cargo registry and the installed tools.
 
-The weekly workflow checks that the release package is reproducible: `scripts/reproducible.sh` packages the crate twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
+The weekly workflow checks that the release package is reproducible: `scripts/reproducible.sh` packages the library twice, from two clones, with `scripts/package.sh`, the packaging the release workflow signs, and compares them bit for bit.
 
 `scripts/compare.sh [seed] [count]` runs the evaluator and the [proved Lean one](proofs/README.md#the-rust-evaluator-against-it) on the same generated cases, and fails where they disagree. It needs cargo and [elan](https://github.com/leanprover/elan). A seed and count give the same cases every time, and a failure prints the case and how to replay it. CI runs seed 1; the weekly workflow takes a fresh seed, prints it and runs more cases.
 

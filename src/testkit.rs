@@ -12,6 +12,23 @@ use crate::{
     Subjectset,
 };
 
+#[must_use]
+pub fn down() -> ReadError {
+    ReadError::Failed("down".into())
+}
+
+#[must_use]
+pub fn garbled() -> ReadError {
+    ReadError::BadData("garbled".into())
+}
+
+#[must_use]
+pub fn hash(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    })
+}
+
 pub fn spin_on<T>(future: impl Future<Output = T>) -> T {
     let mut future = pin!(future);
     let mut context = Context::from_waker(Waker::noop());

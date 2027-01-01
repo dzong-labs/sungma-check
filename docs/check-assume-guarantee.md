@@ -49,7 +49,7 @@ These symbols carry over to the Lean statements.
 
   A subject in the last lower bound is in, and those subjects are `C R n`. One not in the last upper bound is out. One between the two is contradictory: its membership hangs on a cycle through an exclusion. This is the *well-founded semantics* of logic programs. When no cycle passes through an exclusion, the bounds meet and no subject is contradictory.
 - A read that fails leaves what it would have returned unknown, and so does one that returns *bad data*, an item the library can't read as what it should be. To allow for that, take the same bounds, and count an unknown answer as putting nobody in a lower bound and everybody in an upper one. The check's reads *decide* `s` when it ends up in the last lower bound, and so in, or outside the last upper bound, and so out. When every read succeeds, they decide every subject that isn't contradictory.
-- A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. The library takes the latest revision as `R` (G4), reads at it unless `z` is ahead of it, and returns a *result*.
+- A *question* is a subjectset `n`, a subject `s` and, optionally, a *floor*, a revision token `z`: the oldest revision the caller accepts. The library takes the latest revision as `R`, reads at it unless `z` is ahead of it, and returns a *result*. A revision that a caller sends is never taken as exact. *Playback* is a separate use, in which the library is given `R` (G4).
 - A *caller* is whoever calls the library. The library isn't told who that is.
 - A *result* is a *decision* or an *error*. A decision is a *verdict*, member or not member, with `R`, the grounds of a member verdict, and at most one reason. An error says whether to retry, and holds `R` when one was read, and the reasons. An error is not a verdict, and a caller must never take one for not member.
 - The *reasons* of an error are each kind of trouble the check met, whether or not it was what prevented the verdict: a failed read, bad data, a revision token ahead of the latest, or a limit. When it met none of those, the reason is a contradictory subject. A decision has one reason, `not_defined`, when the question holds a namespace or relation name Sungma has no record of, and otherwise none. When every name has a record and a resource id or identity has none, there is no reason. A record made after `R` counts, and A1 says what a record is of. The question is text, and the grounds are ids, which can be turned back into text later because an id never changes (A1). A lookup that fails makes the check an error, with that failure as its reason.
@@ -65,9 +65,9 @@ G2. **Complete.** If the library answers not member at `R`, then `s` is out of t
 
 G3. **Grounded.** The library reaches a member verdict from at least one fact, its grounds. Every ground is a fact that one of its reads returned, never one it could only suppose. Every ground counts, and given which subjects are out of each excluded side, the grounds alone put `s` in the closure of `n`. Both are so at `R`, and both would be so whatever a read that failed or returned bad data should have returned, with the subjects that would then be out. The decision cites the grounds. They needn't be the fewest facts that would. Rests on A1.
 
-G4. **At the latest, never before the floor.** Once a check has started, it asks the store for its latest revision, and that is its `R`. A verdict names it. So a verdict takes in every write acknowledged before the check started. When a floor `z` is ahead of `R`, the library gives an error, before it evaluates anything. Rests on A5.
+G4. **At the latest, never before the floor.** Once a check has started, it asks the store for its latest revision, and that is its `R`. A verdict names it. So a verdict takes in every write acknowledged before the check started. When a floor `z` is ahead of `R`, the library gives an error, before it evaluates anything. Asked for a relation by name, the library says which relation of that name is live at the latest, by its epoch, or that none is, or gives an error. Rests on A5, and on A1 for which relation is live.
 
-The service can ask the store for its latest itself and give the library what came back, a failure included, and the check then takes that and doesn't ask. This is for a request that needs more than one check at one `R`. The check started, for this guarantee and for those that follow from it, when the service asked.
+For playback, which is for troubleshooting and audit, the library evaluates a question at an `R` it is given. It then asks for no latest and compares no floor, so nothing is said of how recent that verdict is. What the other guarantees say at `R` holds. [RRA2](relation-reader-assume-guarantee.md#assumptions) and [FRA2](fact-reader-assume-guarantee.md#assumptions) say what the `R` given must be.
 
 The library keeps no answer for the next check. If the latest can't be read, the library gives an error before it evaluates anything. So when the store is down, the library is down.
 
@@ -77,7 +77,7 @@ G7. **Ends.** Every question ends in a verdict or an error, whatever cycles the 
 
 G9. **Decides.** The library gives a verdict when its reads decide `s`, `z` isn't ahead of the latest, it passes no limit, it could read the latest revision (G4), and it could look up the question's names, resource ids and identities. When one of those has no record, the verdict is not member, from the lookup alone: nothing is evaluated, so no read of a relation or a fact can make it an error. Any other failed read is not by itself a reason for an error: when one side of a `|`, `&` or `!` settles the whole, it doesn't matter that the other couldn't be read (E23). Nor is meeting a cycle through an exclusion: only a contradictory subject is. Without this, a library that always gave an error would meet every other guarantee. Rests on A1.
 
-G14. **Says when to retry.** An error says to retry exactly when a read made for the check failed, the one for the latest revision included, whoever made it, or `z` was ahead of the latest. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
+G14. **Says when to retry.** An error says to retry exactly when a read made for the check failed, the one for the latest revision included, or `z` was ahead of the latest. Each of those can clear by itself. Otherwise the error came from a contradictory subject, bad data or a limit, and it says not to retry. A contradictory subject or bad data stays until somebody writes, and a limit is likely to be passed again (E25). When both kinds happened, it says to retry, since the next try may read what this one couldn't. Rests on no assumption.
 
 G17. **Bounded work.** An evaluation ends in an error when the path it takes reaches a subjectset it hasn't met yet by more facts in a row than a limit, which the deployment sets and no caller can raise. It evaluates no subjectset twice, so its work is bounded by the facts and relations in the view, and not by the number of paths through them. Rests on no assumption.
 
@@ -106,7 +106,7 @@ A read that can't give all that the store holds fails. A write that hasn't been 
 
 A3. **Reads end.** Every read succeeds or fails in bounded time. Trusted. Used only for G7.
 
-A5. **The latest covers what is acknowledged.** When the library asks the store for its latest revision, or the service does (G4), the answer is at or after the revision of every write acknowledged before the asking. In the end it reaches or passes that of every stored write. What the service gives as the store's answer is one the store gave, asked for this request. The library can't tell an old answer from a new one, and only a floor bounds how old a verdict it could give. Trusted. Without the second sentence, a retry might never help E20.
+A5. **The latest covers what is acknowledged.** When the library asks the store for its latest revision, the answer is at or after the revision of every write acknowledged before the asking. It is never before an answer given to an earlier asking, and [G12](check-service-assume-guarantee.md#guarantees) rests on this. In the end it reaches or passes the revision of every stored write, without which a retry might never help E20. The library can't tell an old answer from a new one, and only a floor bounds how old a verdict it could give. Trusted.
 
 A7 and A8 are about who can reach what. A deployment has to be shown to meet them.
 
@@ -121,7 +121,7 @@ A cycle through an exclusion is not assumed away. The library gives an error whe
 | G1 | A1 |
 | G2 | A1 |
 | G3 | A1 |
-| G4 | A5 |
+| G4 | A1, A5 |
 | G5 | A1 |
 | G6 | none |
 | G7 | A1, A3 |
@@ -137,7 +137,7 @@ What somebody might try against the library, and which statement stops it. When 
 
 | Attempt | Stopped by |
 | --- | --- |
-| Get an old answer by sending an old revision token | G4: it is only a floor, and every check reads at the latest |
+| Get an old answer by sending an old revision token | G4: it is only a floor, and is never taken as exact |
 | Make up a revision token | G4: ahead of the latest it gives an error, and otherwise it is only a floor. A token isn't a secret and proves nothing. |
 | Wear the library out with a costly question | G17, G7 |
 | Get member out of a failure | G6 |
@@ -227,7 +227,7 @@ E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and
 
 E46. **The latest can't be read.** Bob is removed at 20. A check with floor 10 can't read the latest. It gives an error that says to retry. When what it reads is bad data, the error says not to retry. Tests G4, G14.
 
-E50. **Two checks at one latest.** The Check service reads the latest, 10, and gives it to two checks, one about the caller and one for the caller's question. A write at 11 lands between them. Both checks are at 10, and neither asks the store again. With a floor of 11, both would be errors. Had the service's read failed, the check it gave that to would be the error of E46. Tests G4, A5.
+E50. **Playback.** Bob is a member of `file:x#viewer` from 10 and is removed at 20. The latest is 30, and an auditor plays a check on bob back at 15. The library doesn't ask for the latest, and answers member at 15. However often it is played back, the verdict is the same while every read succeeds. Tests G4, A1.
 
 E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
@@ -279,10 +279,10 @@ Decisions that could have gone another way, with what each costs, in case we cha
 | Option | For | Against |
 | --- | --- | --- |
 | Exactly that revision | The same question always gets the same answer. No need to ask for the latest. | A token kept with a file gives access for good to somebody who has since lost it (E40). |
-| **A floor** | An old token is harmless, and a new one makes sure that a write is seen. | The library can't say what held in the past. |
+| **A floor** | An old token is harmless, and a new one makes sure that a write is seen. | A verdict doesn't say what held in the past. That takes playback. |
 | Either, by a setting | Answers both. | By a wrong setting, a caller guards access with an answer about the past. |
 
-What held at an exact revision is another question, with another use, and isn't the library's to answer. It can use the same evaluator, since that is given `R`.
+A revision that a caller sends is a floor, and is never taken as exact. What held at an exact revision is a question for troubleshooting and audit. Playback answers it (G4), and is a separate use that never guards access.
 
 ### Answering despite a failed read (G9)
 

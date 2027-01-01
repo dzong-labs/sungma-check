@@ -1,0 +1,23 @@
+[package]
+name = "sungma-check-service"
+version = "0.1.0"
+edition = "2024"
+description = "Sungma's Check service: authorizes the caller, asks the Check library, and records an event before it answers"
+license = "Apache-2.0"
+repository = "https://github.com/dzong-labs/sungma-check"
+publish = false
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive", "rc"] }
+serde_json = "1.0.154"
+sungma-check = { version = "0.1.0", path = ".." }
+time = { version = "0.3.55", default-features = false, features = ["formatting", "std"] }
+tokio = { version = "1.54.1", default-features = false, features = ["sync", "time"] }
+
+[dev-dependencies]
+proptest = "1.11.0"
+sungma-check = { version = "0.1.0", path = "..", features = ["testkit"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

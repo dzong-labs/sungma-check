@@ -1,3 +1,8 @@
+[workspace]
+members = ["service"]
+# cargo-fuzz builds its crate apart, with a lockfile of its own.
+exclude = ["fuzz"]
+
 [package]
 name = "sungma-check"
 version = "0.1.0"
@@ -5,7 +10,7 @@ edition = "2024"
 description = "Sungma's Check library: answers whether a subject is a member of a subjectset"
 license = "Apache-2.0"
 repository = "https://github.com/dzong-labs/sungma-check"
-exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/examples", "/fuzz", "/proofs", "/scripts"]
+exclude = ["/.github", "/.githooks", "/.vscode", "/docs", "/examples", "/fuzz", "/proofs", "/scripts", "/service"]
 
 [features]
 testkit = []
@@ -39,14 +44,17 @@ required-features = ["testkit"]
 name = "lean-cases"
 required-features = ["testkit"]
 
+[lints]
+workspace = true
+
 # Sungma-check's own code is safe Rust, tests included; only dependencies may use
 # unsafe.
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
 # No code panics, tests included: failures are values, and tests return
 # Result and propagate with ?. assert! and its kin are how a test fails.
-[lints.clippy]
+[workspace.lints.clippy]
 expect_used = "deny"
 get_unwrap = "deny"
 indexing_slicing = "deny"

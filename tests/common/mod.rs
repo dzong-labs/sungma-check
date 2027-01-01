@@ -7,6 +7,8 @@ use sungma_check::{
     testkit::{Expr, History},
 };
 
+pub use sungma_check::testkit::{down, garbled, hash};
+
 pub type TestResult = Result<(), ReadError>;
 
 pub const FILE: NamespaceId = NamespaceId(7);
@@ -18,14 +20,6 @@ pub const OWNER: NameId = NameId(3);
 pub const BANNED: NameId = NameId(4);
 pub const MEMBER: NameId = NameId(5);
 pub const PARENT: NameId = NameId(6);
-
-pub fn down() -> ReadError {
-    ReadError::Failed("down".into())
-}
-
-pub fn garbled() -> ReadError {
-    ReadError::BadData("garbled".into())
-}
 
 pub fn any_error() -> impl Strategy<Value = ReadError> {
     select(vec![down(), garbled()])
@@ -58,12 +52,6 @@ pub fn number(text: &str) -> u64 {
     })
 }
 
-pub fn identity_number(text: &str) -> u32 {
-    text.bytes().fold(0x811c_9dc5, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
-    })
-}
-
 pub fn resource(namespace: NamespaceId, id: &str) -> Resource {
     Resource {
         namespace,
@@ -79,7 +67,7 @@ pub fn set(namespace: NamespaceId, id: &str, relation: NameId) -> Subjectset {
 }
 
 pub fn identity(name: &str) -> Subject {
-    Subject::Identity(IdentityId(identity_number(name)))
+    Subject::Identity(IdentityId(hash(name)))
 }
 
 pub fn file(relation: NameId) -> Subjectset {
