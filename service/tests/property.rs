@@ -1,7 +1,7 @@
 mod common;
 
 use common::{
-    FakeEvents, Mode, World, checkers, excluded, identity, question, request, set, world,
+    FakeEvents, Mode, World, about_bob, checkers, excluded, identity, request, set, world,
 };
 use proptest::{option, prelude::*, sample::select};
 use sungma_check::{
@@ -34,7 +34,7 @@ fn span() -> impl Strategy<Value = Option<Span>> {
 
 #[derive(Clone, Debug)]
 struct Case {
-    head: Result<Revision, ReadError>,
+    heads: [Result<Revision, ReadError>; 3],
     floor: Option<u64>,
     of_relation: Option<Span>,
     of_namespace: Option<Span>,
@@ -54,10 +54,16 @@ fn rarely() -> impl Strategy<Value = Option<ReadError>> {
 }
 
 fn case() -> impl Strategy<Value = Case> {
-    let head = prop_oneof![
-        9 => (1..25_u64).prop_map(|head| Ok(Revision(head))),
-        1 => select(vec![Err(down()), Err(garbled())]),
-    ];
+    let heads = (1..25_u64, 0..6_u64, 0..6_u64, rarely(), rarely(), rarely()).prop_map(
+        |(first, then, last, epoch, filter, question)| {
+            let read = |head, error: Option<ReadError>| error.map_or(Ok(Revision(head)), Err);
+            [
+                read(first, epoch),
+                read(first + then, filter),
+                read(first + then + last, question),
+            ]
+        },
+    );
     let again = option::of((2..12_u64, 1..8_u64))
         .prop_map(|drawn| drawn.map(|(retired, after)| (retired, retired + after)));
     let mode = prop_oneof![
@@ -67,12 +73,12 @@ fn case() -> impl Strategy<Value = Case> {
         1 => Just(Mode::RecordsAndNeverAnswers),
     ];
     (
-        (head, option::weighted(0.3, 1..25_u64), again, mode),
+        (heads, option::weighted(0.3, 1..35_u64), again, mode),
         (span(), span(), span(), span(), span(), span()),
         (rarely(), rarely(), rarely()),
     )
-        .prop_map(|((head, floor, again, mode), spans, unread)| Case {
-            head,
+        .prop_map(|((heads, floor, again, mode), spans, unread)| Case {
+            heads,
             floor,
             of_relation: spans.0,
             of_namespace: spans.1,
@@ -101,16 +107,36 @@ impl Case {
         }
     }
 
-    fn is_checker(&self, at: u64) -> bool {
-        let Some(epoch) = self.live_epoch(at) else {
-            return false;
-        };
+    fn is_checker(&self, epoch: u64, at: u64) -> bool {
         let first = epoch == 1;
         let named = first && holds(self.of_relation, at) || holds(self.of_namespace, at);
         let out = first && holds(self.out_of_relation, at)
             || holds(self.out_of_namespace, at)
             || holds(self.out_of_all, at);
         named && !out
+    }
+
+    fn lets_through(&self) -> Result<bool, ReadError> {
+        let [epoch, filter, _] = &self.heads;
+        let Some(epoch) = self.live_epoch(epoch.clone()?.0) else {
+            return Ok(false);
+        };
+        Ok(self.is_checker(epoch, filter.clone()?.0))
+    }
+
+    fn expected(&self) -> Result<Answer, ReadError> {
+        if !self.lets_through()? {
+            return Ok(Answer::Refused);
+        }
+        let [_, _, question] = &self.heads;
+        let head = question.clone()?;
+        Ok(if self.floor.is_some_and(|floor| head.0 < floor) {
+            Answer::Error { retry: true }
+        } else if self.is_member(head.0) {
+            Answer::Member(head)
+        } else {
+            Answer::NotMember(head)
+        })
     }
 
     fn is_member(&self, at: u64) -> bool {
@@ -161,7 +187,7 @@ impl Case {
         if let Some(error) = self.question_unread.clone() {
             world = world.fail_facts(asked, error);
         }
-        Ok(world.with_head(self.head.clone()))
+        Ok(world.with_heads(self.heads.to_vec()))
     }
 }
 
@@ -174,7 +200,7 @@ fn answered(case: &Case) -> Result<(Answer, Vec<RequestRecord>), TestCaseError> 
     let service = case.world().map_err(failed)?.serve(events.clone());
     let asked = Question {
         floor: case.floor.map(Revision),
-        ..question("file", "x", "viewer", "bob")
+        ..about_bob()
     };
     let runtime = Builder::new_current_thread()
         .enable_time()
@@ -198,9 +224,11 @@ proptest! {
             Answer::Error { .. } | Answer::Refused => None,
         };
         if let Some((revision, member)) = verdict {
-            prop_assert_eq!(Ok(revision), case.head.clone());
+            let [_, filter, question] = &case.heads;
+            prop_assert_eq!(Ok(revision), question.clone());
+            prop_assert!(filter.as_ref().is_ok_and(|filter| *filter <= revision));
             prop_assert!(case.floor.is_none_or(|floor| floor <= revision.0));
-            prop_assert!(case.is_checker(revision.0));
+            prop_assert_eq!(case.lets_through(), Ok(true));
             prop_assert_eq!(member, case.is_member(revision.0));
             prop_assert_eq!(case.mode, Mode::Records);
             prop_assert_eq!(kept.len(), 1);
@@ -220,28 +248,21 @@ proptest! {
     ) {
         let case = Case { mode: Mode::Records, ..case };
         let (answer, kept) = answered(&case)?;
-        let expected = match &case.head {
-            Ok(head) if case.floor.is_none_or(|floor| floor <= head.0) => {
-                if !case.is_checker(head.0) {
-                    Answer::Refused
-                } else if case.is_member(head.0) {
-                    Answer::Member(*head)
-                } else {
-                    Answer::NotMember(*head)
-                }
-            }
-            Ok(_) | Err(ReadError::Failed(_)) => Answer::Error { retry: true },
-            Err(ReadError::BadData(_)) => Answer::Error { retry: false },
-        };
+        let expected = case.expected().unwrap_or_else(|error| Answer::Error {
+            retry: matches!(error, ReadError::Failed(_)),
+        });
         prop_assert_eq!(answer, expected);
         prop_assert_eq!(kept.len(), 1);
         for event in kept {
             let let_through = matches!(
                 event.filter,
-                None | Some(Filtered::Checked(Ok(Decision {
-                    verdict: Verdict::Member(_),
+                Filtered::Checked {
+                    result: Ok(Decision {
+                        verdict: Verdict::Member(_),
+                        ..
+                    }),
                     ..
-                })))
+                }
             );
             prop_assert_eq!(event.result.is_some(), let_through);
         }

@@ -6,7 +6,7 @@ use sungma_check::{
 use time::OffsetDateTime;
 
 use crate::{
-    Checked, Filtered, Request, RequestRecord, Unasked,
+    Checked, Filtered, Request, RequestRecord,
     eventing::{Payload, rfc3339},
 };
 
@@ -19,7 +19,7 @@ impl Serialize for RequestRecord {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let data = DataJson {
             request: RequestJson::from(&self.request),
-            filter: self.filter.as_ref().map(OutcomeJson::from),
+            filter: FilterJson::from(&self.filter),
             result: self.result.as_ref().map(OutcomeJson::from),
         };
         data.serialize(serializer)
@@ -29,7 +29,7 @@ impl Serialize for RequestRecord {
 #[derive(Serialize)]
 struct DataJson<'a> {
     request: RequestJson<'a>,
-    filter: Option<OutcomeJson>,
+    filter: FilterJson,
     result: Option<OutcomeJson>,
 }
 
@@ -102,6 +102,14 @@ enum OutcomeJson {
         revision: Option<String>,
         cause: Option<&'static str>,
     },
+}
+
+#[derive(Serialize)]
+struct FilterJson {
+    #[serde(flatten)]
+    outcome: OutcomeJson,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    epoch: Option<String>,
 }
 
 fn revision(revision: Revision) -> String {
@@ -227,18 +235,27 @@ impl From<&Checked> for OutcomeJson {
     }
 }
 
-impl From<&Filtered> for OutcomeJson {
+impl From<&Filtered> for FilterJson {
     fn from(filtered: &Filtered) -> Self {
-        match filtered {
-            Filtered::Checked(checked) => Self::from(checked),
-            Filtered::Unasked(Unasked::NotLive(at)) => Self::Unasked {
-                revision: Some(revision(*at)),
-                cause: Some("not_live"),
-            },
-            Filtered::Unasked(Unasked::Unread(error)) => Self::Unasked {
-                revision: error.revision.map(revision),
-                cause: error.reasons.first().copied().map(reason),
-            },
-        }
+        let (outcome, epoch) = match filtered {
+            Filtered::Checked { epoch, result } => {
+                (OutcomeJson::from(result), Some(revision(*epoch)))
+            }
+            Filtered::NotLive(at) => {
+                let outcome = OutcomeJson::Unasked {
+                    revision: Some(revision(*at)),
+                    cause: Some("not_live"),
+                };
+                (outcome, None)
+            }
+            Filtered::Unread(error) => {
+                let outcome = OutcomeJson::Unasked {
+                    revision: error.revision.map(revision),
+                    cause: error.reasons.first().copied().map(reason),
+                };
+                (outcome, None)
+            }
+        };
+        Self { outcome, epoch }
     }
 }

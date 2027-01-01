@@ -19,6 +19,12 @@ pub struct Closures<H, N, F> {
     limit: DepthLimit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LiveEpoch {
+    pub revision: Revision,
+    pub epoch: Option<Revision>,
+}
+
 fn unread(revision: Option<Revision>, error: &ReadError) -> CheckError {
     CheckError {
         revision,
@@ -51,21 +57,19 @@ where
         }
     }
 
-    pub async fn revision(&self, floor: Option<Revision>) -> Result<Revision, CheckError> {
+    async fn revision(&self, floor: Option<Revision>) -> Result<Revision, CheckError> {
         head_revision(&self.head, floor)
             .await
             .map_err(|none| no_revision(&none))
     }
 
-    pub async fn epoch_at(
-        &self,
-        namespace: &Name,
-        relation: &Name,
-        revision: Revision,
-    ) -> Result<Option<Revision>, CheckError> {
-        self.live_epoch(namespace, relation, revision)
+    pub async fn epoch(&self, namespace: &Name, relation: &Name) -> Result<LiveEpoch, CheckError> {
+        let revision = self.revision(None).await?;
+        let epoch = self
+            .live_epoch(namespace, relation, revision)
             .await
-            .map_err(|error| unread(Some(revision), &error))
+            .map_err(|error| unread(Some(revision), &error))?;
+        Ok(LiveEpoch { revision, epoch })
     }
 
     async fn live_epoch(

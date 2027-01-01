@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use sungma_check::{Closures, HeadReader, NameReader, ReaderFactory, Revision};
+use sungma_check::{Closures, HeadReader, NameReader, ReaderFactory};
 
 use crate::{
-    Answer, Answered, Checked, Filtered, Request, RequestRecord, Unasked,
+    Answer, Answered, Filtered, Request, RequestRecord,
     eventing::{Clock, EventStore, Origin, Recorder, UniqueIds},
     filter::asks_checker,
 };
@@ -23,23 +23,6 @@ pub struct Service<H, N, F, E, C, I> {
     recorder: Arc<Recorder<E, C, I>>,
 }
 
-struct Served {
-    filter: Option<Filtered>,
-    result: Option<Checked>,
-    answer: Answer,
-}
-
-impl Served {
-    fn checked(filter: Option<Filtered>, result: Checked) -> Self {
-        let answer = Answer::of(&result);
-        Self {
-            filter,
-            result: Some(result),
-            answer,
-        }
-    }
-}
-
 impl<H, N, F, E, C, I> Service<H, N, F, E, C, I>
 where
     H: HeadReader + Sync,
@@ -54,16 +37,15 @@ where
     }
 
     pub async fn answer(&self, request: Request) -> Answered {
-        let Served {
-            filter,
-            result,
-            answer,
-        } = self.serve(&request).await;
-        let failure = match &result {
-            Some(result) => result.as_ref().err(),
-            None => filter.as_ref().and_then(Filtered::failure),
-        }
-        .cloned();
+        let filter = self.filter(&request).await;
+        let (answer, failure, result) = match filter.stops() {
+            Some(answer) => (answer, filter.failure().cloned(), None),
+            None => {
+                let result = self.closures.probe(&request.question).await;
+                let failure = result.as_ref().err().cloned();
+                (Answer::of(&result), failure, Some(result))
+            }
+        };
         let trace_id = request.trace_id;
         let record = RequestRecord {
             request,
@@ -84,34 +66,22 @@ where
         }
     }
 
-    async fn serve(&self, request: &Request) -> Served {
-        let question = &request.question;
-        let revision = match self.closures.revision(question.floor).await {
-            Ok(revision) => revision,
-            Err(error) => return Served::checked(None, Err(error)),
-        };
-        let filter = self.filter(request, revision).await;
-        if let Some(answer) = filter.stops() {
-            return Served {
-                filter: Some(filter),
-                result: None,
-                answer,
-            };
-        }
-        let result = self.closures.probe_at(question, revision).await;
-        Served::checked(Some(filter), result)
-    }
-
-    async fn filter(&self, request: &Request, revision: Revision) -> Filtered {
+    async fn filter(&self, request: &Request) -> Filtered {
         let set = &request.question.set;
-        let (namespace, relation) = (&set.resource.namespace, &set.relation);
-        match self.closures.epoch_at(namespace, relation, revision).await {
-            Ok(Some(epoch)) => {
-                let question = asks_checker(request, epoch);
-                Filtered::Checked(self.closures.probe_at(&question, revision).await)
-            }
-            Ok(None) => Filtered::Unasked(Unasked::NotLive(revision)),
-            Err(error) => Filtered::Unasked(Unasked::Unread(error)),
+        match self
+            .closures
+            .epoch(&set.resource.namespace, &set.relation)
+            .await
+        {
+            Ok(live) => match live.epoch {
+                Some(epoch) => {
+                    let question = asks_checker(request, epoch);
+                    let result = self.closures.probe(&question).await;
+                    Filtered::Checked { epoch, result }
+                }
+                None => Filtered::NotLive(live.revision),
+            },
+            Err(error) => Filtered::Unread(error),
         }
     }
 }

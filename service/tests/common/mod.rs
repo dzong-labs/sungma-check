@@ -4,20 +4,20 @@ use std::{
     error::Error,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use sungma_check::{
-    Answers, Asked, Bytecode, Closures, Decision, DepthLimit, Fact, FactReader, HeadReader,
-    Identity, IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject, NamedSubjectset,
-    NamespaceId, Question, ReadError, ReaderFactory, Relation, RelationId, RelationReader,
-    Resource, ResourceId, ResourceName, Revision, Subject, Subjectset, Verdict,
-    testkit::{Expr, History, MemoryNames, MemoryReader, hash},
+    Answers, Asked, Bytecode, CheckError, Closures, Decision, DepthLimit, Fact, FactReader,
+    HeadReader, Identity, IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject,
+    NamedSubjectset, NamespaceId, Question, ReadError, ReaderFactory, Reason, Relation, RelationId,
+    RelationReader, Resource, ResourceId, ResourceName, Revision, Subject, Subjectset, Verdict,
+    testkit::{Expr, History, MemoryNames, MemoryReader, down, hash},
 };
 use sungma_check_service::{
-    Caller, ClientId, Request, RequestId, RequestRecord, Service,
+    Caller, Checked, ClientId, Filtered, Request, RequestId, RequestRecord, Service,
     eventing::{
         Clock, Event, EventStore, Origin, Recorder, Source, TraceId, UniqueIds, Unrecorded,
     },
@@ -82,7 +82,8 @@ type Reads = Arc<Mutex<Vec<&'static str>>>;
 
 #[derive(Clone)]
 pub struct Head {
-    pub reply: Result<Revision, ReadError>,
+    heads: Vec<Result<Revision, ReadError>>,
+    asked: Arc<AtomicUsize>,
     reads: Reads,
 }
 
@@ -90,7 +91,9 @@ impl HeadReader for Head {
     async fn head(&self) -> Result<Revision, ReadError> {
         yield_now().await;
         held(&self.reads).push("head");
-        self.reply.clone()
+        let asked = self.asked.fetch_add(1, Ordering::Relaxed);
+        let head = self.heads.get(asked).or(self.heads.last());
+        head.cloned().unwrap_or_else(|| Err(down()))
     }
 }
 
@@ -148,7 +151,7 @@ impl FactReader for View {
 pub struct World {
     pub table: MemoryNames,
     pub history: History,
-    pub head: Result<Revision, ReadError>,
+    pub heads: Vec<Result<Revision, ReadError>>,
     pub fact_errors: Vec<(Subjectset, ReadError)>,
     pub relation_errors: Vec<(RelationId, ReadError)>,
     pub reads: Reads,
@@ -184,7 +187,7 @@ impl World {
         let world = Self {
             table: MemoryNames::default(),
             history: History::default(),
-            head: Ok(Revision(head)),
+            heads: vec![Ok(Revision(head))],
             fact_errors: Vec::new(),
             relation_errors: Vec::new(),
             reads: Reads::default(),
@@ -266,8 +269,12 @@ impl World {
     }
 
     pub fn with_head(&self, head: Result<Revision, ReadError>) -> Self {
+        self.with_heads(vec![head])
+    }
+
+    pub fn with_heads(&self, heads: Vec<Result<Revision, ReadError>>) -> Self {
         Self {
-            head,
+            heads,
             reads: Reads::default(),
             ..self.clone()
         }
@@ -299,16 +306,20 @@ impl World {
     where
         E: EventStore<RequestRecord> + Sync,
     {
+        Service::new(self.closures(), recorder)
+    }
+
+    pub fn closures(&self) -> Closures<Head, Names, Self> {
         let head = Head {
-            reply: self.head.clone(),
+            heads: self.heads.clone(),
+            asked: Arc::default(),
             reads: Arc::clone(&self.reads),
         };
         let names = Names {
             table: self.table.clone(),
             reads: Arc::clone(&self.reads),
         };
-        let closures = Closures::new(head, names, self.clone(), DepthLimit(100));
-        Service::new(closures, recorder)
+        Closures::new(head, names, self.clone(), DepthLimit(100))
     }
 }
 
@@ -319,6 +330,28 @@ pub fn world() -> Result<World, ReadError> {
         .declare(1, "file", "viewer")?
         .resources(&["7", "x"])
         .identities(&["billing", "bob", "alice", "mallory"]))
+}
+
+pub fn billing_checks() -> Result<World, ReadError> {
+    Ok(world()?.write(2, checkers("file/viewer@1"), identity("billing")))
+}
+
+pub fn about_bob() -> Question {
+    question("file", "x", "viewer", "bob")
+}
+
+pub fn checked(result: Checked) -> Filtered {
+    Filtered::Checked {
+        epoch: Revision(1),
+        result,
+    }
+}
+
+pub fn error(revision: Option<u64>, reason: Reason) -> CheckError {
+    CheckError {
+        revision: revision.map(Revision),
+        reasons: vec![reason],
+    }
 }
 
 fn node_1() -> Origin {

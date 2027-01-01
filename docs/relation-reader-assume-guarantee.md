@@ -102,7 +102,7 @@ RRE10. **A rewrite that names a relation that isn't live.** `(parent, viewer)` l
 - The rewrite as somebody wrote it. Read keeps that.
 - Which subjects a relation's constraints admit. They are judged before a fact is stored.
 - That the rewrite's cycles are harmless. Check deals with those.
-- What the latest revision is. Whoever starts the check asks for that.
+- What the latest revision is. The library asks for that, and in playback the revision is given.
 
 ## Choices
 

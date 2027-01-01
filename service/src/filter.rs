@@ -1,6 +1,6 @@
 use sungma_check::{
     CheckError, Decision, Name, NamedResource, NamedSubject, NamedSubjectset, Question,
-    ResourceName, Revision,
+    ResourceName, Revision, Verdict,
 };
 
 use crate::{Answer, Request};
@@ -8,36 +8,32 @@ use crate::{Answer, Request};
 pub type Checked = Result<Decision, CheckError>;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Unasked {
+pub enum Filtered {
+    Checked { epoch: Revision, result: Checked },
     NotLive(Revision),
     Unread(CheckError),
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Filtered {
-    Checked(Checked),
-    Unasked(Unasked),
 }
 
 impl Filtered {
     pub(crate) fn failure(&self) -> Option<&CheckError> {
         match self {
-            Self::Checked(result) => result.as_ref().err(),
-            Self::Unasked(Unasked::NotLive(_)) => None,
-            Self::Unasked(Unasked::Unread(error)) => Some(error),
+            Self::Checked { result, .. } => result.as_ref().err(),
+            Self::NotLive(_) => None,
+            Self::Unread(error) => Some(error),
         }
     }
 
     pub(crate) fn stops(&self) -> Option<Answer> {
-        let answer = match self {
-            Self::Checked(result) => Answer::of(result),
-            Self::Unasked(Unasked::NotLive(_)) => Answer::Refused,
-            Self::Unasked(Unasked::Unread(error)) => Answer::from(error),
-        };
-        match answer {
-            Answer::Member(_) => None,
-            Answer::NotMember(_) | Answer::Refused => Some(Answer::Refused),
-            Answer::Error { .. } => Some(answer),
+        match self {
+            Self::Checked {
+                result:
+                    Ok(Decision {
+                        verdict: Verdict::Member(_),
+                        ..
+                    }),
+                ..
+            } => None,
+            _ => Some(self.failure().map_or(Answer::Refused, Answer::from)),
         }
     }
 }

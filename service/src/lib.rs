@@ -7,7 +7,7 @@ mod request;
 mod service;
 
 pub use answer::{Answer, Answered};
-pub use filter::{Checked, Filtered, Unasked};
+pub use filter::{Checked, Filtered};
 pub use record::RequestRecord;
 pub use request::{Caller, ClientId, Request, RequestId};
 pub use service::{Service, origin};

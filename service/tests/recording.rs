@@ -6,8 +6,8 @@ use std::{
 };
 
 use common::{
-    FakeEvents, Mode, Numbered, TestResult, Ticks, WAIT, World, checkers, held, identity, question,
-    recorder, request, set, source, world,
+    FakeEvents, Mode, Numbered, TestResult, Ticks, WAIT, World, about_bob, billing_checks, held,
+    identity, recorder, request, set, source,
 };
 use serde::Serialize;
 use sungma_check::{
@@ -22,13 +22,11 @@ use sungma_check_service::{
 use tokio::time::Instant;
 
 fn files() -> Result<World, ReadError> {
-    Ok(world()?
-        .write(2, checkers("file/viewer@1"), identity("billing"))
-        .write(3, set("file", "x", "viewer"), identity("bob")))
+    Ok(billing_checks()?.write(3, set("file", "x", "viewer"), identity("bob")))
 }
 
 fn asked(caller: &str) -> Request {
-    request(caller, question("file", "x", "viewer", "bob"))
+    request(caller, about_bob())
 }
 
 #[tokio::test(start_paused = true)]

@@ -14,7 +14,7 @@ mod term;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-pub use closures::{Closures, ReaderFactory};
+pub use closures::{Closures, LiveEpoch, ReaderFactory};
 pub use decision::{CheckError, Decision, Question};
 pub use evaluate::{DepthLimit, EvaluationError, Verdict, evaluate};
 pub use fact::{Fact, FactReader, IdentityId, Resource, ResourceId, Subject, Subjectset};

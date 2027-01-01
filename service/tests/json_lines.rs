@@ -6,15 +6,15 @@ use std::{
 };
 
 use common::{
-    TestResult, checkers, fact, held, identity, not_member, question, received_at, request,
-    resource, set, source, world,
+    TestResult, about_bob, checked, checkers, error, fact, held, identity, not_member, question,
+    received_at, request, resource, set, source, world,
 };
 use serde_json::{Value, json};
 use sungma_check::{
     CheckError, Decision, Identity, NamedSubject, Question, Reason, Revision, Subject, Verdict,
 };
 use sungma_check_service::{
-    Answer, Checked, Filtered, RequestRecord, Unasked,
+    Answer, Checked, Filtered, RequestRecord,
     eventing::{Envelope, Event, EventStore, JsonLines, Payload},
 };
 use time::{Duration, OffsetDateTime};
@@ -40,12 +40,12 @@ impl Written {
     }
 }
 
-fn event(filter: Option<Filtered>, result: Option<Checked>) -> Event<RequestRecord> {
+fn event(filter: Filtered, result: Option<Checked>) -> Event<RequestRecord> {
     let request = request(
         "billing",
         Question {
             floor: Some(Revision(9)),
-            ..question("file", "x", "viewer", "bob")
+            ..about_bob()
         },
     );
     Event {
@@ -64,6 +64,10 @@ fn event(filter: Option<Filtered>, result: Option<Checked>) -> Event<RequestReco
             result,
         },
     }
+}
+
+fn let_through() -> Filtered {
+    checked(member(Vec::new()))
 }
 
 async fn written(event: &Event<RequestRecord>) -> Result<Value, Box<dyn std::error::Error>> {
@@ -85,7 +89,7 @@ fn member(grounds: Vec<sungma_check::Fact>) -> Checked {
 #[tokio::test]
 async fn an_event_has_this_shape() -> TestResult {
     let checker = checkers("file/viewer@1");
-    let filter = Filtered::Checked(member(vec![fact(checker, identity("billing"))]));
+    let filter = checked(member(vec![fact(checker, identity("billing"))]));
     let Subject::Identity(billing) = identity("billing") else {
         return Err("not an identity".into());
     };
@@ -125,17 +129,18 @@ async fn an_event_has_this_shape() -> TestResult {
                     },
                     "subject": { "identity": billing.0 },
                 }],
+                "epoch": "1",
             },
             "result": { "outcome": "not_member", "revision": "10", "reason": null },
         },
     });
-    let found = written(&event(Some(filter), Some(Ok(not_member(10))))).await?;
+    let found = written(&event(filter, Some(Ok(not_member(10))))).await?;
     assert_eq!(found, expected);
     Ok(())
 }
 
 async fn part(
-    filter: Option<Filtered>,
+    filter: Filtered,
     result: Option<Checked>,
     pointer: &str,
 ) -> Result<Value, Box<dyn std::error::Error>> {
@@ -145,20 +150,26 @@ async fn part(
 
 #[tokio::test]
 async fn each_outcome_has_this_shape() -> TestResult {
-    let unread = |reason| {
-        Unasked::Unread(CheckError {
-            revision: Some(Revision(10)),
-            reasons: vec![reason],
-        })
-    };
-    for (unasked, text) in [
-        (Unasked::NotLive(Revision(10)), "not_live"),
-        (unread(Reason::FailedRead), "failed_read"),
-        (unread(Reason::BadData), "bad_data"),
+    for (filter, revision, cause) in [
+        (Filtered::NotLive(Revision(10)), Some("10"), "not_live"),
+        (
+            Filtered::Unread(error(Some(10), Reason::FailedRead)),
+            Some("10"),
+            "failed_read",
+        ),
+        (
+            Filtered::Unread(error(Some(10), Reason::BadData)),
+            Some("10"),
+            "bad_data",
+        ),
+        (
+            Filtered::Unread(error(None, Reason::FailedRead)),
+            None,
+            "failed_read",
+        ),
     ] {
-        let filter = Some(Filtered::Unasked(unasked));
         let found = part(filter.clone(), None, "/data/filter").await?;
-        let expected = json!({ "outcome": "unasked", "revision": "10", "cause": text });
+        let expected = json!({ "outcome": "unasked", "revision": revision, "cause": cause });
         assert_eq!(found, expected);
         assert_eq!(part(filter, None, "/data/result").await?, Value::Null);
     }
@@ -167,10 +178,9 @@ async fn each_outcome_has_this_shape() -> TestResult {
         reason: Some(Reason::NotDefined),
         ..not_member(10)
     }));
-    let found = part(None, undefined.clone(), "/data/result").await?;
+    let found = part(let_through(), undefined, "/data/result").await?;
     let expected = json!({ "outcome": "not_member", "revision": "10", "reason": "not_defined" });
     assert_eq!(found, expected);
-    assert_eq!(part(None, undefined, "/data/filter").await?, Value::Null);
 
     let error = CheckError {
         revision: None,
@@ -189,9 +199,26 @@ async fn each_outcome_has_this_shape() -> TestResult {
         "retry": true,
     });
     assert_eq!(
-        part(None, Some(Err(error)), "/data/result").await?,
+        part(let_through(), Some(Err(error)), "/data/result").await?,
         expected
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_the_filters_outcome_names_an_epoch() -> TestResult {
+    for result in [
+        member(Vec::new()),
+        Ok(not_member(10)),
+        Err(error(Some(10), Reason::FailedRead)),
+    ] {
+        let mut of_question = part(let_through(), Some(result.clone()), "/data/result").await?;
+        let of_filter = part(checked(result), None, "/data/filter").await?;
+        assert_eq!(of_question.get("epoch"), None);
+        let fields = of_question.as_object_mut().ok_or("not an object")?;
+        fields.insert("epoch".into(), json!("1"));
+        assert_eq!(of_filter, of_question);
+    }
     Ok(())
 }
 
@@ -213,7 +240,7 @@ async fn each_kind_of_subject_has_this_shape() -> TestResult {
         ),
     ];
     for (subject, expected) in subjects {
-        let mut event = event(None, None);
+        let mut event = event(let_through(), None);
         event.data.request.question.subject = subject;
         let found = written(&event).await?;
         assert_eq!(
@@ -236,7 +263,7 @@ async fn each_kind_of_subject_has_this_shape() -> TestResult {
     ];
     for (subject, expected) in grounds {
         let result = Some(member(vec![fact(team, subject)]));
-        let found = part(None, result, "/data/result/grounds/0/subject").await?;
+        let found = part(let_through(), result, "/data/result/grounds/0/subject").await?;
         assert_eq!(found, expected);
     }
     Ok(())
@@ -244,7 +271,7 @@ async fn each_kind_of_subject_has_this_shape() -> TestResult {
 
 #[tokio::test]
 async fn a_floor_that_was_not_given_is_null() -> TestResult {
-    let mut event = event(None, None);
+    let mut event = event(let_through(), None);
     event.data.request.question.floor = None;
     let found = written(&event).await?;
     assert_eq!(
@@ -259,7 +286,9 @@ async fn each_event_is_one_line() -> TestResult {
     let written = Written::default();
     let lines = JsonLines::new(written.clone())?;
     for _ in 0..3 {
-        lines.record(&event(None, Some(Ok(not_member(10))))).await?;
+        lines
+            .record(&event(let_through(), Some(Ok(not_member(10)))))
+            .await?;
     }
     let lines = written.lines()?;
     assert_eq!(lines.len(), 3);
@@ -273,7 +302,7 @@ async fn each_event_is_one_line() -> TestResult {
 async fn a_time_that_has_no_text_is_not_recorded() -> TestResult {
     let written = Written::default();
     let lines = JsonLines::new(written.clone())?;
-    let mut event = event(None, None);
+    let mut event = event(let_through(), None);
     event.envelope.recorded_at = OffsetDateTime::UNIX_EPOCH - Duration::days(800_000);
     assert!(lines.record(&event).await.is_err());
     assert!(written.lines()?.is_empty());
@@ -310,11 +339,11 @@ async fn a_line_cut_short_is_not_recorded_and_does_not_spoil_the_next() -> TestR
         failures: 1,
     };
     let lines = JsonLines::new(writer)?;
-    let failed = lines.record(&event(None, None)).await;
+    let failed = lines.record(&event(let_through(), None)).await;
     let text = failed.err().ok_or("recorded")?.to_string();
     assert_eq!(text, "the event was not recorded: full");
-    lines.record(&event(None, None)).await?;
-    lines.record(&event(None, None)).await?;
+    lines.record(&event(let_through(), None)).await?;
+    lines.record(&event(let_through(), None)).await?;
     let lines = written.lines()?;
     assert_eq!(lines.len(), 3);
     for line in lines.iter().skip(1) {
@@ -349,8 +378,8 @@ async fn a_failed_flush_is_not_recorded_and_leaves_no_empty_line() -> TestResult
         written: written.clone(),
         failed: false,
     })?;
-    assert!(lines.record(&event(None, None)).await.is_err());
-    lines.record(&event(None, None)).await?;
+    assert!(lines.record(&event(let_through(), None)).await.is_err());
+    lines.record(&event(let_through(), None)).await?;
     let lines = written.lines()?;
     assert_eq!(lines.len(), 2);
     for line in &lines {
@@ -385,7 +414,7 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
     };
     let world = world()?.write(2, checkers("file/viewer@1"), identity("billing"));
     let service = world.serve(JsonLines::new(writer)?);
-    let asked = request("billing", question("file", "x", "viewer", "bob"));
+    let asked = request("billing", about_bob());
     let answered = service.answer(asked).await;
     assert_eq!(answered.answer, Answer::Error { retry: true });
     assert!(written.lines()?.is_empty());
@@ -396,7 +425,7 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
 #[tokio::test]
 async fn standard_output_takes_an_event() -> TestResult {
     JsonLines::stdout()?
-        .record(&event(None, Some(Ok(not_member(10)))))
+        .record(&event(let_through(), Some(Ok(not_member(10)))))
         .await?;
     Ok(())
 }

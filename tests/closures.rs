@@ -14,9 +14,9 @@ use common::{
 use proptest::prelude::*;
 use sungma_check::{
     Answers, Asked, CheckError, Closures, Decision, DepthLimit, Fact, HeadReader, Identity,
-    IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject, NamedSubjectset, Question,
-    ReadError, ReaderFactory, Reason, RelationId, Resource, ResourceId, ResourceName, Revision,
-    Subject, Subjectset, Verdict,
+    IdentityId, LiveEpoch, Name, NameId, NameReader, NamedResource, NamedSubject, NamedSubjectset,
+    Question, ReadError, ReaderFactory, Reason, RelationId, Resource, ResourceId, ResourceName,
+    Revision, Subject, Subjectset, Verdict,
     testkit::{Expr, History, MemoryNames, MemoryReader, spin_on},
 };
 
@@ -251,7 +251,7 @@ fn not_member(revision: u64, reason: Option<Reason>) -> Checked {
     })
 }
 
-fn error(revision: Option<u64>, reason: Reason) -> Checked {
+fn error<T>(revision: Option<u64>, reason: Reason) -> Result<T, CheckError> {
     Err(CheckError {
         revision: revision.map(Revision),
         reasons: vec![reason],
@@ -310,7 +310,7 @@ fn with_no_revision_nothing_is_evaluated_and_the_error_says_why() {
 }
 
 #[test]
-fn e50_two_checks_at_a_given_revision_do_not_ask_for_the_head() -> TestResult {
+fn e50_a_playback_is_at_the_revision_given_and_does_not_ask_for_the_head() -> TestResult {
     let history = write(rules()?, 3, &file(VIEWER), "alice");
     let factory = views(write(history, 8, &file(BANNED), "alice"));
     let closures = start(10, factory.clone());
@@ -318,54 +318,45 @@ fn e50_two_checks_at_a_given_revision_do_not_ask_for_the_head() -> TestResult {
         floor: Some(Revision(11)),
         ..question(&file(VIEWER), "alice")
     };
-    let first = spin_on(closures.probe_at(&asked, Revision(5)));
-    assert_eq!(first, member(5, alice_views()));
-    let banned = question(&file(BANNED), "alice");
-    let second = spin_on(closures.probe_at(&banned, Revision(5)));
-    assert_eq!(second, not_member(5, None));
+    for _ in 0..2 {
+        let found = spin_on(closures.probe_at(&asked, Revision(5)));
+        assert_eq!(found, member(5, alice_views()));
+    }
     let twice = ["lookup", "readers", "lookup", "readers"];
     assert_eq!(logged(&factory), twice);
     Ok(())
 }
 
-#[test]
-fn a_revision_is_the_head_unless_it_cannot_be_used() {
-    for (head, floor) in [(5, None), (5, Some(5)), (5, Some(4))] {
-        let found = spin_on(start(head, Views::default()).revision(floor.map(Revision)));
-        assert_eq!(found, Ok(Revision(head)));
-    }
-    for (head, expected) in unusable_heads() {
-        let closures = start_at(head, Views::default(), 100);
-        let found = spin_on(closures.revision(Some(Revision(11))));
-        assert_eq!(found.err(), expected.err());
-    }
+fn epoch_of(closures: &Started, namespace: &str, relation: &str) -> Result<LiveEpoch, CheckError> {
+    spin_on(closures.epoch(&Name::new(namespace), &Name::new(relation)))
+}
+
+fn live(revision: u64, epoch: Option<u64>) -> Result<LiveEpoch, CheckError> {
+    Ok(LiveEpoch {
+        revision: Revision(revision),
+        epoch: epoch.map(Revision),
+    })
 }
 
 #[test]
-fn an_epoch_is_that_of_the_relation_live_at_the_revision() -> TestResult {
+fn an_epoch_is_that_of_the_relation_live_at_the_head() -> TestResult {
     let history = rules()?.retire_relation(Revision(5), id(FILE, EDITOR));
     let history = declare(history, 8, id(FILE, EDITOR), &Expr::This)?;
-    let factory = views(history);
-    let closures = start(20, factory.clone());
-    let (namespace, editor) = (Name::new("file"), Name::new("editor"));
-    for (revision, epoch) in [
+    for (head, epoch) in [
         (1, Some(1)),
         (4, Some(1)),
         (5, None),
         (8, Some(8)),
         (9, Some(8)),
     ] {
-        let found = spin_on(closures.epoch_at(&namespace, &editor, Revision(revision)));
-        assert_eq!(found, Ok(epoch.map(Revision)), "at {revision}");
-        assert_eq!(created(&factory).last(), Some(&Revision(revision)));
+        let factory = views(history.clone());
+        let closures = start(head, factory.clone());
+        let found = epoch_of(&closures, "file", "editor");
+        assert_eq!(found, live(head, epoch), "at {head}");
+        assert_eq!(created(&factory), [Revision(head)]);
+        assert_eq!(logged(&factory), ["head", "lookup", "readers"]);
     }
-    assert!(!logged(&factory).contains(&"head"));
     Ok(())
-}
-
-fn viewer_epoch(closures: &Started) -> Result<Option<Revision>, CheckError> {
-    let (namespace, viewer) = (Name::new("file"), Name::new("viewer"));
-    spin_on(closures.epoch_at(&namespace, &viewer, Revision(10)))
 }
 
 #[test]
@@ -373,12 +364,22 @@ fn a_name_with_no_record_has_no_epoch() -> TestResult {
     let factory = views(rules()?);
     let closures = start(10, factory.clone());
     for (namespace, relation) in [("nowhere", "viewer"), ("file", "nothing")] {
-        let (namespace, relation) = (Name::new(namespace), Name::new(relation));
-        let found = spin_on(closures.epoch_at(&namespace, &relation, Revision(10)));
-        assert_eq!(found, Ok(None));
+        let found = epoch_of(&closures, namespace, relation);
+        assert_eq!(found, live(10, None));
     }
     assert!(created(&factory).is_empty());
     Ok(())
+}
+
+#[test]
+fn an_epoch_with_no_head_to_read_at_is_an_error() {
+    for (head, reason) in [(down(), Reason::FailedRead), (garbled(), Reason::BadData)] {
+        let names = table();
+        let closures = start_with(names.clone(), Err(head), Views::default(), 100);
+        let found = epoch_of(&closures, "file", "viewer");
+        assert_eq!(found, error(None, reason));
+        assert!(names.calls().is_empty());
+    }
 }
 
 #[test]
@@ -391,25 +392,19 @@ fn an_epoch_that_cannot_be_looked_up_is_an_error() -> TestResult {
     ];
     for (names, reason) in cases {
         let closures = start_with(names, Ok(Revision(10)), views(rules()?), 100);
-        let expected = CheckError {
-            revision: Some(Revision(10)),
-            reasons: vec![reason],
-        };
-        assert_eq!(viewer_epoch(&closures), Err(expected));
+        let found = epoch_of(&closures, "file", "viewer");
+        assert_eq!(found, error(Some(10), reason));
     }
     Ok(())
 }
 
 #[test]
 fn an_epoch_whose_relation_cannot_be_read_is_an_error() -> TestResult {
-    for (error, reason) in [(down(), Reason::FailedRead), (garbled(), Reason::BadData)] {
+    for (met, reason) in [(down(), Reason::FailedRead), (garbled(), Reason::BadData)] {
         let mut factory = views(rules()?);
-        factory.relation_errors.push((id(FILE, VIEWER), error));
-        let expected = CheckError {
-            revision: Some(Revision(10)),
-            reasons: vec![reason],
-        };
-        assert_eq!(viewer_epoch(&start(10, factory)), Err(expected));
+        factory.relation_errors.push((id(FILE, VIEWER), met));
+        let found = epoch_of(&start(10, factory), "file", "viewer");
+        assert_eq!(found, error(Some(10), reason));
     }
     Ok(())
 }
