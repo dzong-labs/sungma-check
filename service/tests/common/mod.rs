@@ -71,13 +71,6 @@ fn relation_id(namespace: &str, relation: &str) -> RelationId {
     }
 }
 
-fn through_parent(relation: &str) -> Expr {
-    Expr::FactTo {
-        factset: NameId(hash("parent")),
-        name: NameId(hash(relation)),
-    }
-}
-
 type Reads = Arc<Mutex<Vec<&'static str>>>;
 
 #[derive(Clone)]
@@ -179,9 +172,12 @@ impl ReaderFactory for World {
 
 impl World {
     pub fn new(head: u64) -> Result<Self, ReadError> {
-        let excluded = Expr::Union(vec![Expr::This, through_parent("excluded")]);
+        let of_parent = Expr::FactTo {
+            factset: NameId(hash("parent")),
+            name: NameId(hash("checker")),
+        };
         let checker = Expr::Exclusion(
-            Box::new(Expr::Union(vec![Expr::This, through_parent("checker")])),
+            Box::new(Expr::Union(vec![Expr::This, of_parent])),
             Box::new(Expr::Computed(NameId(hash("excluded")))),
         );
         let world = Self {
@@ -195,7 +191,7 @@ impl World {
         world
             .names(&["sungma.check", "checker", "excluded", "parent"])
             .declare_as(1, "sungma.check", "parent", &Expr::This)?
-            .declare_as(1, "sungma.check", "excluded", &excluded)?
+            .declare_as(1, "sungma.check", "excluded", &Expr::This)?
             .declare_as(1, "sungma.check", "checker", &checker)
     }
 
@@ -242,10 +238,9 @@ impl World {
         let up = |id: &str| Subject::ResourceMember(resource("sungma.check", id));
         Ok(self
             .names(&[namespace, relation])
-            .resources(&[&of_relation, &of_namespace, "sungma"])
+            .resources(&[&of_relation, &of_namespace])
             .declare_as(at, namespace, relation, &Expr::This)?
-            .write(at, parent(&of_relation), up(&of_namespace))
-            .write(at, parent(&of_namespace), up("sungma")))
+            .write(at, parent(&of_relation), up(&of_namespace)))
     }
 
     pub fn retire_relation(mut self, at: u64, namespace: &str, relation: &str) -> Self {
