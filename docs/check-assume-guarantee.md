@@ -227,7 +227,7 @@ E40. **A floor kept with a file.** At 10 bob is a member of `file:x#viewer`, and
 
 E46. **The latest can't be read.** Bob is removed at 20. A check with floor 10 can't read the latest. It gives an error that says to retry. When what it reads is bad data, the error says not to retry. Tests G4, G14.
 
-E50. **Two checks at one latest.** The Check service reads the latest, 10, and gives it to two checks, one about the caller and one for the caller's question. A write at 11 lands between them. Both checks are at 10, and neither asks the store again. With a floor of 11, both would be errors. Had the service's read failed, the check it gave that to would be the error of E46. Tests G4, A5.
+E50. **Two checks at one latest.** The Check service reads the latest, 10, and has two checks made at it, one about the caller and one for the caller's question. A write at 11 lands between them. Both checks are at 10, and neither asks the store again. With a floor of 11 there would be no `R`, and neither check would be made. Nor would either when the latest can't be read, and the error is then that of E46. Tests G4, A5.
 
 E22. **A write during a check.** It is stamped after `R`, since the view at `R` was complete before the check read anything, so it doesn't show in the verdict. Tests A1, G1, G4.
 
