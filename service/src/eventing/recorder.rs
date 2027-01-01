@@ -6,14 +6,10 @@ use std::{
     time::Duration,
 };
 
-use time::OffsetDateTime;
 use tokio::time::timeout;
 
 use super::{Envelope, Event, EventStore, Origin, Payload, Source, TraceId, Unrecorded};
-
-pub trait Clock {
-    fn now(&self) -> OffsetDateTime;
-}
+use crate::Clock;
 
 pub trait UniqueIds {
     fn next(&self) -> String;

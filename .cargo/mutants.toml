@@ -6,3 +6,7 @@ profile = "mutants"
 # it unviable, untested. Capping lints keeps those mutants tested; the lint
 # job still denies warnings in the real code.
 cap_lints = true
+
+# serde requires this text, and no error shows it: a token's faults are told
+# by their cause alone.
+exclude_re = ["Once>::expecting"]

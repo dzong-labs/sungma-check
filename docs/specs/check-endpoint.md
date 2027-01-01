@@ -26,6 +26,7 @@ Content-Type: application/json
 | `revision` | The floor, a revision token. Optional. |
 
 - The caller is the identity in the `sub` of the bearer token, and the subject is the one in the `sub` of `subject_token`. Neither can be given as a name.
+- Both tokens are JWTs whose `typ` header is `at+jwt` or `application/at+jwt`, in upper or lower case, which [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068) gives an access token. An ID token isn't one.
 - A field that isn't in the table is refused, and so is one given twice.
 - `traceparent` may carry a trace id, as [Trace Context](https://www.w3.org/TR/trace-context/) gives it. The service starts a new trace when it is missing or malformed. A trace id is for correlation only, since a caller can send any.
 
@@ -56,7 +57,7 @@ Only a 200 holds a verdict. Every other response holds `request_id` and `error`,
 | 413 | `INVALID_ARGUMENT` | The whole request is too large. | No |
 | 429 | `RESOURCE_EXHAUSTED` | The caller is over its rate limit. | After the wait in `Retry-After` |
 | 500 | `INTERNAL` | An error on the service's side that another try won't clear, such as bad data in the store or the depth limit. | No |
-| 503 | `UNAVAILABLE` | An error that another try may clear: a failed read, a floor ahead of the latest, or an event that couldn't be recorded. | Yes |
+| 503 | `UNAVAILABLE` | An error that another try may clear: a failed read, a floor ahead of the latest, a token that can't be checked because the issuer's keys can't be had, or an event that couldn't be recorded. | Yes |
 
 - The bearer token is looked at first, then the caller's rate limit, then the rest of the request, then whether the caller is a checker, and last whether its `revision` is ahead of the latest. The first that fails gives the status.
 - A 403 doesn't say which of its two causes it was.
@@ -114,7 +115,13 @@ The logs are for whoever runs the service. They hold:
 These are in the service's TOML file:
 
 - the issuer the service trusts, and the audience its tokens must name
-- the maximum age of the issuer's signing keys, and the least time between two fetches of them
+- the address of the issuer's signing keys, optional. Without it, the service takes the address from the issuer's discovery document. The keys are fetched over https only, unless the address is on the same machine.
+- the signing algorithms a token may use, all of them asymmetric: ES256 unless it is set
+- how far the issuer's clock and the service's may differ when a token's times are checked, 5 minutes unless it is set. That is also the most, and the service doesn't start with more.
+- the maximum age of the issuer's signing keys, 1 hour unless it is set
+- the least time between a fetch of the keys and the next that a token asks for, 30 seconds unless it is set
+- the least time between a failed fetch and the next, 10 seconds unless it is set
+- how long to wait for each request to the issuer, 10 seconds unless it is set
 - the rate limit for every caller ([G23](../check-service-assume-guarantee.md#guarantees)), and any that replace it for single client ids
 - how long to wait for an event to be recorded, 1 second unless it is set
 - the interval at which an event gives the counts of refused requests, and how many addresses are counted by name ([G19](../check-service-assume-guarantee.md#guarantees))

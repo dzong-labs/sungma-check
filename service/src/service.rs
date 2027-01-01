@@ -3,8 +3,8 @@ use std::sync::Arc;
 use sungma_check::{Closures, HeadReader, NameReader, ReaderFactory};
 
 use crate::{
-    Answer, Answered, Filtered, Request, RequestRecord,
-    eventing::{Clock, EventStore, Origin, Recorder, UniqueIds},
+    Answer, Answered, Clock, Filtered, Request, RequestRecord,
+    eventing::{EventStore, Origin, Recorder, UniqueIds},
     filter::asks_checker,
 };
 

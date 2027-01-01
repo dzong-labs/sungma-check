@@ -17,10 +17,8 @@ use sungma_check::{
     testkit::{Expr, History, MemoryNames, MemoryReader, down, hash},
 };
 use sungma_check_service::{
-    Caller, Checked, ClientId, Filtered, Request, RequestId, RequestRecord, Service,
-    eventing::{
-        Clock, Event, EventStore, Origin, Recorder, Source, TraceId, UniqueIds, Unrecorded,
-    },
+    Caller, Checked, ClientId, Clock, Filtered, Request, RequestId, RequestRecord, Service,
+    eventing::{Event, EventStore, Origin, Recorder, Source, TraceId, UniqueIds, Unrecorded},
     origin,
 };
 use time::OffsetDateTime;
