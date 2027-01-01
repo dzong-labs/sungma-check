@@ -85,20 +85,19 @@ theorem e42_one_relation :
 def withExclusion : Subjectset → Option Rewrite := fun n =>
   if n.object.ns = "sungma.check" then
     match n.relation with
-    | "parent" => some .this
-    | "excluded" => some (.union .this (.via "parent" "excluded"))
+    | "parent" | "excluded" => some .this
     | "checker" => some (.excl (.union .this (.via "parent" "checker")) (.computed "excluded"))
     | _ => none
   else rules n
 
 /-- E49: alice is a checker of all of `file`, through `team:eng`. Excluded from
-`file/owner`, she still gets answers about `file:x#viewer`. Excluded from `file`
-or from all of Check, she is refused on both. -/
+`file/owner`, alice is refused on `file:x#owner`, even with a fact that names alice there, and
+still gets answers about `file:x#viewer`. Excluded from `file`, alice is refused on both,
+and with a fact that names alice for `file/viewer` gets answers about that one. -/
 theorem e49_excluded :
     let linked : Facts :=
       [(checkOf "file/viewer" "parent", .resource ⟨"sungma.check", "file"⟩),
         (checkOf "file/owner" "parent", .resource ⟨"sungma.check", "file"⟩),
-        (checkOf "file" "parent", .resource ⟨"sungma.check", "sungma"⟩),
         (checkOf "file" "checker", .set (members eng)), (members eng, alice),
         (viewers file, bob), (owners file, bob)]
     let m (also : Facts) := Service.Moment.both {
@@ -109,8 +108,11 @@ theorem e49_excluded :
         answer (m also) (asks (owners file)) relationCheckers)
     answers [] = (.result (.member 1), .result (.member 1)) ∧
       answers [(checkOf "file/owner" "excluded", alice)] = (.result (.member 1), .refused) ∧
+      answers [(checkOf "file/owner" "excluded", alice), (checkOf "file/owner" "checker", alice)] =
+        (.result (.member 1), .refused) ∧
       answers [(checkOf "file" "excluded", alice)] = (.refused, .refused) ∧
-      answers [(checkOf "sungma" "excluded", alice)] = (.refused, .refused) := by
+      answers [(checkOf "file" "excluded", alice), (checkOf "file/viewer" "checker", alice)] =
+        (.result (.member 1), .refused) := by
   decide
 
 /-- E48: a name Sungma has no record of has no live relation, so nobody is a

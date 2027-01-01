@@ -217,19 +217,32 @@ async fn e49_an_excluded_caller_is_refused_where_it_is_excluded() -> TestResult 
         .resources(&["ops"])
         .write(2, group, identity("billing"))
         .write(2, checkers("invoice@1"), Subject::Subjectset(group));
+    let answered = || Answer::NotMember(Revision(10));
+    let (of_payer, of_all) = (excluded("invoice/payer@1"), excluded("invoice@1"));
     let cases = [
-        ("invoice/payer@1", Answer::NotMember(Revision(10))),
-        ("invoice@1", Answer::Refused),
-        ("sungma", Answer::Refused),
+        (vec![], answered(), answered()),
+        (vec![of_payer], answered(), Answer::Refused),
+        (
+            vec![of_payer, checkers("invoice/payer@1")],
+            answered(),
+            Answer::Refused,
+        ),
+        (vec![of_all], Answer::Refused, Answer::Refused),
+        (
+            vec![of_all, checkers("invoice/viewer@1")],
+            answered(),
+            Answer::Refused,
+        ),
     ];
-    for (named_for, viewer) in cases {
-        let world = world
-            .clone()
-            .write(3, excluded(named_for), identity("billing"));
-        let (answer, _) = ask(&world, "billing", question("invoice", "7", "viewer", "bob")).await;
-        assert_eq!(answer, viewer, "{named_for}");
-        let (answer, _) = ask(&world, "billing", question("invoice", "7", "payer", "bob")).await;
-        assert_eq!(answer, Answer::Refused, "{named_for}");
+    for (added, viewer, payer) in cases {
+        let world = added.iter().fold(world.clone(), |world, set| {
+            world.write(3, *set, identity("billing"))
+        });
+        for (relation, expected) in [("viewer", viewer), ("payer", payer)] {
+            let asked = question("invoice", "7", relation, "bob");
+            let (answer, _) = ask(&world, "billing", asked).await;
+            assert_eq!(answer, expected, "{relation}: {added:?}");
+        }
     }
     Ok(())
 }
@@ -243,6 +256,21 @@ async fn each_check_reads_the_head_for_itself() -> TestResult {
         let reads = world.reads();
         assert_eq!(reads.iter().filter(|read| **read == "head").count(), asked);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_direct_checkers_request_makes_these_store_calls() -> TestResult {
+    let world = billing_checks()?.write(3, set("file", "x", "viewer"), identity("bob"));
+    let (answer, _) = ask(&world, "billing", about_bob()).await;
+    assert_eq!(answer, Answer::Member(Revision(10)));
+    let live_relation = ["head", "names", "relation"];
+    let checker = [
+        "head", "names", "relation", "facts", "relation", "facts", "facts",
+    ];
+    let question = ["head", "names", "relation", "facts"];
+    let calls = [&live_relation[..], &checker, &question].concat();
+    assert_eq!(world.reads(), calls);
     Ok(())
 }
 

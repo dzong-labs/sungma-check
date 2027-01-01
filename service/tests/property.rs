@@ -40,7 +40,6 @@ struct Case {
     of_namespace: Option<Span>,
     out_of_relation: Option<Span>,
     out_of_namespace: Option<Span>,
-    out_of_all: Option<Span>,
     subject: Option<Span>,
     again: Option<(u64, u64)>,
     checkers_unread: Option<ReadError>,
@@ -74,7 +73,7 @@ fn case() -> impl Strategy<Value = Case> {
     ];
     (
         (heads, option::weighted(0.3, 1..35_u64), again, mode),
-        (span(), span(), span(), span(), span(), span()),
+        (span(), span(), span(), span(), span()),
         (rarely(), rarely(), rarely()),
     )
         .prop_map(|((heads, floor, again, mode), spans, unread)| Case {
@@ -84,8 +83,7 @@ fn case() -> impl Strategy<Value = Case> {
             of_namespace: spans.1,
             out_of_relation: spans.2,
             out_of_namespace: spans.3,
-            out_of_all: spans.4,
-            subject: spans.5,
+            subject: spans.4,
             again,
             checkers_unread: unread.0,
             relation_unread: unread.1,
@@ -109,10 +107,9 @@ impl Case {
 
     fn is_checker(&self, epoch: u64, at: u64) -> bool {
         let first = epoch == 1;
-        let named = first && holds(self.of_relation, at) || holds(self.of_namespace, at);
-        let out = first && holds(self.out_of_relation, at)
-            || holds(self.out_of_namespace, at)
-            || holds(self.out_of_all, at);
+        let through_namespace = holds(self.of_namespace, at) && !holds(self.out_of_namespace, at);
+        let named = first && holds(self.of_relation, at) || through_namespace;
+        let out = first && holds(self.out_of_relation, at);
         named && !out
     }
 
@@ -163,12 +160,11 @@ impl Case {
                 .retire_relation(retired, "file", "viewer")
                 .declare(again, "file", "viewer")?;
         }
-        let facts: [(Option<Span>, Subjectset, &str); 6] = [
+        let facts: [(Option<Span>, Subjectset, &str); 5] = [
             (self.of_relation, checkers("file/viewer@1"), "billing"),
             (self.of_namespace, checkers("file@1"), "billing"),
             (self.out_of_relation, excluded("file/viewer@1"), "billing"),
             (self.out_of_namespace, excluded("file@1"), "billing"),
-            (self.out_of_all, excluded("sungma"), "billing"),
             (self.subject, asked, "bob"),
         ];
         for (span, set, subject) in facts {
