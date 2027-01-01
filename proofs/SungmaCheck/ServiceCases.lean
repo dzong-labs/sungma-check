@@ -5,7 +5,7 @@ import SungmaCheck.Service
 /-!
 # The service on the edge cases
 
-E27, E28, E31, E41, E42, E47 to E49, E52 and E53 of
+E27, E28, E31, E41, E42, E47 to E49 and E52 to E54 of
 `docs/check-service-assume-guarantee.md`, with runs, and former checkers. The checkers of every relation are the members of
 `team:eng#member` unless a case says otherwise, and the limit is 10.
 -/
@@ -31,23 +31,28 @@ def asks (n : Subjectset := viewers file) (s : Subject := bob) (floor : Option N
     Request :=
   ⟨alice, LibraryCases.asks n s floor⟩
 
-deriving instance DecidableEq for Found, Filtered
+deriving instance DecidableEq for Found, Filtered, Answer
 
 /-- What the filter came to, when it doesn't let the caller through. -/
-def refusedBecause (m : Service.Moment) (r : Request)
+def stoppedBy (m : Service.Moment) (r : Request)
     (checkers : Question → Nat → Subjectset := checker) : Option Filtered :=
-  (filtered checkers 10 m r).filter (!·.through)
+  (filtered checkers 10 m r).filter fun f => match f.result with
+    | .member _ => false
+    | _ => true
 
 /-- The filter's check returned not member: the caller isn't a checker. -/
 def notChecker (R : Nat := 1) : Filtered := .checked ⟨.notMember R, some R, [], []⟩
 
 /-- A failed read kept the filter's check from a verdict. -/
-def unsettled : Filtered := .checked ⟨.error true, some 1, [], [.failedRead]⟩
+def cannotTell : Filtered := .checked ⟨.error true, some 1, [], [.failedRead]⟩
 
-/-- The result of the request's question, or `none` for a refusal. -/
+/-- What the caller is told once its event is recorded. -/
 def answer (m : Service.Moment) (r : Request)
-    (checkers : Question → Nat → Subjectset := checker) : Option Result :=
-  (serve checkers 10 m r).map (·.result)
+    (checkers : Question → Nat → Subjectset := checker) : Answer :=
+  toldOf checkers 10 true m r
+
+/-- No fact can be read, and every rewrite can. -/
+def unreadFacts : Service.Moment := at_ 1 ⟨(store rules facts).rule, fun _ => .failed⟩
 
 /-! ## Who is let through: E42 and E48 -/
 
@@ -67,9 +72,9 @@ theorem e42_one_relation :
       [(relationCheckers LibraryCases.asks 0, alice), (viewers file, bob)]) with
       names := .ok (LibraryCases.names ["sungma.check", "checker", "file/viewer", "file/owner",
         "folder/viewer"]) }
-    answer m asks relationCheckers = some (.member 1) ∧
-      answer m (asks (owners file)) relationCheckers = none ∧
-      answer m (asks (viewers specs)) relationCheckers = none := by
+    answer m asks relationCheckers = .result (.member 1) ∧
+      answer m (asks (owners file)) relationCheckers = .refused ∧
+      answer m (asks (viewers specs)) relationCheckers = .refused := by
   decide
 
 def withExclusion : Subjectset → Option Rewrite := fun n =>
@@ -97,10 +102,10 @@ theorem e49_excluded :
     let answers (also : Facts) :=
       (answer (m also) asks relationCheckers,
         answer (m also) (asks (owners file)) relationCheckers)
-    answers [] = (some (.member 1), some (.member 1)) ∧
-      answers [(checkOf "file/owner" "excluded", alice)] = (some (.member 1), none) ∧
-      answers [(checkOf "file" "excluded", alice)] = (none, none) ∧
-      answers [(checkOf "sungma" "excluded", alice)] = (none, none) := by
+    answers [] = (.result (.member 1), .result (.member 1)) ∧
+      answers [(checkOf "file/owner" "excluded", alice)] = (.result (.member 1), .refused) ∧
+      answers [(checkOf "file" "excluded", alice)] = (.refused, .refused) ∧
+      answers [(checkOf "sungma" "excluded", alice)] = (.refused, .refused) := by
   decide
 
 /-- E48: a name Sungma has no record of has no live relation, so nobody is a
@@ -109,19 +114,18 @@ The event says that none is live, and at which revision. -/
 theorem e48_unrecorded_name :
     let recorded := Service.Moment.both { moment 1 (store rules facts) with
       names := .ok (LibraryCases.names ["editor"]) }
-    answer now (asks (editors file)) = none ∧
-      answer recorded (asks (editors file)) = none ∧
-      refusedBecause now (asks (editors file)) = some (.unasked 1 .notLive) ∧
-      refusedBecause recorded (asks (editors file)) = some (.unasked 1 .notLive) := by
+    answer now (asks (editors file)) = .refused ∧
+      answer recorded (asks (editors file)) = .refused ∧
+      stoppedBy now (asks (editors file)) = some (.unasked 1 .notLive) ∧
+      stoppedBy recorded (asks (editors file)) = some (.unasked 1 .notLive) := by
   decide
 
-/-- G12: a lookup that fails in the filter's check refuses, as any error there
-does, and one that fails in the question's check is the caller's error. -/
+/-- G12: a lookup that fails in either check is the caller's error. -/
 theorem lookup_fails_in_one_check :
     let filter : Service.Moment := { now with filterNames := .failed }
     let question : Service.Moment := { now with questionNames := .bad }
-    answer filter asks = none ∧ refusedBecause filter asks = some unsettled ∧
-      answer question asks = some (.error false) := by
+    answer filter asks = .result (.error true) ∧ stoppedBy filter asks = some cannotTell ∧
+      answer question asks = .result (.error false) := by
   decide
 
 /-! ## Two checks, each with its own reads -/
@@ -136,18 +140,18 @@ def secondPath (own : Facts) : Store :=
 
 /-- A failed read in the filter's check is among the reasons of the filter's result,
 and not of the question's. alice is let through by her own fact, and the question's
-error says not to retry. Without it the filter's check gives an error, and there is
-no question. -/
+error says not to retry. Without it the filter can't tell, and that error says to
+retry. -/
 theorem failed_read_in_the_filter :
     let ask := asks (viewers file) alice
     let through := at_ 1 (secondPath [(members eng, alice)])
     let not := at_ 1 (secondPath [])
     let filters (m : Service.Moment) := found 10 m.filter (asksChecker checker ask 0)
-    answer through ask = some (.error false) ∧
+    answer through ask = .result (.error false) ∧
       (found 10 through.question ask.question).reasons = [.contradictory] ∧
       (filters through).result = .member 1 ∧
       (filters not).result = .error true ∧ (filters not).reasons = [.failedRead] ∧
-      answer not ask = none ∧ refusedBecause not ask = some unsettled := by
+      answer not ask = .result (.error true) ∧ stoppedBy not ask = some cannotTell := by
   decide
 
 /-! ## Runs: E27, E28, E47 and E53 -/
@@ -170,20 +174,17 @@ def member : Found := found 10 now.question (LibraryCases.asks)
 theorem member_result : member.result = .member 1 := by decide
 
 theorem answered : serve checker 10 now asks = some member := by
-  have through : (filtered checker 10 now asks).all Filtered.through = true := by decide
+  have is : (filtered checker 10 now asks).map Filtered.result = some (.member 1) := by decide
   unfold serve
-  rw [through]
+  rw [is]
   rfl
 
 /-- mallory is refused on both relations, as not a checker. -/
 theorem probes_refused (n : Subjectset) (is : n = viewers file ∨ n = owners file) :
     serve checker 10 now (probe n) = none ∧
-      refusedBecause now (probe n) = some notChecker := by
-  rcases is with rfl | rfl
-  · have no : answer now (probe (viewers file)) = none := by decide
-    exact ⟨Option.map_eq_none_iff.1 no, by decide⟩
-  · have no : answer now (probe (owners file)) = none := by decide
-    exact ⟨Option.map_eq_none_iff.1 no, by decide⟩
+      stoppedBy now (probe n) = some notChecker := by
+  have refused : answer now (probe n) = .refused := by rcases is with rfl | rfl <;> decide
+  exact ⟨(told_refused refused.symm).1, by rcases is with rfl | rfl <;> decide⟩
 
 /-- E53: one event holds both results, with their grounds: that alice is a checker,
 and the verdict on bob. Of mallory it holds the filter's not member and nothing on
@@ -209,8 +210,9 @@ theorem e53_one_event_two_checks :
 theorem events_differ : second ≠ first := fun h => absurd (congrArg Event.id h) (by decide)
 
 theorem told_member (recorded : Bool) :
-    told recorded (serve checker 10 now asks) =
+    toldOf checker 10 recorded now asks =
       .result (if recorded then .member 1 else .error true) := by
+  unfold toldOf
   rw [answered]
   cases recorded with
   | false => rfl
@@ -268,16 +270,22 @@ theorem e28_stored_after_giving_up :
   simp [retried] at mem
   exact .inr mem
 
-/-- G19: the reply is the same, and the event says whether the caller was found not
-to be a checker or that couldn't be settled. -/
-theorem refusals_say_why :
-    let unread := at_ 1 ⟨fun n => .ok ((rules n).map (·, 0)), fun _ => .failed⟩
+/-- G12, G19: a caller found not to be a checker is refused, one the filter couldn't
+tell about gets an error, and the event says which. -/
+theorem refused_or_cannot_tell :
     let unknown := at_ 1 ⟨fun _ => .failed, (store rules facts).facts⟩
-    refusedBecause now (probe (viewers file)) = some notChecker ∧
-      answer unread (probe (viewers file)) = none ∧
-      refusedBecause unread (probe (viewers file)) = some unsettled ∧
-      answer unknown (probe (viewers file)) = none ∧
-      refusedBecause unknown (probe (viewers file)) = some (.unasked 1 .failedRead) := by
+    stoppedBy now (probe (viewers file)) = some notChecker ∧
+      answer unreadFacts (probe (viewers file)) = .result (.error true) ∧
+      stoppedBy unreadFacts (probe (viewers file)) = some cannotTell ∧
+      answer unknown (probe (viewers file)) = .result (.error true) ∧
+      stoppedBy unknown (probe (viewers file)) = some (.unasked 1 .failedRead) := by
+  decide
+
+/-- E54, and what G20 leaves open: with one store, whose facts about the checkers can't be
+read, mallory gets an error for a live relation and a refusal for a name with none. -/
+theorem error_shows_a_live_relation :
+    answer unreadFacts (probe (viewers file)) = .result (.error true) ∧
+      answer unreadFacts (probe (editors file)) = .refused := by
   decide
 
 /-- One refused request: its event, recorded or given up on, and then the
@@ -317,11 +325,9 @@ theorem refuses {t : List (Action Event Reply)} (run : (service checker 10 0).Ru
       · exact (new _ h).1 rfl
       · exact (new _ h).2 rfl
     rcases ends with rfl | rfl <;> exact pending)
-  have refused : ∀ recorded, Answer.refused = told recorded (eventOf (probe n) i k).question := by
+  have refused : ∀ recorded, .refused = toldOf checker 10 recorded now (probe n) := by
     intro recorded
-    change _ = told recorded (serve checker 10 now (probe n))
-    rw [(probes_refused n is).1]
-    rfl
+    rcases is with rfl | rfl <;> cases recorded <;> decide
   have three := two.snoc (a := Action.reply ⟨k, probe n, .refused⟩)
     ⟨fun b mem => by
       rcases ends with rfl | rfl <;> simp at mem <;> exact Nat.ne_of_lt (unreturned b mem),
@@ -351,17 +357,10 @@ theorem e47_refusals_recorded :
 /-- E52: alice is told the same of `stranger`, whom Sungma has no record of, and of
 mallory, who isn't a member. -/
 theorem e52_two_that_look_alike :
-    let toldOf (s : Subject) := told true (serve checker 10 now (asks (viewers file) s))
-    toldOf (.identity "stranger") = .result (.notMember 1) ∧
-      toldOf mallory = toldOf (.identity "stranger") := by
-  have is : ∀ s, answer now (asks (viewers file) s) = some (.notMember 1) →
-      told true (serve checker 10 now (asks (viewers file) s)) = .result (.notMember 1) := by
-    intro s h
-    obtain ⟨f, served, result⟩ := Option.map_eq_some_iff.1 h
-    rw [served]
-    exact congrArg Answer.result result
-  have stranger := is (.identity "stranger") (by decide)
-  exact ⟨stranger, (is mallory (by decide)).trans stranger.symm⟩
+    answer now (asks (viewers file) (.identity "stranger")) = .result (.notMember 1) ∧
+      answer now (asks (viewers file) mallory) =
+        answer now (asks (viewers file) (.identity "stranger")) := by
+  decide
 
 /-! ## Attempts without a valid token: E41 -/
 
@@ -443,7 +442,7 @@ theorem e31_stores :
 
 /-- E31: at 100 mallory is answered, and bob is not yet a member. -/
 theorem e31_answered_at_100 :
-    answer (at_ 100 at100) (probe (viewers file)) = some (.notMember 100) := by
+    answer (at_ 100 at100) (probe (viewers file)) = .result (.notMember 100) := by
   decide
 
 /-- E31: at 102 she is refused, whatever a store that agrees with the history
@@ -451,7 +450,7 @@ there gives. -/
 theorem e31_refused_at_102 (St : Store)
     (c : (snapshot (log e31) 102).Completes St.answers.reads) :
     serve checker 10 (at_ 102 St) (probe (viewers file)) = none := by
-  refine not_a_checker_is_refused (R := 102) rfl c fun _ _ _ => not_in_of_this (fun e hr => ?_)
+  refine not_a_checker_is_not_let_through (R := 102) rfl c fun _ _ _ => not_in_of_this (fun e hr => ?_)
     fun u h => ?_
   · exact (Option.some.inj (e31_unchanged.rules_of_rule (fun _ k => k) hr)).symm
   · have := List.mem_singleton.1 ((e31_at_102 _ _).1 h)
@@ -470,7 +469,7 @@ declared again, so at 35 she is refused. -/
 theorem retired_team_membership_is_not_passed_on (St : Store)
     (c : (snapshot (log e18) 35).Completes St.answers.reads) (q : Question) (none_ : q.floor = none) :
     serve checker 10 (at_ 35 St) ⟨alice, q⟩ = none :=
-  not_a_checker_is_refused (R := 35)
+  not_a_checker_is_not_let_through (R := 35)
     (by simp [Service.chosen, choose, at_, Moment.both, moment, none_]) c fun _ _ _ isIn =>
     Snapshot.not_in_and_out _ _ _ ⟨isIn, e18_refers_to_the_first_relation.2.2⟩
 
@@ -498,15 +497,15 @@ def askedAt (R : Nat) : Service.Moment :=
 /-- G12, E48: she is let through at 15, and refused once the relation is retired
 and once another of its name is declared. -/
 theorem retired_viewer_checker_is_refused :
-    answer (askedAt 15) asks ofViewer = some (.notMember 15) ∧
-      answer (askedAt 25) asks ofViewer = none ∧
-      answer (askedAt 35) asks ofViewer = none ∧
-      refusedBecause (askedAt 35) asks ofViewer = some (notChecker 35) := by
+    answer (askedAt 15) asks ofViewer = .result (.notMember 15) ∧
+      answer (askedAt 25) asks ofViewer = .refused ∧
+      answer (askedAt 35) asks ofViewer = .refused ∧
+      stoppedBy (askedAt 35) asks ofViewer = some (notChecker 35) := by
   decide
 
-/-- The hypotheses of `retired_checkers_are_refused` hold together. -/
+/-- The hypotheses of `retired_checkers_are_not_let_through` hold together. -/
 theorem retired_checkers_instance : serve ofViewer 10 (askedAt 35) asks = none := by
-  refine retired_checkers_are_refused (p := 0) (k := 30) (x := viewer) (R := 35)
+  refine retired_checkers_are_not_let_through (p := 0) (k := 30) (x := viewer) (R := 35)
     (S := ⟨withCheckers, fun n s => n = viewerCheckers 0 ∧ s = alice⟩) rfl ⟨?_, ?_, ?_⟩ rfl
     (by decide) (fun _ _ h => h.1) fun e h => (Option.some.inj h).symm
   · intro n r h
@@ -547,13 +546,13 @@ theorem retired_checkers_instance : serve ofViewer 10 (askedAt 35) asks = none :
 
 /-! ## Former checkers, and A1 -/
 
-/-- The hypotheses of `former_checker_is_refused` hold together: the removal of
+/-- The hypotheses of `former_checker_is_not_let_through` hold together: the removal of
 mallory is acknowledged at instant 101, a check starts at 200, and the floor she
 sends, 50, is one at which she was a checker. -/
 theorem former_checker_instance :
     serve checker 10 (at_ 101 (store declared [(members eng, alice)]))
       ⟨mallory, ⟨viewers file, bob, some 50⟩⟩ = none := by
-  refine former_checker_is_refused (acked := fun r t => r = 101 ∧ t = 101)
+  refine former_checker_is_not_let_through (acked := fun r t => r = 101 ∧ t = 101)
     (start := 200) (v := 101) (t := 101) (R := 101) (h := log stillAsks)
     (fun l h => ?_) rfl (store_agrees stillAsks_unchanged stillAsks_at_101) ⟨rfl, rfl⟩ (by decide)
     fun _ _ _ R' from_ to_ => ?_
@@ -568,9 +567,9 @@ theorem former_checker_instance :
 
 /-- A checker lost by namespace versions: `team` is retired at 20, which is
 acknowledged at instant 20, and alice asks at 200. -/
-theorem namespace_former_checker_is_refused :
+theorem namespace_former_checker_is_not_let_through :
     serve checker 10 (at_ 35 teamAt35) asks = none := by
-  refine former_checker_is_refused (acked := fun r t => r = 20 ∧ t = 20)
+  refine former_checker_is_not_let_through (acked := fun r t => r = 20 ∧ t = 20)
     (start := 200) (v := 20) (t := 20) (R := 35) (h := log e18)
     (fun l h => ?_) rfl (teamAt35_reflects.completes e18_consistent.oneVersion) ⟨rfl, rfl⟩
     (by decide) fun _ _ _ R' from_ _ => ?_
