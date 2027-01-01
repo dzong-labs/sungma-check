@@ -198,7 +198,7 @@ impl<E> Rig<E> {
         self.send_as(caller, body.to_string()).await
     }
 
-    async fn as_billing(&self, body: impl Into<Body>) -> TestResult<Got> {
+    async fn as_checker(&self, body: impl Into<Body>) -> TestResult<Got> {
         self.send_as("billing", body).await
     }
 
@@ -348,7 +348,7 @@ async fn e59_a_token_that_cannot_be_checked_is_a_503() -> TestResult {
     let bearer = rig.send(post(Some(&unheld), "nothing")?).await?;
     assert_error(&bearer, StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
     assert_eq!(bearer.header(header::WWW_AUTHENTICATE), None);
-    let subject = rig.as_billing(asked).await?;
+    let subject = rig.as_checker(asked).await?;
     assert_error(&subject, StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
     assert_eq!(rig.events.kept().len(), 1);
     Ok(())
@@ -362,14 +362,14 @@ async fn the_first_check_that_fails_gives_the_status() -> TestResult {
         let got = rig.send(post(Some("nonsense"), huge.clone())?).await?;
         assert_eq!(got.status, StatusCode::UNAUTHORIZED);
     }
-    assert_eq!(rig.as_billing("{").await?.status, StatusCode::BAD_REQUEST);
+    assert_eq!(rig.as_checker("{").await?.status, StatusCode::BAD_REQUEST);
     for body in ["{", huge.as_str()] {
-        let got = rig.as_billing(body.to_owned()).await?;
+        let got = rig.as_checker(body.to_owned()).await?;
         assert_eq!(got.status, StatusCode::TOO_MANY_REQUESTS);
     }
     let next = || rig.clock.advance(Duration::from_secs(1));
     next();
-    let got = rig.as_billing(huge).await?;
+    let got = rig.as_checker(huge).await?;
     assert_error(
         &got,
         StatusCode::PAYLOAD_TOO_LARGE,
@@ -405,7 +405,7 @@ async fn e43_e44_a_subject_is_named_by_its_token_alone() -> TestResult {
             "subject_token is missing or not a string",
         ),
     ] {
-        let got = rig.as_billing(body.to_string()).await?;
+        let got = rig.as_checker(body.to_string()).await?;
         assert_error(
             &got,
             StatusCode::BAD_REQUEST,
@@ -413,7 +413,7 @@ async fn e43_e44_a_subject_is_named_by_its_token_alone() -> TestResult {
         );
     }
     let got = rig
-        .as_billing(body_of("file:x#viewer", "bob").to_string())
+        .as_checker(body_of("file:x#viewer", "bob").to_string())
         .await?;
     assert_error(
         &got,
@@ -544,7 +544,7 @@ async fn no_more_of_a_body_is_read_than_the_limit() -> TestResult {
         counted.fetch_add(1, Ordering::Relaxed);
         Ok::<_, Infallible>(Bytes::from_static(&[b' '; 1024]))
     });
-    let got = rig.as_billing(Body::from_stream(endless)).await?;
+    let got = rig.as_checker(Body::from_stream(endless)).await?;
     assert_eq!(got.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(read.load(Ordering::Relaxed), 16);
     Ok(())
@@ -554,7 +554,7 @@ async fn no_more_of_a_body_is_read_than_the_limit() -> TestResult {
 async fn a_body_that_cannot_be_read_is_a_400() -> TestResult {
     let rig = rig()?;
     let broken = stream::iter([Err::<Bytes, _>(std::io::Error::other("secret cause"))]);
-    let got = rig.as_billing(Body::from_stream(broken)).await?;
+    let got = rig.as_checker(Body::from_stream(broken)).await?;
     assert_error(
         &got,
         StatusCode::BAD_REQUEST,
@@ -628,7 +628,7 @@ async fn a_body_is_one_object_with_the_fields_once() -> TestResult {
         (r#"{"set":"a","subject_token":null}"#, no_token),
         (r#"{"set":"a","subject_token":["b"]}"#, no_token),
     ] {
-        let got = rig.as_billing(body).await?;
+        let got = rig.as_checker(body).await?;
         assert_error(
             &got,
             StatusCode::BAD_REQUEST,
@@ -679,7 +679,7 @@ async fn a_set_keeps_to_the_grammar_and_the_limits() -> TestResult {
         (format!("file:x#{}", long("r", 65)), relation),
     ];
     for (set, error) in refused {
-        let got = rig.as_billing(body_of(&set, &subject).to_string()).await?;
+        let got = rig.as_checker(body_of(&set, &subject).to_string()).await?;
         assert_error(
             &got,
             StatusCode::BAD_REQUEST,
@@ -698,7 +698,7 @@ async fn a_set_keeps_to_the_grammar_and_the_limits() -> TestResult {
         format!("file:x#{}", long("r", 64)),
     ];
     for set in taken {
-        let got = rig.as_billing(body_of(&set, &subject).to_string()).await?;
+        let got = rig.as_checker(body_of(&set, &subject).to_string()).await?;
         assert!(
             matches!(got.status, StatusCode::OK | StatusCode::FORBIDDEN),
             "{set}: {}",
@@ -756,7 +756,7 @@ async fn a_revision_is_a_decimal_string_for_a_u64() -> TestResult {
         r#"{{"set":"file:x#viewer","subject_token":"{}","revision":null}}"#,
         rig.token("bob")?
     );
-    assert_eq!(rig.as_billing(body).await?.status, StatusCode::BAD_REQUEST);
+    assert_eq!(rig.as_checker(body).await?.status, StatusCode::BAD_REQUEST);
     Ok(())
 }
 
@@ -764,7 +764,7 @@ async fn a_revision_is_a_decimal_string_for_a_u64() -> TestResult {
 async fn an_error_echoes_nothing_that_was_sent() -> TestResult {
     let world = files()?.fail_facts(set("file", "x", "viewer"), garbled());
     let rig = rig_over(world)?;
-    let billing = rig.token("billing")?;
+    let caller = rig.token("billing")?;
     let bob = rig.token("bob")?;
     for body in [
         body_of("sent-set:x#viewer", &bob).to_string(),
@@ -774,10 +774,10 @@ async fn an_error_echoes_nothing_that_was_sent() -> TestResult {
         json!({ "sent-field": "sent-value" }).to_string(),
         "sent-body".into(),
     ] {
-        let got = rig.send(post(Some(&billing), body)?).await?;
+        let got = rig.send(post(Some(&caller), body)?).await?;
         assert!(got.status != StatusCode::OK);
-        for sent in ["sent", &billing, &bob, "billing-client", "bob", "garbled"] {
-            assert!(!got.text.contains(sent), "{sent}: {}", got.text);
+        for sent in ["sent", &caller, &bob, "billing-client", "bob", "garbled"] {
+            assert!(!got.text.contains(sent));
         }
     }
     Ok(())
