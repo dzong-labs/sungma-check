@@ -23,6 +23,7 @@ use super::{
 use crate::{
     Caller, Clock, Request, RequestId, RequestRecord, Service,
     eventing::{EventStore, TraceId, UniqueIds},
+    log,
     tokens::{Cause, Claims, KeyFetcher, TokenError, Validator},
 };
 
@@ -179,9 +180,15 @@ where
             let id = RequestId(request_id.clone());
             let validator = Arc::clone(&desk.gate.validator);
             let service = Arc::clone(&desk.service);
-            tokio::spawn(answer(service, validator, known, asked, id, trace_id))
-                .await
-                .unwrap_or(Outcome::Panicked)
+            let answering = answer(service, validator, known, asked, id.clone(), trace_id);
+            tokio::spawn(async move {
+                tokio::spawn(answering).await.unwrap_or_else(|_| {
+                    log::panicked(&id, trace_id);
+                    Outcome::Panicked
+                })
+            })
+            .await
+            .unwrap_or(Outcome::Panicked)
         }
         Err(outcome) => outcome,
     };
@@ -211,7 +218,12 @@ where
     } else {
         match validator.validate(&asked.subject_token).await {
             Ok(claims) => claims.identity,
-            Err(error) => return Outcome::Subject(error),
+            Err(error) => {
+                if let TokenError::CannotTell(cause) = &error {
+                    log::failed(&id, trace_id, "subject_token", cause);
+                }
+                return Outcome::Subject(error);
+            }
         }
     };
     let request = Request {
@@ -228,5 +240,5 @@ where
             floor: asked.floor,
         },
     };
-    Outcome::Answered(Box::new(service.answer(request).await))
+    Outcome::Answered(service.answer(request).await)
 }

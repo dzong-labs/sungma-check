@@ -18,7 +18,10 @@ use sungma_check::{
 };
 use sungma_check_service::{
     Caller, Checked, ClientId, Clock, Filtered, Request, RequestId, RequestRecord, Service,
-    eventing::{Event, EventStore, Origin, Recorder, Source, TraceId, UniqueIds, Unrecorded},
+    eventing::{
+        Event, EventStore, Origin, ReachableStore, Recorder, Source, TraceId, UniqueIds, Unrecorded,
+    },
+    http::TraceIds,
     origin,
 };
 use time::OffsetDateTime;
@@ -474,5 +477,79 @@ pub fn request(caller: &str, question: Question) -> Request {
             client_id: ClientId(format!("{caller}-client")),
         },
         question,
+    }
+}
+
+pub const NEW_TRACE: TraceId = TraceId(7);
+
+pub struct Fixed;
+
+impl TraceIds for Fixed {
+    fn next(&self) -> TraceId {
+        NEW_TRACE
+    }
+}
+
+#[derive(Clone)]
+pub struct Panics;
+
+impl Panics {
+    fn works(&self) -> bool {
+        false
+    }
+}
+
+impl EventStore<RequestRecord> for Panics {
+    async fn record(&self, _: &Event<RequestRecord>) -> Result<(), Unrecorded> {
+        yield_now().await;
+        assert!(self.works(), "sent-caller");
+        Ok(())
+    }
+}
+
+#[derive(Clone, Default)]
+pub enum State {
+    #[default]
+    Up,
+    Fails(ReadError),
+    Silent,
+}
+
+#[derive(Clone, Default)]
+pub struct Dependency {
+    state: Arc<Mutex<State>>,
+    asked: Arc<AtomicUsize>,
+}
+
+impl Dependency {
+    pub fn set(&self, state: State) {
+        *held(&self.state) = state;
+    }
+
+    pub fn asked(&self) -> usize {
+        self.asked.load(Ordering::Relaxed)
+    }
+
+    async fn answer(&self) -> Result<(), ReadError> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let state = held(&self.state).clone();
+        match state {
+            State::Up => Ok(()),
+            State::Fails(error) => Err(error),
+            State::Silent => std::future::pending().await,
+        }
+    }
+}
+
+impl HeadReader for Dependency {
+    async fn head(&self) -> Result<Revision, ReadError> {
+        self.answer().await.map(|()| Revision(10))
+    }
+}
+
+impl ReachableStore for Dependency {
+    async fn reach(&self) -> Result<(), Unrecorded> {
+        let reached = self.answer().await;
+        reached.map_err(|_| Unrecorded("down".into()))
     }
 }

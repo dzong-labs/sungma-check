@@ -17,7 +17,7 @@ use axum::{
     body::{Body, Bytes, to_bytes},
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
 };
-use common::{FakeEvents, Mode, World, files, recorder, set};
+use common::{FakeEvents, Fixed, Mode, NEW_TRACE, Panics, World, files, recorder, set};
 use futures_util::stream;
 use issuer::{AUDIENCE, FakeKeys, ISSUER, ManualClock, NOW, Signer, TestResult, claims, with};
 use proptest::{
@@ -41,12 +41,10 @@ use tokio::{
     net::{TcpListener, TcpStream},
     runtime::Builder,
     sync::watch,
-    task::yield_now,
 };
 use tower::ServiceExt;
 
 const LARGEST: usize = 16_384;
-const NEW_TRACE: TraceId = TraceId(7);
 const FORBIDDEN: &str =
     "the caller isn't a checker of the relation, or no relation of the name is live";
 const UNAVAILABLE: &str = "the service can't answer now; try again";
@@ -58,14 +56,6 @@ struct Ids(AtomicU64);
 impl UniqueIds for Ids {
     fn next(&self) -> String {
         format!("sungma-{}", self.0.fetch_add(1, Ordering::Relaxed) + 1)
-    }
-}
-
-struct Fixed;
-
-impl TraceIds for Fixed {
-    fn next(&self) -> TraceId {
-        NEW_TRACE
     }
 }
 
@@ -799,26 +789,9 @@ async fn an_error_from_the_check_or_the_record_says_whether_to_retry() -> TestRe
     Ok(())
 }
 
-#[derive(Clone)]
-struct Broken;
-
-impl EventStore<RequestRecord> for Broken {
-    async fn record(&self, _: &Event<RequestRecord>) -> Result<(), Unrecorded> {
-        yield_now().await;
-        assert!(self.works(), "the store is broken");
-        Ok(())
-    }
-}
-
-impl Broken {
-    fn works(&self) -> bool {
-        false
-    }
-}
-
 #[tokio::test]
 async fn a_panic_while_answering_is_a_500() -> TestResult {
-    let rig = rig_of(files()?, Broken, limit(10, &[])?)?;
+    let rig = rig_of(files()?, Panics, limit(10, &[])?)?;
     let got = rig.ask("billing", "file:x#viewer", "bob").await?;
     assert_error(&got, StatusCode::INTERNAL_SERVER_ERROR, FAILED);
     Ok(())

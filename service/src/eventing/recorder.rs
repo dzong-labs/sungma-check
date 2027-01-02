@@ -71,7 +71,7 @@ where
     C: Sync,
     I: Sync,
 {
-    async fn reach(&self) -> bool {
+    async fn reach(&self) -> Result<(), Unrecorded> {
         self.store.reach().await
     }
 }

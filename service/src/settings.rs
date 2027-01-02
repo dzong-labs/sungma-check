@@ -91,8 +91,13 @@ impl File {
         let mut tokens = tokens::Settings::new(self.issuer, self.audience);
         if tokens.issuer.is_empty() {
             problems.push("issuer is missing or empty".into());
-        } else if secure_address(&tokens.issuer).is_none() {
-            problems.push("issuer must be an https address, or one on this machine".into());
+        } else {
+            if secure_address(&tokens.issuer).is_none() {
+                problems.push("issuer must be an https address, or one on this machine".into());
+            }
+            if Url::parse(&tokens.issuer).is_ok_and(|address| holds_more(&address)) {
+                problems.push("issuer must have no user info, query or fragment".into());
+            }
         }
         if tokens.audience.is_empty() {
             problems.push("audience is missing or empty".into());
@@ -166,6 +171,13 @@ impl FileRateLimit {
 
 fn secure_address(text: &str) -> Option<Url> {
     Url::parse(text).ok().filter(is_secure)
+}
+
+fn holds_more(address: &Url) -> bool {
+    !address.username().is_empty()
+        || address.password().is_some()
+        || address.query().is_some()
+        || address.fragment().is_some()
 }
 
 fn algorithms(names: &[String], problems: &mut Vec<String>) -> Vec<Algorithm> {

@@ -325,3 +325,20 @@ fn a_file_that_cannot_be_read_says_where() {
         );
     }
 }
+
+#[test]
+fn an_issuer_with_more_than_an_address_is_refused() {
+    let barred = "issuer must have no user info, query or fragment";
+    for issuer in [
+        "https://user@issuer.test",
+        "https://:password@issuer.test",
+        "https://issuer.test?query",
+        "https://issuer.test#fragment",
+    ] {
+        let text = LEAST.replace("https://issuer.test", issuer);
+        assert_eq!(problems(&text), [barred], "{issuer}");
+    }
+    let text = LEAST.replace("https://issuer.test", "http://user@issuer.test");
+    let insecure = "issuer must be an https address, or one on this machine";
+    assert_eq!(problems(&text), [insecure, barred]);
+}

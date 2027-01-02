@@ -118,12 +118,32 @@ The service gets the issuer's keys when it starts, and then looks every `jwks_re
 
 ## Logs
 
-The logs are for whoever runs the service. They hold:
+The logs are for whoever runs the service. They go to standard error, and events that are written as lines go to standard output, so the two don't mix. Each entry has a level, a `message` and named fields.
 
-- at the start, the service's version and its settings, without secrets
-- each failure on the service's side, with the request's id, its trace id and what failed
+| Entry | Level | Fields |
+| --- | --- | --- |
+| A request failed on the service's side | `ERROR` | `request_id`, `trace_id`, `failed`, and `error` unless it is a panic |
+| A fetch of the signing keys failed | `WARN` | `error` |
+| A fetch of the signing keys works again, after one that failed | `INFO` | |
+| Readiness didn't reach a dependency | `WARN` | `dependency`, as readiness names it, and `error` |
+| The service started | `INFO` | `version`, and each setting by its name |
 
-[G24](../check-service-assume-guarantee.md#guarantees) says what they never hold.
+| `failed` | What failed |
+| --- | --- |
+| `filter_check` | The check of whether the caller is a checker gave an error. |
+| `question_check` | The check of the caller's question gave an error. |
+| `event` | The event wasn't recorded. |
+| `subject_token` | The subject token couldn't be checked, because the issuer's keys can't be had. |
+| `panic` | The task that answers panicked. |
+
+- There is one entry for each failure, so a request that fails in two ways has two. Its `trace_id` is the one its `traceparent` carries, or a new one, as for any request.
+- A check's error whose only reason is a floor ahead of the latest is not a failure of the service. Neither is a refusal, a malformed request, a token that isn't valid or a 429. None of them is logged.
+- A fetch of the keys has one entry, however many tokens waited for it. A bearer token that couldn't be checked for want of the keys has no other entry, so that a caller without a valid token can't fill the logs.
+- Readiness logs nothing of a dependency it reaches. Its entries have no request id or trace id.
+- The settings are given without secrets. `issuer` and `audience` are given exactly as written, since a token's claims are compared with them exactly. `jwks_url` is given without user info, query or fragment, and of `rate_limit.clients` only how many there are.
+- A panic's text is never written, by the service or by the panic hook of its process, since it could hold anything.
+
+[G18 and G24](../check-service-assume-guarantee.md#guarantees) say what the logs never hold.
 
 ## Settings
 
@@ -143,7 +163,7 @@ billing = 500
 
 | Name | Holds | Unless it is set | Rule |
 | --- | --- | --- | --- |
-| `issuer` | The issuer the service trusts. | Required | https, unless it is on the same machine |
+| `issuer` | The issuer the service trusts. | Required | https, unless it is on the same machine, with no user info, query or fragment |
 | `audience` | The audience its tokens must name. | Required | Not empty |
 | `jwks_url` | The address of the issuer's signing keys. | The address in the issuer's discovery document | https, unless it is on the same machine |
 | `algorithms` | The signing algorithms a token may use. | `["ES256"]` | At least one of `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384` and `EdDSA`, all of them asymmetric |

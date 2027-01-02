@@ -1,6 +1,6 @@
 use sungma_check::{CheckError, Revision, Verdict};
 
-use crate::{Checked, eventing::Unrecorded};
+use crate::Checked;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Answer {
@@ -8,13 +8,6 @@ pub enum Answer {
     NotMember(Revision),
     Error { retry: bool },
     Refused,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Answered {
-    pub answer: Answer,
-    pub failure: Option<CheckError>,
-    pub unrecorded: Option<Unrecorded>,
 }
 
 impl Answer {

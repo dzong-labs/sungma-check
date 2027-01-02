@@ -205,7 +205,7 @@ fn answered(case: &Case) -> Result<(Answer, Vec<RequestRecord>), TestCaseError> 
         .map_err(failed)?;
     let answered = runtime.block_on(service.answer(request("billing", asked)));
     let kept = events.kept().into_iter().map(|event| event.data);
-    Ok((answered.answer, kept.collect()))
+    Ok((answered, kept.collect()))
 }
 
 proptest! {

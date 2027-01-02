@@ -15,7 +15,7 @@ use sungma_check::{
     testkit::{down, garbled},
 };
 use sungma_check_service::{
-    Answer, Answered, Request, RequestRecord,
+    Answer, Checked, Filtered, Request, RequestRecord,
     eventing::{Event, EventStore, Payload, Recorder, TraceId, Unrecorded},
     origin,
 };
@@ -25,25 +25,29 @@ fn asked(caller: &str) -> Request {
     request(caller, about_bob())
 }
 
+fn reasons(result: Option<&Checked>) -> Option<Vec<Reason>> {
+    let failure = result?.as_ref().err()?;
+    Some(failure.reasons.clone())
+}
+
+fn last(events: &FakeEvents) -> Option<RequestRecord> {
+    events.kept().pop().map(|event| event.data)
+}
+
 #[tokio::test(start_paused = true)]
 async fn e27_a_verdict_that_cannot_be_recorded_is_an_error_and_a_refusal_stands() -> TestResult {
-    for (mode, why) in [
-        (Mode::Fails, "down"),
-        (Mode::NeverAnswers, "the wait for it passed"),
-        (Mode::RecordsAndNeverAnswers, "the wait for it passed"),
+    for mode in [
+        Mode::Fails,
+        Mode::NeverAnswers,
+        Mode::RecordsAndNeverAnswers,
     ] {
         let service = files()?.serve(FakeEvents::new(mode));
         for (caller, answer) in [
             ("billing", Answer::Error { retry: true }),
             ("mallory", Answer::Refused),
         ] {
-            let expected = Answered {
-                answer,
-                failure: None,
-                unrecorded: Some(Unrecorded(why.into())),
-            };
             let answered = service.answer(asked(caller)).await;
-            assert_eq!(answered, expected, "{mode:?}");
+            assert_eq!(answered, answer, "{mode:?}");
         }
     }
     Ok(())
@@ -52,12 +56,16 @@ async fn e27_a_verdict_that_cannot_be_recorded_is_an_error_and_a_refusal_stands(
 #[tokio::test]
 async fn an_unrecorded_error_says_to_retry_whatever_it_said() -> TestResult {
     let world = files()?.fail_facts(set("file", "x", "viewer"), garbled());
-    for (mode, retry) in [(Mode::Records, false), (Mode::Fails, true)] {
-        let service = world.serve(FakeEvents::new(mode));
-        let answered = service.answer(asked("billing")).await;
-        assert_eq!(answered.answer, Answer::Error { retry });
-        let reasons = answered.failure.map(|failure| failure.reasons);
-        assert_eq!(reasons, Some(vec![Reason::BadData]));
+    for (mode, retry, recorded) in [
+        (Mode::Records, false, Some(vec![Reason::BadData])),
+        (Mode::Fails, true, None),
+    ] {
+        let events = FakeEvents::new(mode);
+        let answered = world.serve(events.clone()).answer(asked("billing")).await;
+        assert_eq!(answered, Answer::Error { retry });
+        let event = last(&events);
+        let result = event.as_ref().and_then(|event| event.result.as_ref());
+        assert_eq!(reasons(result), recorded);
     }
     Ok(())
 }
@@ -65,26 +73,30 @@ async fn an_unrecorded_error_says_to_retry_whatever_it_said() -> TestResult {
 #[tokio::test]
 async fn a_filter_that_fails_says_what_failed() -> TestResult {
     let world = files()?.fail_facts(set("sungma.check", "file/viewer@1", "checker"), down());
-    let answered = world
-        .serve(FakeEvents::new(Mode::Records))
-        .answer(asked("billing"))
-        .await;
-    assert_eq!(answered.answer, Answer::Error { retry: true });
-    let reasons = answered.failure.map(|failure| failure.reasons);
-    assert_eq!(reasons, Some(vec![Reason::FailedRead]));
+    let events = FakeEvents::default();
+    let answered = world.serve(events.clone()).answer(asked("billing")).await;
+    assert_eq!(answered, Answer::Error { retry: true });
+    let event = last(&events).ok_or("no event")?;
+    let Filtered::Checked { result, .. } = &event.filter else {
+        return Err("the filter asked nothing".into());
+    };
+    assert_eq!(reasons(Some(result)), Some(vec![Reason::FailedRead]));
+    assert_eq!(event.result, None);
     Ok(())
 }
 
 #[tokio::test]
 async fn a_refusal_is_no_failure() -> TestResult {
-    let service = files()?.serve(FakeEvents::new(Mode::Records));
+    let events = FakeEvents::default();
+    let service = files()?.serve(events.clone());
     let answered = service.answer(asked("mallory")).await;
-    let expected = Answered {
-        answer: Answer::Refused,
-        failure: None,
-        unrecorded: None,
-    };
-    assert_eq!(answered, expected);
+    assert_eq!(answered, Answer::Refused);
+    let event = last(&events).ok_or("no event")?;
+    assert!(matches!(
+        event.filter,
+        Filtered::Checked { result: Ok(_), .. }
+    ));
+    assert_eq!(event.result, None);
     Ok(())
 }
 
@@ -92,10 +104,11 @@ async fn a_refusal_is_no_failure() -> TestResult {
 async fn a_floor_ahead_of_the_head_says_so() -> TestResult {
     let mut request = asked("billing");
     request.question.floor = Some(Revision(u64::MAX));
-    let service = files()?.serve(FakeEvents::new(Mode::Records));
-    let answered = service.answer(request).await;
-    let reasons = answered.failure.map(|failure| failure.reasons);
-    assert_eq!(reasons, Some(vec![Reason::TokenAhead]));
+    let events = FakeEvents::default();
+    files()?.serve(events.clone()).answer(request).await;
+    let event = last(&events).ok_or("no event")?;
+    let recorded = reasons(event.result.as_ref());
+    assert_eq!(recorded, Some(vec![Reason::TokenAhead]));
     Ok(())
 }
 
@@ -115,7 +128,7 @@ async fn e28_an_event_acknowledged_too_late_stays_and_a_retry_has_its_own() -> T
     let service = files()?.serve(events.clone());
     for _ in 0..2 {
         let answered = service.answer(asked("billing")).await;
-        assert_eq!(answered.answer, Answer::Error { retry: true });
+        assert_eq!(answered, Answer::Error { retry: true });
     }
     let kept = events.kept();
     let ids: BTreeSet<_> = kept.iter().map(|event| &event.envelope.id).collect();
@@ -156,7 +169,7 @@ async fn numbers_have_no_gaps_when_requests_interleave() -> TestResult {
             for _ in 0..turn % 4 {
                 failing.answer(asked(caller)).await;
             }
-            (caller, service.answer(asked(caller)).await.answer)
+            (caller, service.answer(asked(caller)).await)
         }));
     }
     for request in running {

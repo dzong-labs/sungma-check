@@ -4,6 +4,7 @@ pub mod eventing;
 mod filter;
 pub mod http;
 mod json;
+mod log;
 mod object;
 mod record;
 mod request;
@@ -11,7 +12,7 @@ mod service;
 pub mod settings;
 pub mod tokens;
 
-pub use answer::{Answer, Answered};
+pub use answer::Answer;
 pub use clock::Clock;
 pub use filter::{Checked, Filtered};
 pub use record::RequestRecord;

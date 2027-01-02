@@ -21,10 +21,13 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sungma_check_service::{
     Clock,
-    tokens::{Algorithm, FetchError, JwkSet, KeyFetcher},
+    tokens::{Algorithm, Claims, FetchError, JwkSet, KeyFetcher, TokenError, Validator},
 };
 use time::OffsetDateTime;
-use tokio::sync::watch;
+use tokio::{
+    sync::watch,
+    task::{JoinSet, yield_now},
+};
 
 pub type TestResult<T = ()> = Result<T, Box<dyn Error + Send + Sync>>;
 
@@ -246,4 +249,23 @@ impl KeyFetcher for FakeKeys {
         let keys = held(&self.served).clone()?;
         serde_json::from_value(json!({ "keys": keys })).map_err(|_| FetchError::Unreadable)
     }
+}
+
+pub async fn settle() {
+    for _ in 0..100 {
+        yield_now().await;
+    }
+}
+
+pub fn spawn_many(
+    validator: &Arc<Validator<FakeKeys, ManualClock>>,
+    token: &str,
+) -> JoinSet<Result<Claims, TokenError>> {
+    let mut asked = JoinSet::new();
+    for _ in 0..50 {
+        let validator = Arc::clone(validator);
+        let token = token.to_owned();
+        asked.spawn(async move { validator.validate(&token).await });
+    }
+    asked
 }
