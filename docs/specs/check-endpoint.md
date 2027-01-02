@@ -159,7 +159,7 @@ Both hold the service's version.
 | `Unhealthy` | 503 | The node can give no verdict: it can't reach the store, it can't record events, or the signing keys it holds are older than the maximum age, or it has none. |
 
 - Each dependency is `Healthy` or `Unhealthy`. A reply holds nothing but states and the version, never what failed.
-- The store is reached when its head can be read. The event store is reached when it says so without recording an event. The one that writes lines is reached unless its output is stuck, or its last write failed and it still can't be written to. An output that is closed shows only once an event can't be written to it. Both are asked at the same time, each for no longer than `health_wait`, after which it counts as not reached.
+- The store is reached when its head can be read. The event store is reached when it says so without recording an event. The one that writes lines is reached unless its output is stuck, or its last write failed and it still can't be written to. Asking it syncs the file only until a sync has succeeded, and again after a failure, so requests to readiness don't hold up the events of a file that works. A disk that hangs while no event is being recorded shows only once one is. An output that is closed shows only once an event can't be written to it. Both are asked at the same time, each for no longer than `health_wait`, after which it counts as not reached.
 - The event store that readiness asks is that of the answers' events alone. A failure to record a request without a valid token keeps no verdict back, so its store isn't asked.
 - Readiness doesn't ask the issuer. The identity provider can't be reached when the last fetch of the signing keys failed, or when the keys the node holds are older than the maximum age or it has none.
 - Every response of both has `Cache-Control: no-store`. Neither is rate limited.
@@ -176,6 +176,7 @@ The events go to two files, one line of JSON for each. `events_file` takes the e
 - The service opens each to read and append, and creates it when it is missing. It doesn't start when either can't be opened, or when the two are one file.
 - When a file ends in a half-written line, as after a crash or a full disk, that fragment stays as it is, on a line of its own, and its event was never acknowledged.
 - An event is acknowledged once its line is written and the file's data is synced to disk. One that can't be is not recorded.
+- Each file belongs on a file system of its own. Requests without a valid bearer token can fill the one that holds `refused.events_file`, and no verdict is given while `events_file` can't be written to.
 - The service doesn't rotate the files. It goes on writing to a file that is moved or removed while it runs.
 
 ## Logs

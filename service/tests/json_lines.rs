@@ -3,7 +3,11 @@ mod written;
 
 use std::{
     io::{self, Write},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 use common::{
@@ -333,31 +337,33 @@ async fn a_line_cut_short_is_not_recorded_and_does_not_spoil_the_next() -> TestR
     Ok(())
 }
 
-struct FlushFailsOnce {
+#[derive(Default)]
+struct FlushFails {
     written: Written,
-    failed: bool,
+    asked: Arc<AtomicUsize>,
+    at: usize,
 }
 
-impl Write for FlushFailsOnce {
+impl Write for FlushFails {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.written.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.failed {
-            return Ok(());
+        if self.asked.fetch_add(1, Ordering::Relaxed) + 1 == self.at {
+            return Err(io::Error::other("full"));
         }
-        self.failed = true;
-        Err(io::Error::other("full"))
+        Ok(())
     }
 }
 
 #[tokio::test]
 async fn a_failed_flush_is_not_recorded_and_leaves_no_empty_line() -> TestResult {
     let written = Written::default();
-    let lines = JsonLines::new(FlushFailsOnce {
+    let lines = JsonLines::new(FlushFails {
         written: written.clone(),
-        failed: false,
+        at: 1,
+        ..FlushFails::default()
     })?;
     assert!(lines.record(&event(let_through(), None)).await.is_err());
     lines.record(&event(let_through(), None)).await?;
@@ -406,14 +412,38 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
 #[tokio::test]
 async fn it_is_reached_by_a_flush_that_records_nothing() -> TestResult {
     let written = Written::default();
-    let lines = JsonLines::new(FlushFailsOnce {
+    let lines = JsonLines::new(FlushFails {
         written: written.clone(),
-        failed: false,
+        at: 1,
+        ..FlushFails::default()
     })?;
     let failed = lines.reach().await.map_err(|error| error.0);
     assert_eq!(failed, Err("full".into()));
     assert_eq!(lines.reach().await, Ok(()));
     assert!(written.lines().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reaching_it_flushes_only_at_first_and_after_a_failure() -> TestResult {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let flushes = || asked.load(Ordering::Relaxed);
+    let lines = JsonLines::new(FlushFails {
+        asked: Arc::clone(&asked),
+        at: 3,
+        ..FlushFails::default()
+    })?;
+    let event = event(let_through(), None);
+    lines.reach().await?;
+    lines.reach().await?;
+    assert_eq!(flushes(), 1);
+    lines.record(&event).await?;
+    lines.reach().await?;
+    assert_eq!(flushes(), 2);
+    assert!(lines.record(&event).await.is_err());
+    lines.reach().await?;
+    lines.reach().await?;
+    assert_eq!(flushes(), 4);
     Ok(())
 }
 
