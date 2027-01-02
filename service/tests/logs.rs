@@ -3,6 +3,7 @@ mod issuer;
 
 use std::{
     collections::BTreeMap,
+    convert::Infallible,
     fmt::Debug,
     num::NonZeroU32,
     sync::{Arc, Mutex},
@@ -11,13 +12,14 @@ use std::{
 
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes, to_bytes},
     http::{Request, StatusCode, header},
 };
 use common::{
-    Dependency, FakeEvents, Fixed, Mode, Numbered, Panics, State, World, about_bob, checkers, fact,
-    files, held, identity, recorder, request, set,
+    Captured, Dependency, FakeEvents, Fixed, Mode, Numbered, Panics, State, World, about_bob,
+    checkers, fact, files, held, identity, recorder, refusals_over, request, set,
 };
+use futures_util::stream;
 use issuer::{
     AUDIENCE, FakeKeys, ISSUER, ManualClock, Signer, TestResult, claims, settle, spawn_many, with,
 };
@@ -27,7 +29,7 @@ use sungma_check::{
     testkit::{down, garbled},
 };
 use sungma_check_service::{
-    Answer, RequestRecord,
+    Answer, Refusals, RefusedRequest, RequestRecord,
     eventing::{Event, EventStore, Unrecorded},
     http::{Limiter, Sources, health_router, router},
     settings::{RateLimit, Settings},
@@ -187,6 +189,8 @@ struct Rig {
     clock: ManualClock,
     signer: Signer,
     sent: Mutex<Vec<String>>,
+    refused: Captured,
+    refusals: Arc<Refusals<Captured, ManualClock, Numbered, Fixed>>,
 }
 
 fn world() -> Result<World, ReadError> {
@@ -203,7 +207,7 @@ fn world() -> Result<World, ReadError> {
 
 fn rig_of<E>(world: World, events: E, limit: u32) -> TestResult<Rig>
 where
-    E: EventStore<RequestRecord> + Send + Sync + 'static,
+    E: EventStore<RequestRecord> + EventStore<RefusedRequest> + Send + Sync + 'static,
 {
     let (validator, keys, clock, signer) = validator()?;
     let service = world.serve_with(Arc::new(recorder(events)));
@@ -212,6 +216,8 @@ where
         ids: Numbered::default(),
         trace_ids: Fixed,
     };
+    let (refused_events, refusals) =
+        refusals_over(clock.clone(), clock.clone(), Numbered::default(), 1000);
     let limit = RateLimit {
         requests_per_second: NonZeroU32::new(limit).ok_or("a rate of zero")?,
         clients: [].into(),
@@ -220,6 +226,8 @@ where
         Arc::new(service),
         validator,
         Arc::new(Limiter::new(limit, clock.clone())),
+        Arc::clone(&refusals),
+        None,
         sources,
     );
     Ok(Rig {
@@ -228,6 +236,8 @@ where
         clock,
         signer,
         sent: Mutex::default(),
+        refused: refused_events,
+        refusals,
     })
 }
 
@@ -375,6 +385,52 @@ async fn a_panic_is_logged_without_its_text() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_panic_while_recording_a_refusal_is_logged_and_the_request_is_refused() -> TestResult {
+    let (logs, _guard) = Logs::capture();
+    let rig = rig_of(world()?, Panics, 10)?;
+    let caller = rig.token("sent-caller")?;
+    let status = rig.post(&caller, "sent-body", Some(GIVEN_TRACE)).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let entries = logs.take();
+    assert_eq!(entries, [panicked("id-1", GIVEN_TRACE)]);
+    rig.assert_names_nothing(&entries);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_panic_outside_the_answering_is_logged_with_the_id_of_the_reply() -> TestResult {
+    let (logs, _guard) = Logs::capture();
+    let rig = rig_of(world()?, FakeEvents::default(), 10)?;
+    let body = Body::from_stream(stream::once(async {
+        assert!(logs_nothing(), "sent-body");
+        Ok::<_, Infallible>(Bytes::new())
+    }));
+    let request = Request::post("/check")
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", rig.token("sent-caller")?),
+        )
+        .header(
+            "traceparent",
+            format!("00-{GIVEN_TRACE}-00f067aa0ba902b7-01"),
+        )
+        .body(body)?;
+    let response = rig.router.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let bytes = to_bytes(response.into_body(), usize::MAX).await?;
+    let reply: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(reply.get("request_id"), Some(&json!("id-2")));
+    let entries = logs.take();
+    assert_eq!(entries, [panicked("id-2", GIVEN_TRACE)]);
+    rig.assert_names_nothing(&entries);
+    Ok(())
+}
+
+fn logs_nothing() -> bool {
+    false
+}
+
+#[tokio::test]
 async fn what_is_not_a_failure_of_the_service_is_not_logged() -> TestResult {
     let (logs, _guard) = Logs::capture();
     let rig = rig_of(world()?, FakeEvents::default(), 1)?;
@@ -403,6 +459,43 @@ async fn what_is_not_a_failure_of_the_service_is_not_logged() -> TestResult {
         assert_eq!(got.as_u16(), status);
     }
     assert_eq!(logs.take(), []);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unrecorded_event_of_a_bad_token_has_one_entry_in_each_interval() -> TestResult {
+    let (logs, _guard) = Logs::capture();
+    let rig = rig_of(world()?, FakeEvents::default(), 10)?;
+    rig.refused.set(Mode::Fails);
+    let minute = Duration::from_secs(60);
+    let failed = |id| request_failed(id, NEW_TRACE, "event", "down");
+    let sent = || async {
+        for _ in 0..3 {
+            rig.post("sent-nonsense", "sent-body", None).await?;
+        }
+        TestResult::Ok(logs.take())
+    };
+    assert_eq!(sent().await?, [failed("id-1")]);
+    rig.clock.advance(minute - Duration::from_secs(1));
+    assert_eq!(sent().await?, []);
+    rig.clock.advance(Duration::from_secs(1));
+    assert_eq!(sent().await?, [failed("id-7")]);
+    rig.clock.step_back(Duration::from_secs(1));
+    assert_eq!(sent().await?, [failed("id-10")]);
+    rig.refusals.record_counts().await;
+    let uncounted = entry(
+        Level::ERROR,
+        &[
+            (
+                "message",
+                "the counts of refused requests were not recorded",
+            ),
+            ("trace_id", NEW_TRACE),
+            ("error", "down"),
+        ],
+    );
+    assert_eq!(logs.take(), std::slice::from_ref(&uncounted));
+    rig.assert_names_nothing(&[uncounted]);
     Ok(())
 }
 
@@ -540,6 +633,9 @@ fn start(issuer: &str, audience: &str, jwks_url: &str, clients: &str) -> Entry {
             ("health_wait", "1s"),
             ("rate_limit.requests_per_second", "100"),
             ("rate_limit.clients", clients),
+            ("refused.count_interval", "60s"),
+            ("refused.addresses", "1000"),
+            ("address_header", "none"),
         ],
     )
 }
@@ -568,6 +664,12 @@ sent-two = 5
     settings.rate_limit.clients.clear();
     settings.tokens.jwks_url = None;
     let expected = start(issuer, audience, "from discovery", "0");
+    assert_eq!(started(&settings), std::slice::from_ref(&expected));
+    settings.address_header = Some(header::FORWARDED);
+    let mut expected = expected;
+    expected
+        .fields
+        .insert("address_header".into(), "forwarded".into());
     assert_eq!(started(&settings), [expected]);
     Ok(())
 }
@@ -599,6 +701,12 @@ async fn an_event_that_is_not_recorded_says_why_and_no_check_failed() -> TestRes
 struct PanicsLater {
     waiting: Arc<watch::Sender<bool>>,
     open: Arc<watch::Sender<bool>>,
+}
+
+impl EventStore<RefusedRequest> for PanicsLater {
+    async fn record(&self, _: &Event<RefusedRequest>) -> Result<(), Unrecorded> {
+        Ok(())
+    }
 }
 
 impl EventStore<RequestRecord> for PanicsLater {

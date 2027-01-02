@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use axum::http::HeaderName;
 use serde::{
     Deserialize,
     de::{
@@ -24,6 +25,8 @@ const MOST_SKEW: Duration = Duration::from_secs(300);
 const SHORTEST_RETRY: Duration = Duration::from_secs(1);
 const EVENT_WAIT: Duration = Duration::from_secs(1);
 const HEALTH_WAIT: Duration = Duration::from_secs(1);
+const COUNT_INTERVAL: Duration = Duration::from_secs(60);
+const ADDRESSES: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Settings {
@@ -31,6 +34,14 @@ pub struct Settings {
     pub rate_limit: RateLimit,
     pub event_wait: Duration,
     pub health_wait: Duration,
+    pub refused: Refused,
+    pub address_header: Option<HeaderName>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Refused {
+    pub count_interval: Duration,
+    pub addresses: NonZeroU32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -67,7 +78,16 @@ struct File {
     jwks_timeout: Option<String>,
     event_wait: Option<String>,
     health_wait: Option<String>,
+    address_header: Option<String>,
     rate_limit: FileRateLimit,
+    refused: FileRefused,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct FileRefused {
+    count_interval: Option<String>,
+    addresses: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -111,6 +131,14 @@ impl File {
         if let Some(names) = self.algorithms {
             tokens.algorithms = algorithms(&names, &mut problems);
         }
+        let address_header = self.address_header.and_then(|name| {
+            let name = HeaderName::try_from(name).ok();
+            if name.is_none() {
+                problems.push("address_header is not a header name".into());
+            }
+            name
+        });
+        let mut count_interval = COUNT_INTERVAL;
         let mut event_wait = EVENT_WAIT;
         let mut health_wait = HEALTH_WAIT;
         for (name, text, target) in [
@@ -121,6 +149,11 @@ impl File {
             ("jwks_timeout", self.jwks_timeout, &mut tokens.jwks_timeout),
             ("event_wait", self.event_wait, &mut event_wait),
             ("health_wait", self.health_wait, &mut health_wait),
+            (
+                "refused.count_interval",
+                self.refused.count_interval,
+                &mut count_interval,
+            ),
         ] {
             let Some(text) = text else { continue };
             match duration(&text) {
@@ -131,13 +164,28 @@ impl File {
             }
         }
         check_durations(&tokens, event_wait, health_wait, &mut problems);
+        if count_interval.is_zero() {
+            problems.push("refused.count_interval must be above zero".into());
+        }
+        let addresses = self
+            .refused
+            .addresses
+            .map_or(Some(ADDRESSES), NonZeroU32::new);
+        if addresses.is_none() {
+            problems.push("refused.addresses must be above zero".into());
+        }
         let rate_limit = self.rate_limit.validate(&mut problems);
-        match rate_limit {
-            Some(rate_limit) if problems.is_empty() => Ok(Settings {
+        match (rate_limit, addresses) {
+            (Some(rate_limit), Some(addresses)) if problems.is_empty() => Ok(Settings {
                 tokens,
                 rate_limit,
                 event_wait,
                 health_wait,
+                refused: Refused {
+                    count_interval,
+                    addresses,
+                },
+                address_header,
             }),
             _ => Err(Problems(problems)),
         }

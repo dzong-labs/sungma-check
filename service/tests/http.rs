@@ -7,7 +7,7 @@ use std::{
     num::NonZeroU32,
     sync::{
         Arc,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -17,7 +17,10 @@ use axum::{
     body::{Body, Bytes, to_bytes},
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
 };
-use common::{FakeEvents, Fixed, Mode, NEW_TRACE, Panics, World, checkers, files, recorder, set};
+use common::{
+    FakeEvents, Fixed, Ids, Mode, NEW_TRACE, Panics, World, body_of, checkers, files, post,
+    recorder, refusals, set,
+};
 use futures_util::stream;
 use issuer::{AUDIENCE, FakeKeys, ISSUER, ManualClock, NOW, Signer, TestResult, claims, with};
 use proptest::{
@@ -30,9 +33,9 @@ use sungma_check::{
     testkit::{down, garbled},
 };
 use sungma_check_service::{
-    ClientId, Clock, RequestRecord,
-    eventing::{Event, EventStore, TraceId, UniqueIds, Unrecorded},
-    http::{Limiter, RandomTraceIds, Sources, TraceIds, router},
+    ClientId, Clock, RefusedRequest, RequestRecord,
+    eventing::{Event, EventStore, RandomTraceIds, TraceId, TraceIds, Unrecorded},
+    http::{Limiter, Sources, router},
     settings::RateLimit,
     tokens::{Settings, Validator},
 };
@@ -50,15 +53,6 @@ const FORBIDDEN: &str =
 const UNAVAILABLE: &str = "the service can't answer now; try again";
 const FAILED: &str = "the service failed, and another try won't clear it";
 const FLOOR_AHEAD: &str = "the revision is ahead of the latest; try again";
-
-#[derive(Default)]
-struct Ids(AtomicU64);
-
-impl UniqueIds for Ids {
-    fn next(&self) -> String {
-        format!("sungma-{}", self.0.fetch_add(1, Ordering::Relaxed) + 1)
-    }
-}
 
 struct Rig<E = FakeEvents> {
     router: Router,
@@ -104,7 +98,7 @@ fn limit(requests: u32, clients: &[(&str, u32)]) -> TestResult<RateLimit> {
 
 fn rig_of<E>(world: World, events: E, rate_limit: RateLimit) -> TestResult<Rig<E>>
 where
-    E: EventStore<RequestRecord> + Clone + Send + Sync + 'static,
+    E: EventStore<RequestRecord> + EventStore<RefusedRequest> + Clone + Send + Sync + 'static,
 {
     let signer = Signer::new("k1")?;
     let keys = FakeKeys::new(&[&signer]);
@@ -122,6 +116,8 @@ where
         Arc::new(service),
         Arc::new(validator),
         Arc::new(limiter),
+        refusals(),
+        None,
         sources,
     );
     Ok(Rig {
@@ -142,18 +138,6 @@ fn rig() -> TestResult<Rig> {
     rig_over(files()?)
 }
 
-fn body_of(set: &str, subject_token: &str) -> Value {
-    json!({ "set": set, "subject_token": subject_token })
-}
-
-fn post(authorization: Option<&str>, body: impl Into<Body>) -> TestResult<Request<Body>> {
-    let mut request = Request::post("/check").header(header::CONTENT_TYPE, "application/json");
-    if let Some(token) = authorization {
-        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-    }
-    Ok(request.body(body.into())?)
-}
-
 fn size(request: &Request<Body>, body: usize) -> usize {
     let line = format!("{} {} HTTP/1.1\r\n", request.method(), request.uri());
     let headers: usize = request
@@ -166,9 +150,7 @@ fn size(request: &Request<Body>, body: usize) -> usize {
 
 impl<E> Rig<E> {
     fn token(&self, sub: &str) -> TestResult<String> {
-        let client = format!("{sub}-client");
-        self.signer
-            .sign(&with(claims(), json!({ "sub": sub, "client_id": client }))?)
+        self.signer.token(sub)
     }
 
     async fn send(&self, request: Request<Body>) -> TestResult<Got> {
@@ -862,6 +844,12 @@ struct Slow {
     waiting: Arc<watch::Sender<bool>>,
     open: Arc<watch::Sender<bool>>,
     recorded: Arc<watch::Sender<bool>>,
+}
+
+impl EventStore<RefusedRequest> for Slow {
+    async fn record(&self, _: &Event<RefusedRequest>) -> Result<(), Unrecorded> {
+        Ok(())
+    }
 }
 
 impl EventStore<RequestRecord> for Slow {

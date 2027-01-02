@@ -3,8 +3,8 @@ use std::sync::Arc;
 use sungma_check::{Closures, HeadReader, NameReader, ReaderFactory};
 
 use crate::{
-    Answer, Clock, Filtered, Request, RequestRecord,
-    eventing::{EventStore, Origin, Recorder, UniqueIds},
+    Answer, Clock, Filtered, RefusedRequest, Request, RequestRecord,
+    eventing::{EventStore, Origin, Recorder, TraceId, UniqueIds},
     filter::asks_checker,
     log,
 };
@@ -65,6 +65,22 @@ where
                 log::failed(&id, trace_id, "event", &error.0);
                 answer.unrecorded()
             }
+        }
+    }
+
+    pub(crate) async fn refused(&self, trace_id: TraceId, refused: RefusedRequest)
+    where
+        E: EventStore<RefusedRequest> + Send + Sync + 'static,
+        C: Send + 'static,
+        I: Send + 'static,
+    {
+        let id = refused.request.id.clone();
+        let recorder = Arc::clone(&self.recorder);
+        let recording = async move { recorder.record(trace_id, refused).await };
+        match tokio::spawn(recording).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => log::failed(&id, trace_id, "event", &error.0),
+            Err(_) => log::panicked(&id, trace_id),
         }
     }
 

@@ -11,6 +11,21 @@ pub trait Payload: Serialize {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TraceId(pub u128);
 
+pub trait TraceIds {
+    fn next(&self) -> TraceId;
+}
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct RandomTraceIds;
+
+impl TraceIds for RandomTraceIds {
+    fn next(&self) -> TraceId {
+        let mut bytes = [0; 16];
+        let _ = getrandom::fill(&mut bytes);
+        TraceId(u128::from_be_bytes(bytes).max(1))
+    }
+}
+
 impl fmt::Display for TraceId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:032x}", self.0)

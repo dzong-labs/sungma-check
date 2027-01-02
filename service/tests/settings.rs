@@ -2,7 +2,7 @@ use std::{collections::HashMap, error::Error, num::NonZeroU32, time::Duration};
 
 use sungma_check_service::{
     ClientId,
-    settings::{Problems, RateLimit, Settings},
+    settings::{Problems, RateLimit, Refused, Settings},
     tokens::{self, Algorithm, Url},
 };
 
@@ -39,6 +39,11 @@ fn the_least_file_takes_the_defaults() -> TestResult {
         },
         event_wait: Duration::from_secs(1),
         health_wait: Duration::from_secs(1),
+        refused: Refused {
+            count_interval: Duration::from_secs(60),
+            addresses: rate(1000)?,
+        },
+        address_header: None,
     };
     assert_eq!(Settings::from_toml(LEAST)?, expected);
     Ok(())
@@ -57,6 +62,9 @@ fn the_example_loads_with_everything_it_sets() -> TestResult {
     assert_eq!(settings.rate_limit.requests_per_second, rate(100)?);
     let clients = HashMap::from([(ClientId("billing".into()), rate(500)?)]);
     assert_eq!(settings.rate_limit.clients, clients);
+    assert_eq!(settings.refused.count_interval, Duration::from_secs(60));
+    assert_eq!(settings.refused.addresses, rate(1000)?);
+    assert_eq!(settings.address_header, None);
     Ok(())
 }
 
@@ -70,8 +78,19 @@ jwks_refetch = "00:00:02"
 jwks_retry = "00:00:03"
 jwks_timeout = "00:00:04"
 event_wait = "00:00:05"
-health_wait = "00:00:06""#,
+health_wait = "00:00:06"
+address_header = "X-Forwarded-For"
+refused = { count_interval = "00:00:07", addresses = 8 }"#,
     ))?;
+    assert_eq!(
+        settings.refused,
+        Refused {
+            count_interval: Duration::from_secs(7),
+            addresses: rate(8)?,
+        }
+    );
+    let header = settings.address_header.as_ref().map(ToString::to_string);
+    assert_eq!(header.as_deref(), Some("x-forwarded-for"));
     let tokens = settings.tokens;
     assert_eq!(
         tokens.algorithms,
@@ -211,6 +230,26 @@ fn each_problem_is_named() {
             "health_wait is not a duration in the form [d.]hh:mm:ss[.fffffff]".into(),
         ),
         (
+            format!("{LEAST}[refused]\ncount_interval = \"00:00:00\"\n"),
+            "refused.count_interval must be above zero".into(),
+        ),
+        (
+            format!("{LEAST}[refused]\ncount_interval = \"1m\"\n"),
+            "refused.count_interval is not a duration in the form [d.]hh:mm:ss[.fffffff]".into(),
+        ),
+        (
+            format!("{LEAST}[refused]\naddresses = 0\n"),
+            "refused.addresses must be above zero".into(),
+        ),
+        (
+            with("address_header = \"\""),
+            "address_header is not a header name".into(),
+        ),
+        (
+            with("address_header = \"x forwarded\""),
+            "address_header is not a header name".into(),
+        ),
+        (
             with("jwks_refetch = \"00:00:00\""),
             "jwks_refetch must be above zero".into(),
         ),
@@ -258,6 +297,7 @@ fn the_edges_of_each_rule_load() {
         with("jwks_retry = \"00:00:01\""),
         with("jwks_refetch = \"00:59:59\"\njwks_retry = \"00:07:29\""),
         format!("{LEAST}[rate_limit.clients]\n{longest} = 1\n"),
+        format!("{LEAST}[refused]\ncount_interval = \"00:00:00.0000001\"\naddresses = 1\n"),
     ] {
         assert_eq!(problems(&text), Vec::<String>::new(), "{text}");
     }

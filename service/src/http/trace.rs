@@ -3,21 +3,6 @@ use axum::http::{HeaderMap, HeaderName};
 use super::only;
 use crate::eventing::TraceId;
 
-pub trait TraceIds {
-    fn next(&self) -> TraceId;
-}
-
-#[derive(Clone, Copy, Default, Debug)]
-pub struct RandomTraceIds;
-
-impl TraceIds for RandomTraceIds {
-    fn next(&self) -> TraceId {
-        let mut bytes = [0; 16];
-        let _ = getrandom::fill(&mut bytes);
-        TraceId(u128::from_be_bytes(bytes).max(1))
-    }
-}
-
 pub(super) fn given(headers: &HeaderMap) -> Option<TraceId> {
     let value = only(headers, &HeaderName::from_static("traceparent"))?;
     let mut parts = value.split('-');

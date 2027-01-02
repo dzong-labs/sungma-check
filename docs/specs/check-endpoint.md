@@ -41,7 +41,7 @@ Content-Type: application/json
 
 | Field | Holds |
 | --- | --- |
-| `request_id` | The id the service gave the request. Its logs have the same one, and so does its event, when it has one of its own. A request that is only counted, as one that gets a 429 is, has none. |
+| `request_id` | The id the service gave the request. Its logs have the same one, and so does its event, when it has one of its own. A request that is only counted has no event of its own, and one that gets a 429 has no request id. |
 | `verdict` | `member` or `not_member`. |
 | `revision` | The revision token of the `R` the question was evaluated at. |
 
@@ -92,6 +92,25 @@ A program tells errors apart by `code`, not by the sentence in `error`.
 - The codes are the same over REST and gRPC.
 - When the event store fails to record the event, or takes too long, the answer is `unavailable`, whatever it would have been. Only a refusal keeps its code.
 
+## Events
+
+[Events](events.md) has each event the service records, and its fields.
+
+- A request turned away with a 400 or a 413, or with a 503 for its subject token, has an event of its own when its caller is known and within its rate limit.
+- A request without a valid bearer token, or with one that can't be checked, has an event of its own when there is room to record it, and is counted when there isn't, or when recording it fails. A node records 16 of these at once, apart from the other events. The reply is the same either way.
+- A request over the rate limit is only counted.
+- The counts are recorded at each `refused.count_interval`, and once more when the process stops cleanly.
+
+## Network address
+
+The event of a request without a valid bearer token, and the counts, hold the network address that the deployment's own edge saw.
+
+- With `address_header` set, it is the last value of that header: of the last such header, what follows its last comma. An edge appends what it saw there, so what a request states comes before it.
+- Without it, it is the address of the connection's peer.
+- It is an IP address, or one with a port, which is left out. Anything else is no address. The service never takes the peer's in place of the header's, and never records the text it could not read.
+
+The edge has to set or append the header on every request, since a value that only the request gave would be taken for the edge's.
+
 ## Limits
 
 Those on names, resource ids and identities are [the limits of Sungma's fact documents](https://github.com/dzong-labs/Sungma/blob/main/docs/specs/fact-documents.md#limits).
@@ -132,6 +151,7 @@ Both hold the service's version.
 
 - Each dependency is `Healthy` or `Unhealthy`. A reply holds nothing but states and the version, never what failed.
 - The store is reached when its head can be read. The event store is reached when it says so without recording an event. The one that writes lines is reached unless its output is stuck, or its last write failed and it still can't be written to. An output that is closed shows only once an event can't be written to it. Both are asked at the same time, each for no longer than `health_wait`, after which it counts as not reached.
+- The event store that readiness asks is that of the answers' events alone. A failure to record a request without a valid token keeps no verdict back, so its store isn't asked.
 - Readiness doesn't ask the issuer. The identity provider can't be reached when the last fetch of the signing keys failed, or when the keys the node holds are older than the maximum age or it has none.
 - Every response of both has `Cache-Control: no-store`. Neither is rate limited.
 - They can be served on the port of `POST /check` or on another.
@@ -147,6 +167,7 @@ The logs are for whoever runs the service. They go to standard error, and events
 | Entry | Level | Fields |
 | --- | --- | --- |
 | A request failed on the service's side | `ERROR` | `request_id`, `trace_id`, `failed`, and `error` unless it is a panic |
+| The counts of refused requests were not recorded | `ERROR` | `trace_id`, `error` |
 | A fetch of the signing keys failed | `WARN` | `error` |
 | A fetch of the signing keys works again, after one that failed | `INFO` | |
 | Readiness didn't reach a dependency | `WARN` | `dependency`, as readiness names it, and `error` |
@@ -158,10 +179,11 @@ The logs are for whoever runs the service. They go to standard error, and events
 | `question_check` | The check of the caller's question gave an error. |
 | `event` | The event wasn't recorded. |
 | `subject_token` | The subject token couldn't be checked, because the issuer's keys can't be had. |
-| `panic` | The task that answers panicked. |
+| `panic` | A task that serves the request panicked. |
 
+- A failure to record the event of a request without a valid bearer token, or with one that couldn't be checked, has at most one entry in each `refused.count_interval`.
 - There is one entry for each failure, so a request that fails in two ways has two. Its `trace_id` is the one its `traceparent` carries, or a new one, as for any request.
-- A check's error whose only reason is a floor ahead of the latest is not a failure of the service. Neither is a refusal, a malformed request, a token that isn't valid or a 429. None of them is logged.
+- A check's error whose only reason is a floor ahead of the latest is not a failure of the service. Neither is a refusal, a malformed request, a token that isn't valid or a 429. None of them is logged, and one whose event isn't recorded is logged only as that failure.
 - A fetch of the keys has one entry, however many tokens waited for it. A bearer token that couldn't be checked for want of the keys has no other entry, so that a caller without a valid token can't fill the logs.
 - Readiness logs nothing of a dependency it reaches. Its entries have no request id or trace id.
 - The settings are given without secrets. `issuer` and `audience` are given exactly as written, since a token's claims are compared with them exactly. `jwks_url` is given without user info, query or fragment, and of `rate_limit.clients` only how many there are.
@@ -198,10 +220,10 @@ billing = 500
 | `jwks_timeout` | How long to wait for each request to the issuer. | `00:00:10` | Above zero |
 | `event_wait` | How long to wait for an event to be recorded. | `00:00:01` | Above zero |
 | `health_wait` | How long readiness waits for the store, and for the event store. | `00:00:01` | Above zero |
+| `refused.count_interval` | How often the counts of refused requests are recorded ([G19](../check-service-assume-guarantee.md#guarantees)). | `00:01:00` | Above zero |
+| `refused.addresses` | How many network addresses are counted by name in one interval. | `1000` | Above zero |
+| `address_header` | The header in which the deployment's edge gives the [network address](#network-address). | None: the connection's peer | A header name |
 | `rate_limit.requests_per_second` | The rate limit of every caller ([G23](../check-service-assume-guarantee.md#guarantees)). A caller may send that many at once, and then one more each time that share of a second has passed. | Required | Above zero |
 | `rate_limit.clients` | Rates that replace it for single client ids. | None | Each above zero, and each client id from 1 to 255 bytes |
 
-The file also holds:
-
-- the interval at which an event gives the counts of refused requests, and how many addresses are counted by name ([G19](../check-service-assume-guarantee.md#guarantees))
-- the limit on the facts followed in a row ([G17](../check-assume-guarantee.md#guarantees))
+The file also holds the limit on the facts followed in a row ([G17](../check-assume-guarantee.md#guarantees)).

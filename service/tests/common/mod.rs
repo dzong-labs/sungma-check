@@ -2,6 +2,7 @@
 
 use std::{
     error::Error,
+    num::NonZeroU32,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -9,6 +10,11 @@ use std::{
     time::Duration,
 };
 
+use axum::{
+    body::Body,
+    http::{self, Request as HttpRequest, header},
+};
+use serde_json::{Value, json};
 use sungma_check::{
     Answers, Asked, Bytecode, CheckError, Closures, Decision, DepthLimit, Fact, FactReader,
     HeadReader, Identity, IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject,
@@ -17,12 +23,14 @@ use sungma_check::{
     testkit::{Expr, History, MemoryNames, MemoryReader, down, hash},
 };
 use sungma_check_service::{
-    Caller, Checked, ClientId, Clock, Filtered, Request, RequestId, RequestRecord, Service,
+    Caller, Checked, ClientId, Clock, Filtered, Refusals, RefusedRequest, Request, RequestId,
+    RequestRecord, Service,
     eventing::{
-        Event, EventStore, Origin, ReachableStore, Recorder, Source, TraceId, UniqueIds, Unrecorded,
+        Event, EventStore, Origin, Payload, ReachableStore, Recorder, Source, TraceId, TraceIds,
+        UniqueIds, Unrecorded,
     },
-    http::TraceIds,
     origin,
+    settings::Refused,
 };
 use time::OffsetDateTime;
 use tokio::task::yield_now;
@@ -298,9 +306,14 @@ impl World {
         self.serve_with(Arc::new(recorder(store)))
     }
 
-    pub fn serve_with<E>(&self, recorder: Arc<Recording<E>>) -> Started<E>
+    pub fn serve_with<E, C, I>(
+        &self,
+        recorder: Arc<Recorder<E, C, I>>,
+    ) -> Service<Head, Names, Self, E, C, I>
     where
         E: EventStore<RequestRecord> + Sync,
+        C: Clock + Sync,
+        I: UniqueIds + Sync,
     {
         Service::new(self.closures(), recorder)
     }
@@ -354,7 +367,7 @@ pub fn error(revision: Option<u64>, reason: Reason) -> CheckError {
     }
 }
 
-fn node_1() -> Origin {
+pub fn node_1() -> Origin {
     origin("node-1".into(), "process-1".into())
 }
 
@@ -390,6 +403,30 @@ impl Clock for Ticks {
     }
 }
 
+#[derive(Default)]
+pub struct Ids(AtomicU64);
+
+impl UniqueIds for Ids {
+    fn next(&self) -> String {
+        format!("sungma-{}", self.0.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
+pub fn body_of(set: &str, subject_token: &str) -> Value {
+    json!({ "set": set, "subject_token": subject_token })
+}
+
+pub fn post(
+    authorization: Option<&str>,
+    body: impl Into<Body>,
+) -> Result<HttpRequest<Body>, http::Error> {
+    let mut request = HttpRequest::post("/check").header(header::CONTENT_TYPE, "application/json");
+    if let Some(token) = authorization {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    request.body(body.into())
+}
+
 #[derive(Clone, Default)]
 pub struct Numbered(Arc<AtomicU64>);
 
@@ -405,6 +442,7 @@ pub enum Mode {
     Fails,
     NeverAnswers,
     RecordsAndNeverAnswers,
+    Panics,
 }
 
 #[derive(Clone)]
@@ -437,15 +475,10 @@ impl<P> FakeEvents<P> {
 
 impl<P: Clone + Send + Sync> EventStore<P> for FakeEvents<P> {
     async fn record(&self, event: &Event<P>) -> Result<(), Unrecorded> {
-        yield_now().await;
         if matches!(self.mode, Mode::Records | Mode::RecordsAndNeverAnswers) {
             held(&self.kept).push(event.clone());
         }
-        match self.mode {
-            Mode::Records => Ok(()),
-            Mode::Fails => Err(Unrecorded("down".into())),
-            Mode::NeverAnswers | Mode::RecordsAndNeverAnswers => std::future::pending().await,
-        }
+        answered(self.mode).await
     }
 }
 
@@ -492,6 +525,110 @@ impl TraceIds for Fixed {
 
 #[derive(Clone)]
 pub struct Panics;
+
+impl EventStore<RefusedRequest> for FakeEvents {
+    async fn record(&self, _: &Event<RefusedRequest>) -> Result<(), Unrecorded> {
+        answered(self.mode).await
+    }
+}
+
+impl EventStore<RefusedRequest> for Panics {
+    async fn record(&self, _: &Event<RefusedRequest>) -> Result<(), Unrecorded> {
+        yield_now().await;
+        assert!(self.works(), "sent-caller");
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub struct Captured {
+    mode: Arc<Mutex<Mode>>,
+    kept: Arc<Mutex<Vec<Value>>>,
+    asked: Arc<AtomicUsize>,
+}
+
+impl Default for Captured {
+    fn default() -> Self {
+        Self {
+            mode: Arc::new(Mutex::new(Mode::Records)),
+            kept: Arc::default(),
+            asked: Arc::default(),
+        }
+    }
+}
+
+impl Captured {
+    pub fn set(&self, mode: Mode) {
+        *held(&self.mode) = mode;
+    }
+
+    pub fn kept(&self) -> Vec<Value> {
+        held(&self.kept).clone()
+    }
+
+    pub fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut *held(&self.kept))
+    }
+
+    pub fn asked(&self) -> usize {
+        self.asked.load(Ordering::Relaxed)
+    }
+}
+
+impl<P: Payload + Send + Sync> EventStore<P> for Captured {
+    async fn record(&self, event: &Event<P>) -> Result<(), Unrecorded> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let mode = *held(&self.mode);
+        if matches!(mode, Mode::Records | Mode::RecordsAndNeverAnswers) {
+            let written =
+                serde_json::to_value(event).map_err(|error| Unrecorded(error.to_string()))?;
+            held(&self.kept).push(written);
+        }
+        answered(mode).await
+    }
+}
+
+async fn answered(mode: Mode) -> Result<(), Unrecorded> {
+    yield_now().await;
+    match mode {
+        Mode::Records => Ok(()),
+        Mode::Fails => Err(Unrecorded("down".into())),
+        Mode::NeverAnswers | Mode::RecordsAndNeverAnswers => std::future::pending().await,
+        Mode::Panics => {
+            assert!(Panics.works(), "sent-event");
+            Ok(())
+        }
+    }
+}
+
+pub fn refusals_over<C>(
+    recorder_clock: C,
+    clock: C,
+    ids: Numbered,
+    addresses: u32,
+) -> (Captured, Arc<Refusals<Captured, C, Numbered, Fixed>>)
+where
+    C: Clock + Send + Sync + 'static,
+{
+    let events = Captured::default();
+    let recorder = Recorder::new(events.clone(), recorder_clock, ids, node_1(), WAIT);
+    let settings = Refused {
+        count_interval: Duration::from_secs(60),
+        addresses: NonZeroU32::new(addresses).unwrap_or(NonZeroU32::MIN),
+    };
+    let refusals = Refusals::new(recorder, clock, Fixed, settings);
+    (events, Arc::new(refusals))
+}
+
+pub fn refusals() -> Arc<Refusals<Captured, Ticks, Numbered, Fixed>> {
+    refusals_over(
+        Ticks::default(),
+        Ticks::default(),
+        Numbered::default(),
+        1000,
+    )
+    .1
+}
 
 impl Panics {
     fn works(&self) -> bool {

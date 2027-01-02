@@ -8,12 +8,13 @@ use axum::{
     body::{Body, to_bytes},
     http::{Request, StatusCode, header},
 };
-use common::{Dependency, FakeEvents, Numbered, State, files, recorder};
+use common::{Dependency, FakeEvents, Numbered, State, files, recorder, refusals};
 use issuer::{AUDIENCE, FakeKeys, ISSUER, ManualClock, Signer, TestResult, claims};
 use serde_json::{Value, json};
 use sungma_check::testkit::down;
 use sungma_check_service::{
-    http::{Limiter, RandomTraceIds, Sources, health_router, router},
+    eventing::RandomTraceIds,
+    http::{Limiter, Sources, health_router, router},
     settings::RateLimit,
     tokens::{Settings, Validator},
 };
@@ -243,6 +244,8 @@ async fn beside_check_health_takes_no_token_has_no_limit_and_no_event() -> TestR
         Arc::new(service),
         Arc::clone(&rig.validator),
         Arc::new(Limiter::new(limit, rig.clock.clone())),
+        refusals(),
+        None,
         sources,
     );
     let merged = check.merge(rig.router.clone());

@@ -39,6 +39,22 @@ pub enum Cause {
     PastLimit,
 }
 
+impl Cause {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Missing => "missing",
+            Self::Malformed => "malformed",
+            Self::BadlySigned => "badly_signed",
+            Self::Expired => "expired",
+            Self::NotYetValid => "not_yet_valid",
+            Self::ForAnotherService => "for_another_service",
+            Self::WithoutSubject => "without_sub",
+            Self::WithoutClientId => "without_client_id",
+            Self::PastLimit => "past_limit",
+        }
+    }
+}
+
 impl fmt::Display for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -72,6 +88,15 @@ impl fmt::Debug for TokenError {
                 .field("cause", cause)
                 .finish_non_exhaustive(),
             Self::CannotTell(error) => f.debug_tuple("CannotTell").field(error).finish(),
+        }
+    }
+}
+
+impl TokenError {
+    pub(crate) fn cause_and_identity(&self) -> (&'static str, Option<&Identity>) {
+        match self {
+            Self::Invalid { cause, identity } => (cause.name(), identity.as_ref()),
+            Self::CannotTell(_) => ("unchecked", None),
         }
     }
 }

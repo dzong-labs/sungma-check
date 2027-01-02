@@ -131,6 +131,11 @@ impl Signer {
         json!({ "alg": self.name(), "typ": "at+jwt", "kid": self.kid })
     }
 
+    pub fn token(&self, sub: &str) -> TestResult<String> {
+        let client = format!("{sub}-client");
+        self.sign(&with(claims(), json!({ "sub": sub, "client_id": client }))?)
+    }
+
     pub fn sign(&self, claims: &Value) -> TestResult<String> {
         self.sign_parts(&self.header(), &claims.to_string())
     }
