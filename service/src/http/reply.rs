@@ -9,10 +9,11 @@ use serde::Serialize;
 use sungma_check::Revision;
 
 use super::body::Fault;
-use crate::{Answer, tokens::TokenError};
+use crate::{Answer, ErrorCode, tokens::TokenError};
 
 const UNAVAILABLE: &str = "the service can't answer now; try again";
 const FAILED: &str = "the service failed, and another try won't clear it";
+const FLOOR_AHEAD: &str = "the revision is ahead of the latest; try again";
 
 pub(super) enum Outcome {
     Bearer(TokenError),
@@ -32,6 +33,8 @@ struct Reply {
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
@@ -44,15 +47,29 @@ impl Reply {
         }
     }
 
-    fn error(error: impl Into<String>) -> Self {
-        Self {
+    fn error(code: ErrorCode, error: impl Into<String>) -> (StatusCode, Self) {
+        let reply = Self {
+            code: Some(code.as_str()),
             error: Some(error.into()),
             ..Self::default()
-        }
+        };
+        (status(code), reply)
     }
 
     fn send(&self, status: StatusCode) -> Response {
         json(status, self)
+    }
+}
+
+fn status(code: ErrorCode) -> StatusCode {
+    match code {
+        ErrorCode::MalformedRequest | ErrorCode::InvalidSubjectToken => StatusCode::BAD_REQUEST,
+        ErrorCode::InvalidBearerToken => StatusCode::UNAUTHORIZED,
+        ErrorCode::NotAChecker => StatusCode::FORBIDDEN,
+        ErrorCode::RequestTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
+        ErrorCode::Failed => StatusCode::INTERNAL_SERVER_ERROR,
+        ErrorCode::FloorAhead | ErrorCode::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     }
 }
 
@@ -63,8 +80,8 @@ pub(super) fn json(status: StatusCode, body: &impl Serialize) -> Response {
 }
 
 pub(super) fn over_limit() -> Response {
-    let mut response =
-        Reply::error("the caller is over its rate limit").send(StatusCode::TOO_MANY_REQUESTS);
+    let (status, reply) = Reply::error(ErrorCode::RateLimited, "the caller is over its rate limit");
+    let mut response = reply.send(status);
     let one_second = HeaderValue::from_static("1");
     response.headers_mut().insert(RETRY_AFTER, one_second);
     response
@@ -73,44 +90,36 @@ pub(super) fn over_limit() -> Response {
 impl Outcome {
     pub(super) fn respond(self, request_id: String) -> Response {
         let (status, reply) = match &self {
-            Self::Bearer(TokenError::Invalid { .. }) => (
-                StatusCode::UNAUTHORIZED,
-                Reply::error("there is no valid bearer token"),
+            Self::Bearer(TokenError::Invalid { .. }) => Reply::error(
+                ErrorCode::InvalidBearerToken,
+                "there is no valid bearer token",
             ),
             Self::Bearer(TokenError::CannotTell(_)) | Self::Subject(TokenError::CannotTell(_)) => {
-                (StatusCode::SERVICE_UNAVAILABLE, Reply::error(UNAVAILABLE))
+                Reply::error(ErrorCode::Unavailable, UNAVAILABLE)
             }
-            Self::TooLarge => (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                Reply::error("the request is too large"),
+            Self::TooLarge => Reply::error(ErrorCode::RequestTooLarge, "the request is too large"),
+            Self::Malformed(fault) => Reply::error(
+                ErrorCode::MalformedRequest,
+                format!("the request is malformed: {fault}"),
             ),
-            Self::Malformed(fault) => (
-                StatusCode::BAD_REQUEST,
-                Reply::error(format!("the request is malformed: {fault}")),
-            ),
-            Self::Subject(TokenError::Invalid { cause, .. }) => (
-                StatusCode::BAD_REQUEST,
-                Reply::error(format!("subject_token isn't valid: {cause}")),
+            Self::Subject(TokenError::Invalid { cause, .. }) => Reply::error(
+                ErrorCode::InvalidSubjectToken,
+                format!("subject_token isn't valid: {cause}"),
             ),
             Self::Answered(answer) => match *answer {
                 Answer::Member(revision) => (StatusCode::OK, Reply::verdict("member", revision)),
                 Answer::NotMember(revision) => {
                     (StatusCode::OK, Reply::verdict("not_member", revision))
                 }
-                Answer::Refused => (
-                    StatusCode::FORBIDDEN,
-                    Reply::error(
-                        "the caller isn't a checker of the relation, or no relation of the name is live",
-                    ),
+                Answer::Refused => Reply::error(
+                    ErrorCode::NotAChecker,
+                    "the caller isn't a checker of the relation, or no relation of the name is live",
                 ),
-                Answer::Error { retry: true } => {
-                    (StatusCode::SERVICE_UNAVAILABLE, Reply::error(UNAVAILABLE))
-                }
-                Answer::Error { retry: false } => {
-                    (StatusCode::INTERNAL_SERVER_ERROR, Reply::error(FAILED))
-                }
+                Answer::FloorAhead => Reply::error(ErrorCode::FloorAhead, FLOOR_AHEAD),
+                Answer::Unavailable => Reply::error(ErrorCode::Unavailable, UNAVAILABLE),
+                Answer::Failed => Reply::error(ErrorCode::Failed, FAILED),
             },
-            Self::Panicked => (StatusCode::INTERNAL_SERVER_ERROR, Reply::error(FAILED)),
+            Self::Panicked => Reply::error(ErrorCode::Failed, FAILED),
         };
         let reply = Reply {
             request_id: Some(request_id),

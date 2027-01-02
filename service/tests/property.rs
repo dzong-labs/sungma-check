@@ -128,7 +128,7 @@ impl Case {
         let [_, _, question] = &self.heads;
         let head = question.clone()?;
         Ok(if self.floor.is_some_and(|floor| head.0 < floor) {
-            Answer::Error { retry: true }
+            Answer::FloorAhead
         } else if self.is_member(head.0) {
             Answer::Member(head)
         } else {
@@ -217,8 +217,11 @@ proptest! {
         let verdict = match answer {
             Answer::Member(revision) => Some((revision, true)),
             Answer::NotMember(revision) => Some((revision, false)),
-            Answer::Error { .. } | Answer::Refused => None,
+            Answer::FloorAhead | Answer::Unavailable | Answer::Failed | Answer::Refused => None,
         };
+        if case.mode != Mode::Records {
+            prop_assert!(matches!(answer, Answer::Unavailable | Answer::Refused));
+        }
         if let Some((revision, member)) = verdict {
             let [_, filter, question] = &case.heads;
             prop_assert_eq!(Ok(revision), question.clone());
@@ -244,8 +247,9 @@ proptest! {
     ) {
         let case = Case { mode: Mode::Records, ..case };
         let (answer, kept) = answered(&case)?;
-        let expected = case.expected().unwrap_or_else(|error| Answer::Error {
-            retry: matches!(error, ReadError::Failed(_)),
+        let expected = case.expected().unwrap_or_else(|error| match error {
+            ReadError::Failed(_) => Answer::Unavailable,
+            _ => Answer::Failed,
         });
         prop_assert_eq!(answer, expected);
         prop_assert_eq!(kept.len(), 1);
