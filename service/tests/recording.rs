@@ -43,7 +43,7 @@ async fn e27_a_verdict_that_cannot_be_recorded_is_an_error_and_a_refusal_stands(
     ] {
         let service = files()?.serve(FakeEvents::new(mode));
         for (caller, answer) in [
-            ("billing", Answer::Error { retry: true }),
+            ("billing", Answer::Unavailable),
             ("mallory", Answer::Refused),
         ] {
             let answered = service.answer(asked(caller)).await;
@@ -56,13 +56,13 @@ async fn e27_a_verdict_that_cannot_be_recorded_is_an_error_and_a_refusal_stands(
 #[tokio::test]
 async fn an_unrecorded_error_says_to_retry_whatever_it_said() -> TestResult {
     let world = files()?.fail_facts(set("file", "x", "viewer"), garbled());
-    for (mode, retry, recorded) in [
-        (Mode::Records, false, Some(vec![Reason::BadData])),
-        (Mode::Fails, true, None),
+    for (mode, expected, recorded) in [
+        (Mode::Records, Answer::Failed, Some(vec![Reason::BadData])),
+        (Mode::Fails, Answer::Unavailable, None),
     ] {
         let events = FakeEvents::new(mode);
         let answered = world.serve(events.clone()).answer(asked("billing")).await;
-        assert_eq!(answered, Answer::Error { retry });
+        assert_eq!(answered, expected);
         let event = last(&events);
         let result = event.as_ref().and_then(|event| event.result.as_ref());
         assert_eq!(reasons(result), recorded);
@@ -75,7 +75,7 @@ async fn a_filter_that_fails_says_what_failed() -> TestResult {
     let world = files()?.fail_facts(set("sungma.check", "file/viewer@1", "checker"), down());
     let events = FakeEvents::default();
     let answered = world.serve(events.clone()).answer(asked("billing")).await;
-    assert_eq!(answered, Answer::Error { retry: true });
+    assert_eq!(answered, Answer::Unavailable);
     let event = last(&events).ok_or("no event")?;
     let Filtered::Checked { result, .. } = &event.filter else {
         return Err("the filter asked nothing".into());
@@ -105,7 +105,8 @@ async fn a_floor_ahead_of_the_head_says_so() -> TestResult {
     let mut request = asked("billing");
     request.question.floor = Some(Revision(u64::MAX));
     let events = FakeEvents::default();
-    files()?.serve(events.clone()).answer(request).await;
+    let answered = files()?.serve(events.clone()).answer(request).await;
+    assert_eq!(answered, Answer::FloorAhead);
     let event = last(&events).ok_or("no event")?;
     let recorded = reasons(event.result.as_ref());
     assert_eq!(recorded, Some(vec![Reason::TokenAhead]));
@@ -128,7 +129,7 @@ async fn e28_an_event_acknowledged_too_late_stays_and_a_retry_has_its_own() -> T
     let service = files()?.serve(events.clone());
     for _ in 0..2 {
         let answered = service.answer(asked("billing")).await;
-        assert_eq!(answered, Answer::Error { retry: true });
+        assert_eq!(answered, Answer::Unavailable);
     }
     let kept = events.kept();
     let ids: BTreeSet<_> = kept.iter().map(|event| &event.envelope.id).collect();

@@ -1,9 +1,9 @@
 use std::fmt::Display;
 
-use sungma_check::{CheckError, Reason};
+use sungma_check::CheckError;
 use tracing::{error, info, warn};
 
-use crate::{RequestId, eventing::TraceId, settings::Settings, tokens::Url};
+use crate::{Answer, RequestId, eventing::TraceId, settings::Settings, tokens::Url};
 
 const REQUEST_FAILED: &str = "a request failed";
 
@@ -12,11 +12,7 @@ pub(crate) fn failed(id: &RequestId, trace_id: TraceId, what: &str, error: &dyn 
 }
 
 pub(crate) fn check_failed(id: &RequestId, trace_id: TraceId, check: &str, error: &CheckError) {
-    if error
-        .reasons
-        .iter()
-        .any(|reason| *reason != Reason::TokenAhead)
-    {
+    if Answer::from(error) != Answer::FloorAhead {
         failed(id, trace_id, check, error);
     }
 }

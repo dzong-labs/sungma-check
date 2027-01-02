@@ -1,5 +1,6 @@
 mod answer;
 mod clock;
+mod code;
 pub mod eventing;
 mod filter;
 pub mod http;
@@ -14,6 +15,7 @@ pub mod tokens;
 
 pub use answer::Answer;
 pub use clock::Clock;
+pub(crate) use code::ErrorCode;
 pub use filter::{Checked, Filtered};
 pub use record::RequestRecord;
 pub use request::{Caller, ClientId, Request, RequestId};

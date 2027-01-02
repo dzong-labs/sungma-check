@@ -1,4 +1,4 @@
-use sungma_check::{CheckError, Revision, Verdict};
+use sungma_check::{CheckError, Reason, Revision, Verdict};
 
 use crate::Checked;
 
@@ -6,7 +6,9 @@ use crate::Checked;
 pub enum Answer {
     Member(Revision),
     NotMember(Revision),
-    Error { retry: bool },
+    FloorAhead,
+    Unavailable,
+    Failed,
     Refused,
 }
 
@@ -24,17 +26,23 @@ impl Answer {
     pub(crate) fn unrecorded(self) -> Self {
         match self {
             Self::Refused => Self::Refused,
-            Self::Member(_) | Self::NotMember(_) | Self::Error { .. } => {
-                Self::Error { retry: true }
-            }
+            Self::Member(_)
+            | Self::NotMember(_)
+            | Self::FloorAhead
+            | Self::Unavailable
+            | Self::Failed => Self::Unavailable,
         }
     }
 }
 
 impl From<&CheckError> for Answer {
     fn from(error: &CheckError) -> Self {
-        Self::Error {
-            retry: error.retry(),
+        if error.reasons == [Reason::TokenAhead] {
+            Self::FloorAhead
+        } else if error.retry() {
+            Self::Unavailable
+        } else {
+            Self::Failed
         }
     }
 }

@@ -17,7 +17,7 @@ use axum::{
     body::{Body, Bytes, to_bytes},
     http::{HeaderMap, HeaderValue, Request, StatusCode, header},
 };
-use common::{FakeEvents, Fixed, Mode, NEW_TRACE, Panics, World, files, recorder, set};
+use common::{FakeEvents, Fixed, Mode, NEW_TRACE, Panics, World, checkers, files, recorder, set};
 use futures_util::stream;
 use issuer::{AUDIENCE, FakeKeys, ISSUER, ManualClock, NOW, Signer, TestResult, claims, with};
 use proptest::{
@@ -49,6 +49,7 @@ const FORBIDDEN: &str =
     "the caller isn't a checker of the relation, or no relation of the name is live";
 const UNAVAILABLE: &str = "the service can't answer now; try again";
 const FAILED: &str = "the service failed, and another try won't clear it";
+const FLOOR_AHEAD: &str = "the revision is ahead of the latest; try again";
 
 #[derive(Default)]
 struct Ids(AtomicU64);
@@ -78,6 +79,10 @@ struct Got {
 impl Got {
     fn error(&self) -> &str {
         self.body.get("error").and_then(Value::as_str).unwrap_or("")
+    }
+
+    fn code(&self) -> &str {
+        self.body.get("code").and_then(Value::as_str).unwrap_or("")
     }
 
     fn header(&self, name: header::HeaderName) -> Option<&str> {
@@ -201,11 +206,12 @@ impl<E> Rig<E> {
     }
 }
 
-fn assert_error(got: &Got, status: StatusCode, error: &str) {
+fn assert_error(got: &Got, status: StatusCode, code: &str, error: &str) {
     assert_eq!(got.status, status, "{}", got.text);
+    assert_eq!(got.code(), code, "{}", got.text);
     assert_eq!(got.error(), error);
     let members = got.body.as_object().map(serde_json::Map::len);
-    assert_eq!(members, Some(2), "{}", got.text);
+    assert_eq!(members, Some(3), "{}", got.text);
     assert!(got.body.get("request_id").is_some_and(Value::is_string));
     assert_eq!(got.header(header::CACHE_CONTROL), Some("no-store"));
     assert_eq!(got.header(header::CONTENT_TYPE), Some("application/json"));
@@ -275,6 +281,7 @@ async fn e41_a_request_without_a_valid_bearer_token_is_a_401() -> TestResult {
         assert_error(
             &got,
             StatusCode::UNAUTHORIZED,
+            "invalid_bearer_token",
             "there is no valid bearer token",
         );
         assert_eq!(got.header(header::WWW_AUTHENTICATE), Some("Bearer"));
@@ -318,6 +325,7 @@ async fn one_bearer_header_is_read_whatever_the_case_of_its_scheme() -> TestResu
         assert_error(
             &got,
             StatusCode::UNAUTHORIZED,
+            "invalid_bearer_token",
             "there is no valid bearer token",
         );
     }
@@ -336,10 +344,20 @@ async fn e59_a_token_that_cannot_be_checked_is_a_503() -> TestResult {
     rig.keys.fail();
     rig.clock.advance(Duration::from_secs(60));
     let bearer = rig.send(post(Some(&unheld), "nothing")?).await?;
-    assert_error(&bearer, StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+    assert_error(
+        &bearer,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+        UNAVAILABLE,
+    );
     assert_eq!(bearer.header(header::WWW_AUTHENTICATE), None);
     let subject = rig.as_checker(asked).await?;
-    assert_error(&subject, StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+    assert_error(
+        &subject,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "unavailable",
+        UNAVAILABLE,
+    );
     assert_eq!(rig.events.kept().len(), 1);
     Ok(())
 }
@@ -363,6 +381,7 @@ async fn the_first_check_that_fails_gives_the_status() -> TestResult {
     assert_error(
         &got,
         StatusCode::PAYLOAD_TOO_LARGE,
+        "request_too_large",
         "the request is too large",
     );
     for (caller, body) in [
@@ -375,10 +394,15 @@ async fn the_first_check_that_fails_gives_the_status() -> TestResult {
     }
     next();
     let got = rig.floor("mallory", json!("11")).await?;
-    assert_error(&got, StatusCode::FORBIDDEN, FORBIDDEN);
+    assert_error(&got, StatusCode::FORBIDDEN, "not_a_checker", FORBIDDEN);
     next();
     let got = rig.floor("billing", json!("11")).await?;
-    assert_error(&got, StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+    assert_error(
+        &got,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "floor_ahead",
+        FLOOR_AHEAD,
+    );
     Ok(())
 }
 
@@ -399,6 +423,7 @@ async fn e43_e44_a_subject_is_named_by_its_token_alone() -> TestResult {
         assert_error(
             &got,
             StatusCode::BAD_REQUEST,
+            "malformed_request",
             &format!("the request is malformed: {error}"),
         );
     }
@@ -408,6 +433,7 @@ async fn e43_e44_a_subject_is_named_by_its_token_alone() -> TestResult {
     assert_error(
         &got,
         StatusCode::BAD_REQUEST,
+        "invalid_subject_token",
         "subject_token isn't valid: the token is malformed",
     );
     assert_eq!(rig.events.kept(), []);
@@ -420,7 +446,7 @@ async fn e45_somebody_elses_token_asks_as_them() -> TestResult {
     let bob = rig.token("bob")?;
     let body = body_of("file:x#viewer", &bob).to_string();
     let got = rig.send(post(Some(&bob), body)?).await?;
-    assert_error(&got, StatusCode::FORBIDDEN, FORBIDDEN);
+    assert_error(&got, StatusCode::FORBIDDEN, "not_a_checker", FORBIDDEN);
     let kept = rig.events.kept();
     let caller = kept
         .first()
@@ -464,6 +490,7 @@ async fn one_token_for_both_parts_is_validated_once() -> TestResult {
     assert_error(
         &got,
         StatusCode::BAD_REQUEST,
+        "invalid_subject_token",
         "subject_token isn't valid: the token has expired",
     );
     let kept = rig.events.kept();
@@ -504,6 +531,7 @@ async fn the_whole_request_is_at_most_16_384_bytes() -> TestResult {
         assert_error(
             &got,
             StatusCode::PAYLOAD_TOO_LARGE,
+            "request_too_large",
             "the request is too large",
         );
     }
@@ -548,6 +576,7 @@ async fn a_body_that_cannot_be_read_is_a_400() -> TestResult {
     assert_error(
         &got,
         StatusCode::BAD_REQUEST,
+        "malformed_request",
         "the request is malformed: the body could not be read",
     );
     Ok(())
@@ -582,6 +611,7 @@ async fn the_content_type_is_application_json() -> TestResult {
             assert_error(
                 &got,
                 StatusCode::BAD_REQUEST,
+                "malformed_request",
                 "the request is malformed: the content type is not application/json",
             );
         }
@@ -622,6 +652,7 @@ async fn a_body_is_one_object_with_the_fields_once() -> TestResult {
         assert_error(
             &got,
             StatusCode::BAD_REQUEST,
+            "malformed_request",
             &format!("the request is malformed: {error}"),
         );
     }
@@ -673,6 +704,7 @@ async fn a_set_keeps_to_the_grammar_and_the_limits() -> TestResult {
         assert_error(
             &got,
             StatusCode::BAD_REQUEST,
+            "malformed_request",
             &format!("the request is malformed: {error}"),
         );
     }
@@ -719,6 +751,9 @@ async fn a_revision_is_a_decimal_string_for_a_u64() -> TestResult {
     ] {
         let got = rig.floor("billing", revision.clone()).await?;
         assert_eq!(got.status, status, "{revision}");
+        if status != StatusCode::OK {
+            assert_error(&got, status, "floor_ahead", FLOOR_AHEAD);
+        }
     }
     let last = rig.events.kept().pop();
     assert_eq!(
@@ -739,6 +774,7 @@ async fn a_revision_is_a_decimal_string_for_a_u64() -> TestResult {
         assert_error(
             &got,
             StatusCode::BAD_REQUEST,
+            "malformed_request",
             "the request is malformed: revision is not a revision token",
         );
     }
@@ -774,18 +810,42 @@ async fn an_error_echoes_nothing_that_was_sent() -> TestResult {
 }
 
 #[tokio::test]
-async fn an_error_from_the_check_or_the_record_says_whether_to_retry() -> TestResult {
-    for (error, status, text) in [
-        (garbled(), StatusCode::INTERNAL_SERVER_ERROR, FAILED),
-        (down(), StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE),
+async fn an_error_from_either_check_or_the_record_says_whether_to_retry() -> TestResult {
+    for (error, status, code, text) in [
+        (
+            garbled(),
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed",
+            FAILED,
+        ),
+        (
+            down(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            UNAVAILABLE,
+        ),
     ] {
-        let rig = rig_over(files()?.fail_facts(set("file", "x", "viewer"), error))?;
-        let got = rig.ask("billing", "file:x#viewer", "bob").await?;
-        assert_error(&got, status, text);
+        for (unread, floor) in [
+            (set("file", "x", "viewer"), "10"),
+            (checkers("file/viewer@1"), "11"),
+        ] {
+            let rig = rig_over(files()?.fail_facts(unread, error.clone()))?;
+            let got = rig.floor("billing", json!(floor)).await?;
+            assert_error(&got, status, code, text);
+        }
     }
     let rig = rig_of(files()?, FakeEvents::new(Mode::Fails), limit(10, &[])?)?;
-    let got = rig.ask("billing", "file:x#viewer", "bob").await?;
-    assert_error(&got, StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE);
+    for got in [
+        rig.ask("billing", "file:x#viewer", "bob").await?,
+        rig.floor("billing", json!("11")).await?,
+    ] {
+        assert_error(
+            &got,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            UNAVAILABLE,
+        );
+    }
     Ok(())
 }
 
@@ -793,7 +853,7 @@ async fn an_error_from_the_check_or_the_record_says_whether_to_retry() -> TestRe
 async fn a_panic_while_answering_is_a_500() -> TestResult {
     let rig = rig_of(files()?, Panics, limit(10, &[])?)?;
     let got = rig.ask("billing", "file:x#viewer", "bob").await?;
-    assert_error(&got, StatusCode::INTERNAL_SERVER_ERROR, FAILED);
+    assert_error(&got, StatusCode::INTERNAL_SERVER_ERROR, "failed", FAILED);
     Ok(())
 }
 
@@ -924,7 +984,7 @@ async fn e55_a_caller_over_its_limit_gets_a_429_and_nothing_else_is_done() -> Te
         assert_eq!(got.status, StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(
             got.body,
-            json!({ "error": "the caller is over its rate limit" })
+            json!({ "code": "rate_limited", "error": "the caller is over its rate limit" })
         );
         assert_eq!(got.header(header::RETRY_AFTER), Some("1"));
         assert_eq!(got.header(header::CACHE_CONTROL), Some("no-store"));

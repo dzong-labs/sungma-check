@@ -583,7 +583,7 @@ async fn an_event_that_is_not_recorded_says_why_and_no_check_failed() -> TestRes
     ] {
         let service = files()?.serve(FakeEvents::new(mode));
         for (caller, answer) in [
-            ("billing", Answer::Error { retry: true }),
+            ("billing", Answer::Unavailable),
             ("mallory", Answer::Refused),
         ] {
             let answered = service.answer(request(caller, about_bob())).await;

@@ -416,7 +416,7 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
     let service = world.serve(JsonLines::new(writer)?);
     let asked = request("billing", about_bob());
     let answered = service.answer(asked).await;
-    assert_eq!(answered, Answer::Error { retry: true });
+    assert_eq!(answered, Answer::Unavailable);
     assert!(written.lines()?.is_empty());
     release.send(())?;
     Ok(())

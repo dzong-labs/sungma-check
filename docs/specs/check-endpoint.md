@@ -1,7 +1,7 @@
 ---
 title: Check endpoint
 type: specification
-summary: The request and the responses of the Check service over REST and gRPC, what each status means, the limits on a request, and the health endpoints.
+summary: The request and the responses of the Check service over REST and gRPC, what each status and error code means, the limits on a request, and the health endpoints.
 status: evolving
 ---
 
@@ -47,7 +47,11 @@ Content-Type: application/json
 
 A revision token is a string, because its number is too big for a JavaScript number. A caller sends it back unchanged.
 
-Only a 200 holds a verdict. Every other response to `POST /check` holds `error`, a short text that says what its status means, and, except a 429, `request_id`. For a 400 it also says what is wrong with the request, and never repeats what was sent. Every response has `Cache-Control: no-store`, and a 401 has `WWW-Authenticate: Bearer`. The wait of a 429 is in whole seconds, rounded up, and at least 1. Another path gets a 404, and another method a 405.
+```json
+{ "request_id": "sungma-1", "code": "floor_ahead", "error": "the revision is ahead of the latest; try again" }
+```
+
+Only a 200 holds a verdict. Every other response to `POST /check` holds `code`, one of [the codes](#codes), `error`, a short sentence that says what the code means, and, except a 429, `request_id`. For a 400 it also says what is wrong with the request, and never repeats what was sent. Every response has `Cache-Control: no-store`, and a 401 has `WWW-Authenticate: Bearer`. The wait of a 429 is in whole seconds, rounded up, and at least 1. Another path gets a 404, and another method a 405.
 
 ## Statuses
 
@@ -62,11 +66,31 @@ Only a 200 holds a verdict. Every other response to `POST /check` holds `error`,
 | 500 | `INTERNAL` | An error on the service's side that another try won't clear, such as bad data in the store or the depth limit. | No |
 | 503 | `UNAVAILABLE` | An error that another try may clear: a failed read, a floor ahead of the latest, a token that can't be checked because the issuer's keys can't be had, or an event that couldn't be recorded. | Yes |
 
-- The bearer token is looked at first, then the caller's rate limit, then the rest of the request, then whether the caller is a checker, and last whether its `revision` is ahead of the latest. The first that fails gives the status.
+- The bearer token is looked at first, then the caller's rate limit, then the rest of the request, then whether the caller is a checker, and last whether its `revision` is ahead of the latest. The first that fails gives the status and the code.
 - A 403 doesn't say which of its two causes it was.
-- A 500 or a 503 isn't a verdict, and doesn't say whether it came from the caller's check or the question's.
+- A 500 or a 503 isn't a verdict. `floor_ahead` comes only from the question's check. `failed` and `unavailable` don't say whether they came from the filter's check or the question's.
 - A token whose `sub` or client id is past its limit isn't valid: 401 for the bearer token, and 400 for the subject's.
-- Over gRPC the fields of the request and of a verdict are the same. On every status but `OK`, `error` is the status message, and the request id is in the response metadata, under `request-id`. The bearer token is in the `authorization` metadata, and the wait of a `RESOURCE_EXHAUSTED` is in `retry-after`.
+- Over gRPC the fields of the request and of a verdict are the same. On every status but `OK`, `error` is the status message, and the response metadata holds the code, under `error-code`, and the request id, under `request-id`. The bearer token is in the `authorization` metadata, and the wait of a `RESOURCE_EXHAUSTED` is in `retry-after`.
+
+## Codes
+
+A program tells errors apart by `code`, not by the sentence in `error`.
+
+| Code | REST | Means |
+| --- | --- | --- |
+| `malformed_request` | 400 | The request is malformed, or a name breaks the grammar or its limit. |
+| `invalid_subject_token` | 400 | The subject token isn't valid. |
+| `invalid_bearer_token` | 401 | There is no valid bearer token. |
+| `not_a_checker` | 403 | The caller isn't a checker of the relation, or no relation of the name is live. |
+| `request_too_large` | 413 | The whole request is too large. |
+| `rate_limited` | 429 | The caller is over its rate limit. |
+| `failed` | 500 | An error on the service's side that another try won't clear. |
+| `floor_ahead` | 503 | The floor is ahead of the latest. |
+| `unavailable` | 503 | Any other error that another try may clear. |
+
+- A code's meaning never changes, and a code is never used again for something else. The sentence in `error` may change.
+- The codes are the same over REST and gRPC.
+- When the event store fails to record the event, or takes too long, the answer is `unavailable`, whatever it would have been. Only a refusal keeps its code.
 
 ## Limits
 

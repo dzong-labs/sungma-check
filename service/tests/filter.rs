@@ -308,9 +308,9 @@ async fn e53_one_event_holds_both_checks() -> TestResult {
 #[tokio::test]
 async fn e53_a_head_that_cannot_be_read_is_the_filters_error() -> TestResult {
     let world = billing_checks()?;
-    for (met, reason, retry) in [
-        (down(), Reason::FailedRead, true),
-        (garbled(), Reason::BadData, false),
+    for (met, reason, expected) in [
+        (down(), Reason::FailedRead, Answer::Unavailable),
+        (garbled(), Reason::BadData, Answer::Failed),
     ] {
         let unread = error(None, reason);
         let at_the_epoch = Filtered::Unread(unread.clone());
@@ -322,7 +322,7 @@ async fn e53_a_head_that_cannot_be_read_is_the_filters_error() -> TestResult {
             let world = world.with_heads(heads);
             for caller in ["billing", "mallory"] {
                 let (answer, event) = ask(&world, caller, about_bob()).await;
-                assert_eq!(answer, Answer::Error { retry });
+                assert_eq!(answer, expected);
                 let event = event.ok_or("no event")?;
                 assert_eq!(event.filter, filter);
                 assert_eq!(event.result, None);
@@ -338,7 +338,7 @@ async fn a_head_that_only_the_question_cannot_read_is_its_error() -> TestResult 
     let read = || Ok(Revision(10));
     let world = world.with_heads(vec![read(), read(), Err(down())]);
     let (answer, event) = ask(&world, "billing", about_bob()).await;
-    assert_eq!(answer, Answer::Error { retry: true });
+    assert_eq!(answer, Answer::Unavailable);
     let event = event.ok_or("no event")?;
     assert!(matches!(
         event.filter,
@@ -357,7 +357,7 @@ async fn e58_the_callers_floor_reaches_only_its_own_question() -> TestResult {
         ..about_bob()
     };
     let (answer, event) = ask(&world, "billing", asked()).await;
-    assert_eq!(answer, Answer::Error { retry: true });
+    assert_eq!(answer, Answer::FloorAhead);
     let event = event.ok_or("no event")?;
     assert!(matches!(
         &event.filter,
@@ -379,13 +379,13 @@ async fn e58_the_callers_floor_reaches_only_its_own_question() -> TestResult {
 #[tokio::test]
 async fn e54_when_the_filter_cannot_tell_the_caller_gets_an_error() -> TestResult {
     let world = world()?.write(3, set("file", "x", "viewer"), identity("bob"));
-    for (met, reason, retry) in [
-        (down(), Reason::FailedRead, true),
-        (garbled(), Reason::BadData, false),
+    for (met, reason, expected) in [
+        (down(), Reason::FailedRead, Answer::Unavailable),
+        (garbled(), Reason::BadData, Answer::Failed),
     ] {
         let world = world.at(10).fail_facts(checkers("file/viewer@1"), met);
         let (answer, event) = ask(&world, "mallory", about_bob()).await;
-        assert_eq!(answer, Answer::Error { retry });
+        assert_eq!(answer, expected);
         let event = event.ok_or("no event")?;
         let unread = error(Some(10), reason);
         assert_eq!(event.filter, checked(Err(unread)));
@@ -399,16 +399,16 @@ async fn e54_when_the_filter_cannot_tell_the_caller_gets_an_error() -> TestResul
 #[tokio::test]
 async fn e54_a_relation_that_cannot_be_read_is_an_error() -> TestResult {
     let world = billing_checks()?;
-    for (met, reason, retry) in [
-        (down(), Reason::FailedRead, true),
-        (garbled(), Reason::BadData, false),
+    for (met, reason, expected) in [
+        (down(), Reason::FailedRead, Answer::Unavailable),
+        (garbled(), Reason::BadData, Answer::Failed),
     ] {
         let mut no_names = world.at(10);
         no_names.table = no_names.table.fail(met.clone());
         let no_relation = world.at(10).fail_relation("file", "viewer", met);
         for world in [no_names, no_relation] {
             let (answer, event) = ask(&world, "billing", about_bob()).await;
-            assert_eq!(answer, Answer::Error { retry });
+            assert_eq!(answer, expected);
             let event = event.ok_or("no event")?;
             let unread = Filtered::Unread(error(Some(10), reason));
             assert_eq!(event.filter, unread);
@@ -422,10 +422,10 @@ async fn e54_a_relation_that_cannot_be_read_is_an_error() -> TestResult {
 #[tokio::test]
 async fn a_checker_gets_the_error_of_its_own_question() -> TestResult {
     let world = billing_checks()?;
-    for (error, retry) in [(down(), true), (garbled(), false)] {
+    for (error, expected) in [(down(), Answer::Unavailable), (garbled(), Answer::Failed)] {
         let world = world.at(10).fail_facts(set("file", "x", "viewer"), error);
         let (answer, event) = ask(&world, "billing", about_bob()).await;
-        assert_eq!(answer, Answer::Error { retry });
+        assert_eq!(answer, expected);
         let event = event.ok_or("no event")?;
         assert!(matches!(
             event.filter,
