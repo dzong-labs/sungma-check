@@ -97,7 +97,7 @@ A program tells errors apart by `code`, not by the sentence in `error`.
 [Events](events.md) has each event the service records, and its fields.
 
 - A request turned away with a 400 or a 413, or with a 503 for its subject token, has an event of its own when its caller is known and within its rate limit.
-- A request without a valid bearer token, or with one that can't be checked, has an event of its own when there is room to record it, and is counted when there isn't, or when recording it fails. A node records 16 of these at once, apart from the other events. The reply is the same either way.
+- A request without a valid bearer token, or with one that can't be checked, has an event of its own while there is room to record it and fewer than `refused.events` of them have been given one in the `refused.count_interval`. Otherwise it is counted. One whose recording fails is counted too, and still uses up one of the `refused.events`, since its line may be on the disk. A node records 16 of these at once, apart from the other events. The reply is the same either way.
 - A request over the rate limit is only counted.
 - The counts are recorded at each `refused.count_interval`, and once more when the process stops cleanly.
 
@@ -176,7 +176,8 @@ The events go to two files, one line of JSON for each. `events_file` takes the e
 - The service opens each to read and append, and creates it when it is missing. It doesn't start when either can't be opened, or when the two are one file.
 - When a file ends in a half-written line, as after a crash or a full disk, that fragment stays as it is, on a line of its own, and its event was never acknowledged.
 - An event is acknowledged once its line is written and the file's data is synced to disk. One that can't be is not recorded.
-- Each file belongs on a file system of its own. Requests without a valid bearer token can fill the one that holds `refused.events_file`, and no verdict is given while `events_file` can't be written to.
+- In one `refused.count_interval`, a flood of requests without a valid bearer token has a node write at most `refused.events` of their events and one event of counts.
+- Each file belongs on a file system of its own, since a long flood still grows `refused.events_file`, and no verdict is given while `events_file` can't be written to.
 - The service doesn't rotate the files. It goes on writing to a file that is moved or removed while it runs.
 
 ## Logs
@@ -241,6 +242,7 @@ events_file = "/var/log/sungma-check/events.jsonl"
 
 [refused]
 events_file = "/var/log/sungma-check/refused.jsonl"
+events = 1000
 
 [rate_limit]
 requests_per_second = 100
@@ -272,6 +274,7 @@ billing = 500
 | `health_wait` | How long readiness waits for the store, and for the event store. | `00:00:01` | Above zero |
 | `refused.count_interval` | How often the counts of refused requests are recorded ([G19](../check-service-assume-guarantee.md#guarantees)). | `00:01:00` | Above zero |
 | `refused.addresses` | How many network addresses are counted by name in one interval. | `1000` | Above zero |
+| `refused.events` | How many requests without a valid bearer token, or with one that couldn't be checked, may have an event of their own in one `refused.count_interval`. | `1000` | Above zero |
 | `address_header` | The header in which the deployment's edge gives the [network address](#network-address). | None: the connection's peer | A header name |
 | `rate_limit.requests_per_second` | The rate limit of every caller ([G23](../check-service-assume-guarantee.md#guarantees)). A caller may send that many at once, and then one more each time that share of a second has passed. | Required | Above zero |
 | `rate_limit.clients` | Rates that replace it for single client ids. | None | Each above zero, and each client id from 1 to 255 bytes |

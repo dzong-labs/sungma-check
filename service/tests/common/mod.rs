@@ -543,6 +543,7 @@ pub fn refusals_over<C>(
     clock: C,
     ids: Numbered,
     addresses: u32,
+    limit: u32,
 ) -> (Captured, Arc<Refusals<Captured, C, Numbered, Fixed>>)
 where
     C: Clock + Send + Sync + 'static,
@@ -552,6 +553,7 @@ where
     let settings = Refused {
         count_interval: Duration::from_secs(60),
         addresses: NonZeroU32::new(addresses).unwrap_or(NonZeroU32::MIN),
+        events: NonZeroU32::new(limit).unwrap_or(NonZeroU32::MIN),
     };
     let refusals = Refusals::new(recorder, clock, Fixed, settings);
     (events, Arc::new(refusals))
@@ -562,6 +564,7 @@ pub fn refusals() -> Arc<Refusals<Captured, Ticks, Numbered, Fixed>> {
         Ticks::default(),
         Ticks::default(),
         Numbered::default(),
+        1000,
         1000,
     )
     .1

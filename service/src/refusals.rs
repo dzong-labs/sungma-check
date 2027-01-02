@@ -115,6 +115,7 @@ struct Tally {
     counts: Counts,
     since: OffsetDateTime,
     logged: Option<OffsetDateTime>,
+    tried: u32,
 }
 
 struct Untold<'a> {
@@ -145,6 +146,7 @@ pub struct Refusals<E, C, I, T> {
     trace_ids: T,
     interval: Duration,
     most: usize,
+    most_events: u32,
     room: Semaphore,
     telling: Turn<()>,
     tally: Mutex<Tally>,
@@ -162,6 +164,7 @@ where
             counts: Counts::default(),
             since: clock.now(),
             logged: None,
+            tried: 0,
         };
         Self {
             recorder: Arc::new(recorder),
@@ -169,6 +172,7 @@ where
             trace_ids,
             interval: settings.count_interval,
             most: usize::try_from(settings.addresses.get()).unwrap_or(usize::MAX),
+            most_events: settings.events.get(),
             room: Semaphore::new(ROOM),
             telling: Turn::new(()),
             tally: Mutex::new(tally),
@@ -214,6 +218,7 @@ where
         let mut tally = held(&self.tally);
         let from = tally.since;
         tally.since = self.clock.now();
+        tally.tried = 0;
         Untold {
             tally: &self.tally,
             from,
@@ -226,6 +231,13 @@ where
         held(&self.tally)
             .counts
             .unauthenticated(cause, address, 1, self.most);
+    }
+
+    fn may_try(&self) -> bool {
+        let mut tally = held(&self.tally);
+        let free = tally.tried < self.most_events;
+        tally.tried += u32::from(free);
+        free
     }
 
     fn may_log(&self) -> bool {
@@ -254,7 +266,8 @@ where
 
     async fn unauthenticated(&self, trace_id: TraceId, request: UnauthenticatedRequest) {
         let (cause, address) = (request.cause, request.request.address);
-        let Ok(_room) = self.room.try_acquire() else {
+        let room = self.room.try_acquire().ok();
+        let Some(_room) = room.filter(|_| self.may_try()) else {
             self.count(cause, address);
             return;
         };

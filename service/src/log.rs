@@ -96,6 +96,7 @@ impl Settings {
             rate_limit.clients = self.rate_limit.clients.len(),
             refused.count_interval = ?self.refused.count_interval,
             refused.addresses = self.refused.addresses.get(),
+            refused.events = self.refused.events.get(),
             address_header = self.address_header.as_ref().map_or("none", HeaderName::as_str),
             listen = %self.listen,
             health_listen = %self.health_listen.unwrap_or(self.listen),

@@ -250,7 +250,7 @@ A request of a known caller, within its rate limit, that is malformed or too lar
 
 ## sungma.check.refused_counts
 
-The requests with no event of their own: those over the rate limit, and those without a valid bearer token, or with one that couldn't be checked, that came faster than they could be recorded or whose event wasn't recorded. One is recorded at each [count interval](check-endpoint.md#settings) in which there is something to tell.
+The requests with no event of their own: those over the rate limit, and those without a valid bearer token, or with one that couldn't be checked, that came faster than they could be recorded, were past the [number](check-endpoint.md#settings) that may have an event in one interval, or whose event wasn't recorded. One is recorded at each [count interval](check-endpoint.md#settings) in which there is something to tell.
 
 | Field of `data` | Type | Holds | Absent or null |
 | --- | --- | --- | --- |

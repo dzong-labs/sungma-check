@@ -45,6 +45,7 @@ fn the_least_file_takes_the_defaults() -> TestResult {
         refused: Refused {
             count_interval: Duration::from_secs(60),
             addresses: rate(1000)?,
+            events: rate(1000)?,
         },
         address_header: None,
         listen: "127.0.0.1:8080".parse()?,
@@ -75,6 +76,7 @@ fn the_example_loads_with_everything_it_sets() -> TestResult {
     assert_eq!(settings.rate_limit.clients, clients);
     assert_eq!(settings.refused.count_interval, Duration::from_secs(60));
     assert_eq!(settings.refused.addresses, rate(1000)?);
+    assert_eq!(settings.refused.events, rate(1000)?);
     assert_eq!(settings.address_header, None);
     assert_eq!(settings.listen, "127.0.0.1:8080".parse()?);
     assert_eq!(settings.health_listen, Some("127.0.0.1:8081".parse()?));
@@ -101,6 +103,7 @@ health_wait = "00:00:06"
 address_header = "X-Forwarded-For"
 refused.count_interval = "00:00:07"
 refused.addresses = 8
+refused.events = 13
 listen = "[::1]:9000"
 health_listen = "0.0.0.0:9001"
 log_format = "text"
@@ -113,6 +116,7 @@ stop_wait = "00:00:12""#,
         Refused {
             count_interval: Duration::from_secs(7),
             addresses: rate(8)?,
+            events: rate(13)?,
         }
     );
     let header = settings.address_header.as_ref().map(ToString::to_string);
@@ -274,6 +278,10 @@ fn each_problem_is_named() {
             "refused.addresses must be above zero".into(),
         ),
         (
+            with("refused.events = 0"),
+            "refused.events must be above zero".into(),
+        ),
+        (
             with("depth_limit = 0"),
             "depth_limit must be above zero".into(),
         ),
@@ -382,7 +390,7 @@ fn the_edges_of_each_rule_load() {
         with("jwks_refetch = \"00:59:59\"\njwks_retry = \"00:07:29\""),
         format!("{LEAST}[rate_limit.clients]\n{longest} = 1\n"),
         with(
-            "refused.count_interval = \"00:00:00.0000001\"\nrefused.addresses = 1\ndepth_limit = 1\nrequest_wait = \"00:00:00.0000001\"\nstop_wait = \"00:00:00.0000001\"",
+            "refused.count_interval = \"00:00:00.0000001\"\nrefused.addresses = 1\nrefused.events = 1\ndepth_limit = 1\nrequest_wait = \"00:00:00.0000001\"\nstop_wait = \"00:00:00.0000001\"",
         ),
     ] {
         assert_eq!(problems(&text), Vec::<String>::new(), "{text}");

@@ -216,8 +216,13 @@ where
         ids: Numbered::default(),
         trace_ids: Fixed,
     };
-    let (refused_events, refusals) =
-        refusals_over(clock.clone(), clock.clone(), Numbered::default(), 1000);
+    let (refused_events, refusals) = refusals_over(
+        clock.clone(),
+        clock.clone(),
+        Numbered::default(),
+        1000,
+        1000,
+    );
     let limit = RateLimit {
         requests_per_second: NonZeroU32::new(limit).ok_or("a rate of zero")?,
         clients: [].into(),
@@ -636,6 +641,7 @@ fn start(issuer: &str, audience: &str, jwks_url: &str, clients: &str) -> Entry {
             ("rate_limit.clients", clients),
             ("refused.count_interval", "60s"),
             ("refused.addresses", "1000"),
+            ("refused.events", "1000"),
             ("address_header", "none"),
             ("listen", "127.0.0.1:8080"),
             ("health_listen", "127.0.0.1:8080"),

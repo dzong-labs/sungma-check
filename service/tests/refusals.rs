@@ -42,6 +42,7 @@ const ROOM: usize = 16;
 
 struct Made {
     addresses: u32,
+    events: u32,
     rate: u32,
     header: Option<&'static str>,
     world: World,
@@ -50,6 +51,7 @@ struct Made {
 fn made() -> TestResult<Made> {
     Ok(Made {
         addresses: 1000,
+        events: 1000,
         rate: 1000,
         header: Some(ADDRESS),
         world: files()?,
@@ -83,8 +85,13 @@ impl Made {
             WAIT,
         );
         let service = self.world.serve_with(Arc::new(recorder));
-        let (events, refusals) =
-            refusals_over(clock.clone(), clock.clone(), numbered, self.addresses);
+        let (events, refusals) = refusals_over(
+            clock.clone(),
+            clock.clone(),
+            numbered,
+            self.addresses,
+            self.events,
+        );
         let rate_limit = RateLimit {
             requests_per_second: NonZeroU32::new(self.rate).ok_or("a rate of zero")?,
             clients: [].into(),
@@ -157,6 +164,23 @@ impl Rig {
         self.send_as("billing", body.to_string()).await
     }
 
+    async fn send_without_token(&self, times: usize) -> TestResult {
+        for _ in 0..times {
+            let status = self.send(from("203.0.113.7", None)?).await?;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+        Ok(())
+    }
+
+    async fn send_at_once(&self, times: usize) -> TestResult<Sent> {
+        let mut sent = JoinSet::new();
+        for _ in 0..times {
+            sent.spawn(send(self.router.clone(), from("203.0.113.7", None)?));
+        }
+        settle().await;
+        Ok(sent)
+    }
+
     async fn counted(&self) -> TestResult<Value> {
         self.refused.take();
         self.refused.set(Mode::Records);
@@ -168,6 +192,23 @@ impl Rig {
             .and_then(|event| event.get("data").cloned())
             .unwrap_or(Value::Null))
     }
+}
+
+type Sent = JoinSet<TestResult<(StatusCode, Value)>>;
+
+async fn all_refused(sent: Sent) -> TestResult {
+    for sent in sent.join_all().await {
+        assert_eq!(sent?.0, StatusCode::UNAUTHORIZED);
+    }
+    Ok(())
+}
+
+fn limited_to(events: u32) -> TestResult<Rig> {
+    Made { events, ..made()? }.rig()
+}
+
+fn missing(count: usize) -> Value {
+    json!([{ "cause": "missing", "address": "203.0.113.7", "count": count }])
 }
 
 fn envelope(kind: &str, id: &str, run: &str, sequence: u64, data: Value) -> Value {
@@ -404,19 +445,9 @@ async fn a_flood_is_refused_at_once_counted_and_holds_up_no_verdict() -> TestRes
     let rig = rig()?;
     rig.refused.set(Mode::NeverAnswers);
     let started = Instant::now();
-    let mut held = JoinSet::new();
-    for _ in 0..ROOM {
-        let router = rig.router.clone();
-        held.spawn(send(router, from("203.0.113.7", None)?));
-    }
-    settle().await;
+    let held = rig.send_at_once(ROOM).await?;
     assert_eq!(rig.refused.asked(), ROOM);
-    for _ in 0..100 {
-        assert_eq!(
-            rig.send(from("203.0.113.7", None)?).await?,
-            StatusCode::UNAUTHORIZED
-        );
-    }
+    rig.send_without_token(100).await?;
     assert_eq!(rig.ask().await?, StatusCode::OK);
     assert_eq!(started.elapsed(), Duration::ZERO);
     assert_eq!(rig.refused.asked(), ROOM);
@@ -424,18 +455,92 @@ async fn a_flood_is_refused_at_once_counted_and_holds_up_no_verdict() -> TestRes
     let verdict = answers.first().ok_or("no verdict")?;
     assert_eq!(at(verdict, "/source/run"), "id-1");
     assert_eq!(at(verdict, "/sequence"), 1);
-    for held in held.join_all().await {
-        assert_eq!(held?.0, StatusCode::UNAUTHORIZED);
-    }
+    all_refused(held).await?;
     assert_eq!(started.elapsed(), WAIT);
     let data = rig.counted().await?;
-    let all = json!([{ "cause": "missing", "address": "203.0.113.7", "count": ROOM + 100 }]);
-    assert_eq!(at(&data, "/unauthenticated"), &all);
-    assert_eq!(
-        rig.send(from("203.0.113.7", None)?).await?,
-        StatusCode::UNAUTHORIZED
-    );
+    assert_eq!(at(&data, "/unauthenticated"), &missing(ROOM + 100));
+    rig.send_without_token(1).await?;
     assert_eq!(rig.refused.kept().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_so_many_have_an_event_in_one_interval_and_the_rest_are_counted() -> TestResult {
+    let rig = limited_to(3)?;
+    for _ in 0..2 {
+        rig.send_without_token(10).await?;
+        assert_eq!(rig.refused.kept().len(), 3);
+        let data = rig.counted().await?;
+        assert_eq!(at(&data, "/unauthenticated"), &missing(7));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_interval_with_nothing_to_count_starts_the_limit_again() -> TestResult {
+    let rig = limited_to(2)?;
+    rig.send_without_token(2).await?;
+    rig.clock.advance(INTERVAL);
+    rig.refusals.record_counts().await;
+    assert_eq!(rig.refused.take().len(), 2);
+    rig.send_without_token(3).await?;
+    assert_eq!(rig.refused.kept().len(), 2);
+    assert_eq!(at(&rig.counted().await?, "/unauthenticated"), &missing(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn counts_that_cannot_be_recorded_start_the_limit_again() -> TestResult {
+    let rig = limited_to(1)?;
+    rig.send_without_token(3).await?;
+    rig.refused.set(Mode::Fails);
+    rig.clock.advance(INTERVAL);
+    rig.refusals.record_counts().await;
+    rig.refused.take();
+    rig.refused.set(Mode::Records);
+    rig.send_without_token(2).await?;
+    assert_eq!(rig.refused.kept().len(), 1);
+    assert_eq!(at(&rig.counted().await?, "/unauthenticated"), &missing(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_that_cannot_be_recorded_counts_toward_the_limit() -> TestResult {
+    let rig = limited_to(2)?;
+    rig.refused.set(Mode::Fails);
+    rig.send_without_token(1).await?;
+    rig.refused.set(Mode::Records);
+    rig.send_without_token(2).await?;
+    assert_eq!(rig.refused.kept().len(), 1);
+    assert_eq!(at(&rig.counted().await?, "/unauthenticated"), &missing(2));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_with_no_room_does_not_count_toward_the_limit() -> TestResult {
+    let rig = limited_to(u32::try_from(ROOM)? + 1)?;
+    rig.refused.set(Mode::NeverAnswers);
+    let held = rig.send_at_once(ROOM).await?;
+    rig.send_without_token(5).await?;
+    all_refused(held).await?;
+    rig.refused.set(Mode::Records);
+    rig.send_without_token(2).await?;
+    assert_eq!(rig.refused.kept().len(), 1);
+    let data = rig.counted().await?;
+    assert_eq!(at(&data, "/unauthenticated"), &missing(ROOM + 6));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn requests_at_once_never_go_past_the_limit() -> TestResult {
+    let rig = limited_to(5)?;
+    rig.refused.set(Mode::NeverAnswers);
+    let sent = rig.send_at_once(40).await?;
+    assert_eq!(rig.refused.asked(), 5);
+    all_refused(sent).await?;
+    assert_eq!(rig.refused.asked(), 5);
+    let data = rig.counted().await?;
+    assert_eq!(at(&data, "/unauthenticated"), &missing(40));
     Ok(())
 }
 

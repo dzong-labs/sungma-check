@@ -34,6 +34,7 @@ const REQUEST_WAIT: Duration = Duration::from_secs(10);
 const STOP_WAIT: Duration = Duration::from_secs(30);
 const LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const ADDRESSES: NonZeroU32 = NonZeroU32::new(1000).unwrap();
+const EVENTS: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Settings {
@@ -79,6 +80,7 @@ impl LogFormat {
 pub struct Refused {
     pub count_interval: Duration,
     pub addresses: NonZeroU32,
+    pub events: NonZeroU32,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -132,6 +134,7 @@ struct File {
 struct FileRefused {
     count_interval: Option<String>,
     addresses: Option<u32>,
+    events: Option<u32>,
     events_file: String,
 }
 
@@ -220,6 +223,10 @@ impl File {
         if addresses.is_none() {
             problems.push("refused.addresses must be above zero".into());
         }
+        let events = self.refused.events.map_or(Some(EVENTS), NonZeroU32::new);
+        if events.is_none() {
+            problems.push("refused.events must be above zero".into());
+        }
         let rate_limit = self.rate_limit.validate(&mut problems);
         let listen = self
             .listen
@@ -260,12 +267,12 @@ impl File {
             }
         }
         match (
-            (rate_limit, addresses),
+            (rate_limit, addresses, events),
             (listen, log_format, depth_limit),
             (events_file, refused_events_file),
         ) {
             (
-                (Some(rate_limit), Some(addresses)),
+                (Some(rate_limit), Some(addresses), Some(events)),
                 (Some(listen), Some(log_format), Some(depth_limit)),
                 (Some(events_file), Some(refused_events_file)),
             ) if problems.is_empty() => Ok(Settings {
@@ -276,6 +283,7 @@ impl File {
                 refused: Refused {
                     count_interval,
                     addresses,
+                    events,
                 },
                 address_header,
                 listen,
