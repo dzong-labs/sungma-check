@@ -62,7 +62,7 @@ G19. **Records refusals.** Refusals are recorded too, as answers are (G10):
 - **Those of the last three kinds are kept apart** from the rest, with room and a run of their own for their events, so a flood of them can't keep a verdict from being recorded. When those without a valid token, or with one that couldn't be checked, come faster than they can be recorded, the ones left out are counted by cause and address, for a limited number of addresses, and the rest by cause alone. An event gives the counts, those for each client id too, at a set interval, so a flood shows as one. Counts that couldn't be recorded are kept for the next such event. A process that stops loses at most the counts of one interval, and those it couldn't record before.
 - If a refusal can't be recorded, the request is refused all the same.
 
-Rests on A4.
+A request that the HTTP server can't read, or whose head is past its limit, has no event and isn't counted. Whatever stands in front of the service can log it. Rests on A4.
 
 G20. **Keeps names from other callers.** Member shows that a relation exists, and an error from the question's check can show that something is stored under the name (G11). Only a checker of the relation gets that far, and the refusal the others get is the same when no relation of the name is live (G12). An error from the filter can tell a caller more: that a relation of the name is live, when the filter got as far as asking who its checkers are, or that something is stored under the name, when that is what couldn't be read. It comes only of a failed read, bad data, a contradictory subject or a limit, and never says which. Rests on no assumption.
 
@@ -78,7 +78,7 @@ The service rests on [the library's assumptions](check-assume-guarantee.md#assum
 
 A4 is about the store the service records events in, which has to be shown to meet it.
 
-A4. **Durable events.** Once the event store acknowledges an event, the event is never lost or changed, and the store holds only events that the service's own processes sent. Trusted, but a lost event shows as a gap, as far as G10 says. Standard output doesn't meet this: a crash loses what is buffered, and a collector can lose lines without the service knowing. It is for development only.
+A4. **Durable events.** Once the event store acknowledges an event, the event is never lost or changed, and the store holds only events that the service's own processes sent. Trusted, but a lost event shows as a gap, as far as G10 says. A file on the node doesn't meet this by itself: an acknowledged event is synced to disk, but whoever can write the file can change it, and the disk can be lost. A deployment that relies on it has to guard against both.
 
 A6, A9 and A10 are about what stands around the service. A deployment has to be shown to meet them.
 
