@@ -1,7 +1,7 @@
 ---
 title: Check endpoint
 type: specification
-summary: The request and the responses of the Check service over REST and gRPC, what each status and error code means, the limits on a request, and the health endpoints.
+summary: The request and the responses of the Check service over REST and gRPC, what each status and error code means, the limits on a request, the health endpoints, the logs and settings, and how the service runs and stops.
 status: evolving
 ---
 
@@ -126,6 +126,15 @@ Those on names, resource ids and identities are [the limits of Sungma's fact doc
 
 The whole request is the request line, the headers and the body together, each header counted as its name, `: `, its value and a line break.
 
+## Connections
+
+The service speaks HTTP/1.1 without TLS. The deployment's edge or mesh gives the connections TLS ([A9](../check-service-assume-guarantee.md#assumptions)).
+
+- The server holds at most 16 KB of a request's head. A head past that, or one with more than 100 headers, gets a 431, and what isn't HTTP gets a 400. Neither has a body or an event, and no token in it is looked at.
+- A caller has `request_wait` to send a request's head, and a connection that doesn't is closed. So is one that waits that long between requests.
+- A caller has `request_wait` to send the body too, from when the service starts to read it. A body that takes longer gets a 400, as one that can't be read does.
+- A connection that can't be accepted, such as when the process has too many files open, is logged, and the service goes on.
+
 ## Health
 
 `GET /health/liveness` and `GET /health/readiness` are for whatever runs the service. They take no token, so the deployment's network has to keep them from everyone else. No request to them has an event.
@@ -150,19 +159,33 @@ Both hold the service's version.
 | `Unhealthy` | 503 | The node can give no verdict: it can't reach the store, it can't record events, or the signing keys it holds are older than the maximum age, or it has none. |
 
 - Each dependency is `Healthy` or `Unhealthy`. A reply holds nothing but states and the version, never what failed.
-- The store is reached when its head can be read. The event store is reached when it says so without recording an event. The one that writes lines is reached unless its output is stuck, or its last write failed and it still can't be written to. An output that is closed shows only once an event can't be written to it. Both are asked at the same time, each for no longer than `health_wait`, after which it counts as not reached.
+- The store is reached when its head can be read. The event store is reached when it says so without recording an event. The one that writes lines is reached unless its output is stuck, or its last write failed and it still can't be written to. Asking it syncs the file only until a sync has succeeded, and again after a failure, so requests to readiness don't hold up the events of a file that works. A disk that hangs while no event is being recorded shows only once one is. An output that is closed shows only once an event can't be written to it. Both are asked at the same time, each for no longer than `health_wait`, after which it counts as not reached.
 - The event store that readiness asks is that of the answers' events alone. A failure to record a request without a valid token keeps no verdict back, so its store isn't asked.
 - Readiness doesn't ask the issuer. The identity provider can't be reached when the last fetch of the signing keys failed, or when the keys the node holds are older than the maximum age or it has none.
 - Every response of both has `Cache-Control: no-store`. Neither is rate limited.
-- They can be served on the port of `POST /check` or on another.
+- They are served on the address of `POST /check`, or on `health_listen` when it is set.
 
 ## Signing keys
 
 The service gets the issuer's keys when it starts, and then looks every `jwks_retry` whether to get them again. It does when they are past three quarters of `jwks_max_age`, when the last fetch failed, or when it has none, and never sooner than `jwks_retry` after a failed fetch. A failure doesn't stop it looking. A token can also have them fetched ([G15](../check-service-assume-guarantee.md#guarantees)).
 
+## Event files
+
+The events go to two files, one line of JSON for each. `events_file` takes the events of the answers and of known callers' refused requests, and `refused.events_file` takes those of requests without a valid bearer token and the counts. Each is a run of its own ([events](events.md#envelope)).
+
+- The service opens each to read and append, and creates it when it is missing. It doesn't start when either can't be opened, or when the two are one file.
+- When a file ends in a half-written line, as after a crash or a full disk, that fragment stays as it is, on a line of its own, and its event was never acknowledged.
+- An event is acknowledged once its line is written and the file's data is synced to disk. One that can't be is not recorded.
+- Each file belongs on a file system of its own. Requests without a valid bearer token can fill the one that holds `refused.events_file`, and no verdict is given while `events_file` can't be written to.
+- The service doesn't rotate the files. It goes on writing to a file that is moved or removed while it runs.
+
 ## Logs
 
-The logs are for whoever runs the service. They go to standard error, and events that are written as lines go to standard output, so the two don't mix. Each entry has a level, a `message` and named fields.
+The logs are for whoever runs the service. They go to standard output, and events go to [files](#event-files), so the two don't mix. Each entry has a time, a level, a target, a `message` and named fields. `log_format` gives the form: `json`, one object for each entry, or `text`, a line without colour for a person to read.
+
+- A standard output that is stuck holds up no check. Entries that find no room to wait in are dropped.
+- Of what other crates log, only warnings and errors are written, and nothing of `axum`, `hyper` or `reqwest`.
+- What is wrong before the log is set up, such as a setting that breaks its rule or a file that can't be opened, goes to standard error, and the process ends with a status that isn't 0.
 
 | Entry | Level | Fields |
 | --- | --- | --- |
@@ -172,6 +195,13 @@ The logs are for whoever runs the service. They go to standard error, and events
 | A fetch of the signing keys works again, after one that failed | `INFO` | |
 | Readiness didn't reach a dependency | `WARN` | `dependency`, as readiness names it, and `error` |
 | The service started | `INFO` | `version`, and each setting by its name |
+| The service is listening | `INFO` | `address` and `health_address`, each as bound |
+| A connection couldn't be accepted | `ERROR` | `error` |
+| A thread panicked | `ERROR` | `file` and `line`, where in the code |
+| A task the service can't go without ended | `ERROR` | `task` |
+| The service is stopping | `INFO` | |
+| Requests were still in flight after `stop_wait` | `WARN` | |
+| The service stopped | `INFO` | |
 
 | `failed` | What failed |
 | --- | --- |
@@ -191,6 +221,14 @@ The logs are for whoever runs the service. They go to standard error, and events
 
 [G18 and G24](../check-service-assume-guarantee.md#guarantees) say what the logs never hold.
 
+## Running and stopping
+
+The binary is `sungma-check`, and takes one argument, the path of the settings file. It asks for the signing keys when it starts, and doesn't wait for them: readiness says so until it has them.
+
+On SIGTERM or Ctrl-C the service accepts no more connections, and lets the requests in flight end, those whose caller has gone away included, for no longer than `stop_wait`. It then records the counts of refused requests, writes the logs that wait, and ends with status 0.
+
+The service can't go without the tasks that renew the signing keys, record the counts and accept connections. When one of them ends, the service logs it, stops as above and ends with a status that isn't 0, so that whatever runs it can start it again.
+
 ## Settings
 
 These are in the service's TOML file. A name the service doesn't know is refused, and the service doesn't start while a setting breaks its rule. A duration is a string in the form `[d.]hh:mm:ss[.fffffff]`.
@@ -199,6 +237,10 @@ These are in the service's TOML file. A name the service doesn't know is refused
 issuer = "https://idp.example.com"
 audience = "sungma-check"
 jwks_max_age = "00:30:00"
+events_file = "/var/log/sungma-check/events.jsonl"
+
+[refused]
+events_file = "/var/log/sungma-check/refused.jsonl"
 
 [rate_limit]
 requests_per_second = 100
@@ -211,6 +253,14 @@ billing = 500
 | --- | --- | --- | --- |
 | `issuer` | The issuer the service trusts. | Required | https, unless it is on the same machine, with no user info, query or fragment |
 | `audience` | The audience its tokens must name. | Required | Not empty |
+| `listen` | The address `POST /check` is served on. | `127.0.0.1:8080` | An IP address with a port |
+| `health_listen` | An address of their own for the [health endpoints](#health). | None: they are on `listen` | An IP address with a port |
+| `events_file` | The [file](#event-files) of the answers' events. | Required | Not empty |
+| `refused.events_file` | The [file](#event-files) of the events of requests without a valid bearer token, and of the counts. | Required | Not empty, and not the same file as `events_file` |
+| `log_format` | The form of the [logs](#logs). | `json` | `json` or `text` |
+| `depth_limit` | The limit on the facts followed in a row ([G17](../check-assume-guarantee.md#guarantees)). | `100` | Above zero |
+| `request_wait` | How long a caller has to send a request's head, and then its body. | `00:00:10` | Above zero |
+| `stop_wait` | How long a stop waits for requests in flight. | `00:00:30` | Above zero |
 | `jwks_url` | The address of the issuer's signing keys. | The address in the issuer's discovery document | https, unless it is on the same machine |
 | `algorithms` | The signing algorithms a token may use. | `["ES256"]` | At least one of `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`, `ES256`, `ES384` and `EdDSA`, all of them asymmetric |
 | `clock_skew` | How far the issuer's clock and the service's may differ when a token's times are checked. | `00:05:00` | At most 5 minutes |
@@ -225,5 +275,3 @@ billing = 500
 | `address_header` | The header in which the deployment's edge gives the [network address](#network-address). | None: the connection's peer | A header name |
 | `rate_limit.requests_per_second` | The rate limit of every caller ([G23](../check-service-assume-guarantee.md#guarantees)). A caller may send that many at once, and then one more each time that share of a second has passed. | Required | Above zero |
 | `rate_limit.clients` | Rates that replace it for single client ids. | None | Each above zero, and each client id from 1 to 255 bytes |
-
-The file also holds the limit on the facts followed in a row ([G17](../check-assume-guarantee.md#guarantees)).

@@ -32,7 +32,7 @@ use sungma_check_service::{
     Answer, Refusals, RefusedRequest, RequestRecord,
     eventing::{Event, EventStore, Unrecorded},
     http::{Limiter, Sources, health_router, router},
-    settings::{RateLimit, Settings},
+    settings::{LogFormat, RateLimit, Settings},
     tokens,
 };
 use tokio::sync::watch;
@@ -228,6 +228,7 @@ where
         Arc::new(Limiter::new(limit, clock.clone())),
         Arc::clone(&refusals),
         None,
+        Duration::from_secs(10),
         sources,
     );
     Ok(Rig {
@@ -636,6 +637,14 @@ fn start(issuer: &str, audience: &str, jwks_url: &str, clients: &str) -> Entry {
             ("refused.count_interval", "60s"),
             ("refused.addresses", "1000"),
             ("address_header", "none"),
+            ("listen", "127.0.0.1:8080"),
+            ("health_listen", "127.0.0.1:8080"),
+            ("events_file", "events.jsonl"),
+            ("refused.events_file", "refused.jsonl"),
+            ("log_format", "json"),
+            ("depth_limit", "100"),
+            ("request_wait", "10s"),
+            ("stop_wait", "30s"),
         ],
     )
 }
@@ -648,6 +657,8 @@ fn the_start_gives_the_version_and_the_settings_without_secrets() -> TestResult 
         r#"
 issuer = "{issuer}"
 audience = "{audience}"
+events_file = "events.jsonl"
+refused.events_file = "refused.jsonl"
 jwks_url = "https://sent-user:sent-password@idp.example.com/keys?sent=1#sent"
 
 [rate_limit]
@@ -670,6 +681,12 @@ sent-two = 5
     expected
         .fields
         .insert("address_header".into(), "forwarded".into());
+    assert_eq!(started(&settings), std::slice::from_ref(&expected));
+    settings.health_listen = Some("127.0.0.1:9".parse()?);
+    settings.log_format = LogFormat::Text;
+    for (name, value) in [("health_listen", "127.0.0.1:9"), ("log_format", "text")] {
+        expected.fields.insert(name.into(), value.into());
+    }
     assert_eq!(started(&settings), [expected]);
     Ok(())
 }

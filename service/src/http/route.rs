@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Extension, Router,
@@ -26,6 +26,7 @@ use crate::{
     eventing::{EventStore, TraceId, TraceIds, UniqueIds},
     log,
     refusals::TurnedAway,
+    server::InFlight,
     tokens::{Cause, KeyFetcher, TokenError, Validator},
 };
 
@@ -47,6 +48,7 @@ struct Gate<K, C, I, T, X> {
     limiter: Arc<Limiter<C>>,
     refusals: Arc<X>,
     address_header: Option<HeaderName>,
+    request_wait: Duration,
     sources: Sources<C, I, T>,
 }
 
@@ -66,6 +68,7 @@ pub fn router<H, N, F, E, R, J, K, C, I, T, Q, D, W, U>(
     limiter: Arc<Limiter<C>>,
     refusals: Arc<Refusals<Q, D, W, U>>,
     address_header: Option<HeaderName>,
+    request_wait: Duration,
     sources: Sources<C, I, T>,
 ) -> Router
 where
@@ -89,6 +92,7 @@ where
         limiter,
         refusals,
         address_header,
+        request_wait,
         sources,
     });
     let desk = Arc::new(Desk {
@@ -145,8 +149,13 @@ where
 {
     let received_at = gate.sources.clock.now();
     let trace_id = trace::given(request.headers());
+    let held = request.extensions().get::<InFlight>().cloned();
     let serving = admit(Arc::clone(&gate), received_at, request, next);
-    tokio::spawn(serving).await.unwrap_or_else(|_| {
+    let tracked = async move {
+        let _held = held;
+        serving.await
+    };
+    tokio::spawn(tracked).await.unwrap_or_else(|_| {
         let request_id = gate.sources.ids.next();
         let trace_id = trace_id.unwrap_or_else(|| gate.sources.trace_ids.next());
         log::panicked(&RequestId(request_id.clone()), trace_id);
@@ -253,7 +262,7 @@ where
     let id = RequestId(request_id.clone());
     let received_at = known.received_at;
     let caller = known.caller.clone();
-    let outcome = match body::read(&head, body).await {
+    let outcome = match body::read(&head, body, desk.gate.request_wait).await {
         Ok(asked) => {
             let validator = Arc::clone(&desk.gate.validator);
             let service = Arc::clone(&desk.service);

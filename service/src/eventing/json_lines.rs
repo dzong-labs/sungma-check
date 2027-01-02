@@ -19,25 +19,28 @@ pub struct JsonLines {
 }
 
 impl JsonLines {
-    pub fn stdout() -> io::Result<Self> {
-        Self::new(io::stdout())
+    pub fn new(writer: impl Write + Send + 'static) -> io::Result<Self> {
+        Self::resuming(writer, false)
     }
 
-    pub fn new(writer: impl Write + Send + 'static) -> io::Result<Self> {
+    pub fn resuming(writer: impl Write + Send + 'static, cut_short: bool) -> io::Result<Self> {
         let (lines, waiting) = mpsc::channel(WAITING);
         thread::Builder::new()
             .name("events".into())
-            .spawn(move || write_each(writer, waiting))?;
+            .spawn(move || write_each(writer, waiting, cut_short))?;
         Ok(Self { lines })
     }
 }
 
-fn write_each(mut writer: impl Write, mut waiting: mpsc::Receiver<Line>) {
-    let mut cut_short = false;
+fn write_each(mut writer: impl Write, mut waiting: mpsc::Receiver<Line>, mut cut_short: bool) {
+    let mut in_doubt = true;
     while let Some(line) = waiting.blocking_recv() {
+        let flushes = in_doubt || !line.bytes.is_empty();
         let written = write_line(&mut writer, &line.bytes, cut_short);
         cut_short = written.is_err();
-        let _ = line.written.send(written.and_then(|()| writer.flush()));
+        let flushed = written.and_then(|()| if flushes { writer.flush() } else { Ok(()) });
+        in_doubt = flushed.is_err();
+        let _ = line.written.send(flushed);
     }
 }
 

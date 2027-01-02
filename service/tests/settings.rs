@@ -1,8 +1,9 @@
-use std::{collections::HashMap, error::Error, num::NonZeroU32, time::Duration};
+use std::{collections::HashMap, error::Error, num::NonZeroU32, path::PathBuf, time::Duration};
 
+use sungma_check::DepthLimit;
 use sungma_check_service::{
     ClientId,
-    settings::{Problems, RateLimit, Refused, Settings},
+    settings::{LogFormat, Problems, RateLimit, Refused, Settings},
     tokens::{self, Algorithm, Url},
 };
 
@@ -11,6 +12,8 @@ type TestResult = Result<(), Box<dyn Error>>;
 const LEAST: &str = r#"
 issuer = "https://issuer.test"
 audience = "check"
+events_file = "events.jsonl"
+refused.events_file = "refused.jsonl"
 [rate_limit]
 requests_per_second = 100
 "#;
@@ -44,6 +47,14 @@ fn the_least_file_takes_the_defaults() -> TestResult {
             addresses: rate(1000)?,
         },
         address_header: None,
+        listen: "127.0.0.1:8080".parse()?,
+        health_listen: None,
+        events_file: PathBuf::from("events.jsonl"),
+        refused_events_file: PathBuf::from("refused.jsonl"),
+        log_format: LogFormat::Json,
+        depth_limit: DepthLimit(100),
+        request_wait: Duration::from_secs(10),
+        stop_wait: Duration::from_secs(30),
     };
     assert_eq!(Settings::from_toml(LEAST)?, expected);
     Ok(())
@@ -65,6 +76,14 @@ fn the_example_loads_with_everything_it_sets() -> TestResult {
     assert_eq!(settings.refused.count_interval, Duration::from_secs(60));
     assert_eq!(settings.refused.addresses, rate(1000)?);
     assert_eq!(settings.address_header, None);
+    assert_eq!(settings.listen, "127.0.0.1:8080".parse()?);
+    assert_eq!(settings.health_listen, Some("127.0.0.1:8081".parse()?));
+    assert_eq!(settings.events_file, PathBuf::from("events.jsonl"));
+    assert_eq!(settings.refused_events_file, PathBuf::from("refused.jsonl"));
+    assert_eq!(settings.log_format, LogFormat::Json);
+    assert_eq!(settings.depth_limit, DepthLimit(100));
+    assert_eq!(settings.request_wait, Duration::from_secs(10));
+    assert_eq!(settings.stop_wait, Duration::from_secs(30));
     Ok(())
 }
 
@@ -80,7 +99,14 @@ jwks_timeout = "00:00:04"
 event_wait = "00:00:05"
 health_wait = "00:00:06"
 address_header = "X-Forwarded-For"
-refused = { count_interval = "00:00:07", addresses = 8 }"#,
+refused.count_interval = "00:00:07"
+refused.addresses = 8
+listen = "[::1]:9000"
+health_listen = "0.0.0.0:9001"
+log_format = "text"
+depth_limit = 9
+request_wait = "00:00:11"
+stop_wait = "00:00:12""#,
     ))?;
     assert_eq!(
         settings.refused,
@@ -113,6 +139,12 @@ refused = { count_interval = "00:00:07", addresses = 8 }"#,
     assert_eq!(tokens.jwks_timeout, Duration::from_secs(4));
     assert_eq!(settings.event_wait, Duration::from_secs(5));
     assert_eq!(settings.health_wait, Duration::from_secs(6));
+    assert_eq!(settings.listen, "[::1]:9000".parse()?);
+    assert_eq!(settings.health_listen, Some("0.0.0.0:9001".parse()?));
+    assert_eq!(settings.log_format, LogFormat::Text);
+    assert_eq!(settings.depth_limit, DepthLimit(9));
+    assert_eq!(settings.request_wait, Duration::from_secs(11));
+    assert_eq!(settings.stop_wait, Duration::from_secs(12));
     Ok(())
 }
 
@@ -230,16 +262,68 @@ fn each_problem_is_named() {
             "health_wait is not a duration in the form [d.]hh:mm:ss[.fffffff]".into(),
         ),
         (
-            format!("{LEAST}[refused]\ncount_interval = \"00:00:00\"\n"),
+            with("refused.count_interval = \"00:00:00\""),
             "refused.count_interval must be above zero".into(),
         ),
         (
-            format!("{LEAST}[refused]\ncount_interval = \"1m\"\n"),
+            with("refused.count_interval = \"1m\""),
             "refused.count_interval is not a duration in the form [d.]hh:mm:ss[.fffffff]".into(),
         ),
         (
-            format!("{LEAST}[refused]\naddresses = 0\n"),
+            with("refused.addresses = 0"),
             "refused.addresses must be above zero".into(),
+        ),
+        (
+            with("depth_limit = 0"),
+            "depth_limit must be above zero".into(),
+        ),
+        (
+            with("request_wait = \"00:00:00\""),
+            "request_wait must be above zero".into(),
+        ),
+        (
+            with("request_wait = \"10\""),
+            "request_wait is not a duration in the form [d.]hh:mm:ss[.fffffff]".into(),
+        ),
+        (
+            with("stop_wait = \"00:00:00\""),
+            "stop_wait must be above zero".into(),
+        ),
+        (
+            with("stop_wait = \"\""),
+            "stop_wait is not a duration in the form [d.]hh:mm:ss[.fffffff]".into(),
+        ),
+        (
+            with("log_format = \"JSON\""),
+            "log_format must be json or text".into(),
+        ),
+        (
+            with("log_format = \"\""),
+            "log_format must be json or text".into(),
+        ),
+        (
+            with("listen = \"localhost:8080\""),
+            "listen is not an IP address with a port".into(),
+        ),
+        (
+            with("listen = \"127.0.0.1\""),
+            "listen is not an IP address with a port".into(),
+        ),
+        (
+            with("health_listen = \"8081\""),
+            "health_listen is not an IP address with a port".into(),
+        ),
+        (
+            LEAST.replace("\"events.jsonl\"", "\"\""),
+            "events_file is missing or empty".into(),
+        ),
+        (
+            LEAST.replace("refused.events_file = \"refused.jsonl\"", ""),
+            "refused.events_file is missing or empty".into(),
+        ),
+        (
+            LEAST.replace("\"refused.jsonl\"", "\"events.jsonl\""),
+            "refused.events_file must not be the same file as events_file".into(),
         ),
         (
             with("address_header = \"\""),
@@ -297,7 +381,9 @@ fn the_edges_of_each_rule_load() {
         with("jwks_retry = \"00:00:01\""),
         with("jwks_refetch = \"00:59:59\"\njwks_retry = \"00:07:29\""),
         format!("{LEAST}[rate_limit.clients]\n{longest} = 1\n"),
-        format!("{LEAST}[refused]\ncount_interval = \"00:00:00.0000001\"\naddresses = 1\n"),
+        with(
+            "refused.count_interval = \"00:00:00.0000001\"\nrefused.addresses = 1\ndepth_limit = 1\nrequest_wait = \"00:00:00.0000001\"\nstop_wait = \"00:00:00.0000001\"",
+        ),
     ] {
         assert_eq!(problems(&text), Vec::<String>::new(), "{text}");
     }
@@ -316,6 +402,8 @@ fn every_problem_is_reported_at_once() {
                 "jwks_refetch must be shorter than jwks_max_age",
                 "jwks_retry must be shorter than an eighth of jwks_max_age",
                 "rate_limit.requests_per_second must be above zero",
+                "events_file is missing or empty",
+                "refused.events_file is missing or empty",
             ]
             .map(String::from)
             .to_vec()
@@ -335,7 +423,7 @@ fn a_file_that_cannot_be_read_says_where() {
         ),
         (
             format!("{LEAST}burst = 1\n"),
-            "line 6, burst: ",
+            "line 8, burst: ",
             "unknown field `burst`",
         ),
         (
@@ -350,7 +438,7 @@ fn a_file_that_cannot_be_read_says_where() {
         ),
         (
             LEAST.replace("= 100", "= -1"),
-            "line 5, requests_per_second: ",
+            "line 7, requests_per_second: ",
             "-1",
         ),
         (with("[[["), "line 1: ", ""),

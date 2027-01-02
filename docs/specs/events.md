@@ -9,7 +9,7 @@ status: evolving
 
 The Check service records an event for a request, or for a count of requests it refused. [The service's document](../check-service-assume-guarantee.md) says what each holds and when it is recorded (G10, G19), and its words are used here. [Check endpoint](check-endpoint.md) has the requests and their responses.
 
-Each event is one JSON object. The store that writes lines writes each on a line of its own. The examples are spread over lines to be read.
+Each event is one JSON object. The store that writes lines writes each on a line of its own, and the service gives it [two files](check-endpoint.md#event-files). The examples are spread over lines to be read.
 
 No event holds a token or a key.
 

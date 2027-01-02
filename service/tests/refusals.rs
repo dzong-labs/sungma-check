@@ -1,5 +1,6 @@
 mod common;
 mod issuer;
+mod written;
 
 use std::{convert::Infallible, net::SocketAddr, num::NonZeroU32, sync::Arc, time::Duration};
 
@@ -31,6 +32,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 use tower::ServiceExt;
+use written::at;
 
 const INTERVAL: Duration = Duration::from_secs(60);
 const PEER: &str = "192.0.2.1:5000";
@@ -99,6 +101,7 @@ impl Made {
             Arc::new(Limiter::new(rate_limit, clock.clone())),
             Arc::clone(&refusals),
             header,
+            Duration::from_secs(10),
             sources,
         );
         Ok(Rig {
@@ -165,10 +168,6 @@ impl Rig {
             .and_then(|event| event.get("data").cloned())
             .unwrap_or(Value::Null))
     }
-}
-
-fn part<'a>(event: &'a Value, at: &str) -> &'a Value {
-    event.pointer(at).unwrap_or(&Value::Null)
 }
 
 fn envelope(kind: &str, id: &str, run: &str, sequence: u64, data: Value) -> Value {
@@ -254,7 +253,7 @@ async fn a_refused_request_of_a_known_caller_has_one_event_in_the_run_of_the_ans
     let kept = rig.answers.kept();
     assert_eq!(kept.get(1..), Some(expected.as_slice()));
     assert_eq!(
-        kept.first().map(|event| part(event, "/sequence")),
+        kept.first().map(|event| at(event, "/sequence")),
         Some(&json!(1))
     );
     assert_eq!(rig.refused.kept(), Vec::<Value>::new());
@@ -275,12 +274,9 @@ async fn a_subject_token_that_cannot_be_checked_has_an_event() -> TestResult {
     );
     let kept = rig.answers.kept();
     let last = kept.last().ok_or("no event")?;
-    assert_eq!(part(last, "/type"), "sungma.check.refused_request");
-    assert_eq!(part(last, "/data/cause"), "unchecked_subject_token");
-    assert_eq!(
-        part(last, "/data/request/caller/identity"),
-        &json!("billing")
-    );
+    assert_eq!(at(last, "/type"), "sungma.check.refused_request");
+    assert_eq!(at(last, "/data/cause"), "unchecked_subject_token");
+    assert_eq!(at(last, "/data/request/caller/identity"), &json!("billing"));
     Ok(())
 }
 
@@ -397,7 +393,7 @@ async fn e59_a_bearer_token_that_cannot_be_checked_has_an_event_that_names_nobod
         StatusCode::SERVICE_UNAVAILABLE
     );
     let kept = rig.refused.kept();
-    let data = kept.first().map(|event| part(event, "/data"));
+    let data = kept.first().map(|event| at(event, "/data"));
     let expected = unauthenticated("sungma-1", Value::Null, "unchecked", Value::Null);
     assert_eq!(data, Some(&expected));
     Ok(())
@@ -426,15 +422,15 @@ async fn a_flood_is_refused_at_once_counted_and_holds_up_no_verdict() -> TestRes
     assert_eq!(rig.refused.asked(), ROOM);
     let answers = rig.answers.kept();
     let verdict = answers.first().ok_or("no verdict")?;
-    assert_eq!(part(verdict, "/source/run"), "id-1");
-    assert_eq!(part(verdict, "/sequence"), 1);
+    assert_eq!(at(verdict, "/source/run"), "id-1");
+    assert_eq!(at(verdict, "/sequence"), 1);
     for held in held.join_all().await {
         assert_eq!(held?.0, StatusCode::UNAUTHORIZED);
     }
     assert_eq!(started.elapsed(), WAIT);
     let data = rig.counted().await?;
     let all = json!([{ "cause": "missing", "address": "203.0.113.7", "count": ROOM + 100 }]);
-    assert_eq!(part(&data, "/unauthenticated"), &all);
+    assert_eq!(at(&data, "/unauthenticated"), &all);
     assert_eq!(
         rig.send(from("203.0.113.7", None)?).await?,
         StatusCode::UNAUTHORIZED
@@ -476,7 +472,7 @@ async fn only_so_many_addresses_are_counted_by_name() -> TestResult {
         { "cause": "expired", "address": null, "count": 1 },
         { "cause": "missing", "address": null, "count": 3 },
     ]);
-    assert_eq!(part(&data, "/unauthenticated"), &expected);
+    assert_eq!(at(&data, "/unauthenticated"), &expected);
     Ok(())
 }
 
@@ -526,9 +522,9 @@ async fn counts_are_told_once_and_none_when_there_is_nothing_to_tell() -> TestRe
     rig.send(from("203.0.113.7", None)?).await?;
     rig.clock.advance(INTERVAL);
     let data = rig.counted().await?;
-    assert_eq!(part(&data, "/from"), "2027-01-15T08:01:00Z");
-    assert_eq!(part(&data, "/to"), "2027-01-15T08:02:00Z");
-    assert_eq!(part(&data, "/unauthenticated/0/count"), 1);
+    assert_eq!(at(&data, "/from"), "2027-01-15T08:01:00Z");
+    assert_eq!(at(&data, "/to"), "2027-01-15T08:02:00Z");
+    assert_eq!(at(&data, "/unauthenticated/0/count"), 1);
     assert_eq!(rig.counted().await?, Value::Null);
     Ok(())
 }
@@ -587,7 +583,7 @@ async fn counts_whose_recording_is_dropped_are_told_next_time() -> TestResult {
     recording.abort();
     assert!(recording.await.is_err());
     let data = rig.counted().await?;
-    assert_eq!(part(&data, "/unauthenticated/0/count"), 1);
+    assert_eq!(at(&data, "/unauthenticated/0/count"), 1);
     Ok(())
 }
 
@@ -606,7 +602,7 @@ async fn a_last_count_waits_for_the_one_in_flight() -> TestResult {
     let kept = rig.refused.kept();
     let count = kept
         .first()
-        .map(|event| part(event, "/data/unauthenticated/0/count"));
+        .map(|event| at(event, "/data/unauthenticated/0/count"));
     assert_eq!(count, Some(&json!(1)));
     Ok(())
 }
@@ -626,7 +622,7 @@ async fn a_store_that_panics_does_not_end_the_counting() -> TestResult {
     let kept = rig.refused.kept();
     let count = kept
         .first()
-        .map(|event| part(event, "/data/unauthenticated/0/count"));
+        .map(|event| at(event, "/data/unauthenticated/0/count"));
     assert_eq!(count, Some(&json!(1)));
     counting.abort();
     Ok(())
@@ -690,11 +686,7 @@ async fn the_address_is_the_one_the_edge_saw() -> TestResult {
         rig.send(request).await?;
         let events = rig.refused.take();
         let event = events.first().ok_or("no event")?;
-        assert_eq!(
-            part(event, "/data/request/address"),
-            &expected,
-            "{values:?}"
-        );
+        assert_eq!(at(event, "/data/request/address"), &expected, "{values:?}");
         assert!(!event.to_string().contains("sent"));
     }
     Ok(())
@@ -717,16 +709,16 @@ async fn with_no_address_header_the_address_is_the_peers() -> TestResult {
         rig.send(request).await?;
         let events = rig.refused.take();
         let event = events.first().ok_or("no event")?;
-        assert_eq!(part(event, "/data/request/address"), &expected);
+        assert_eq!(at(event, "/data/request/address"), &expected);
     }
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let at = listener.local_addr()?;
+    let address = listener.local_addr()?;
     let app = rig
         .router
         .clone()
         .into_make_service_with_connect_info::<SocketAddr>();
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let mut stream = TcpStream::connect(at).await?;
+    let mut stream = TcpStream::connect(address).await?;
     let request =
         "POST /check HTTP/1.1\r\nhost: a\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
     stream.write_all(request.as_bytes()).await?;
@@ -735,7 +727,7 @@ async fn with_no_address_header_the_address_is_the_peers() -> TestResult {
     server.abort();
     let events = rig.refused.take();
     let event = events.first().ok_or("no event")?;
-    assert_eq!(part(event, "/data/request/address"), "127.0.0.1");
+    assert_eq!(at(event, "/data/request/address"), "127.0.0.1");
     Ok(())
 }
 
@@ -772,7 +764,7 @@ async fn a_refused_request_is_recorded_when_the_caller_goes_away() -> TestResult
     assert!(open.send(()).is_ok());
     settle().await;
     let kept = rig.answers.kept();
-    let cause = kept.first().map(|event| part(event, "/data/cause"));
+    let cause = kept.first().map(|event| at(event, "/data/cause"));
     assert_eq!(cause, Some(&json!("malformed_request")));
     Ok(())
 }

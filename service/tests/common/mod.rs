@@ -16,20 +16,24 @@ use axum::{
 };
 use serde_json::{Value, json};
 use sungma_check::{
-    Answers, Asked, Bytecode, CheckError, Closures, Decision, DepthLimit, Fact, FactReader,
-    HeadReader, Identity, IdentityId, Name, NameId, NameReader, NamedResource, NamedSubject,
-    NamedSubjectset, NamespaceId, Question, ReadError, ReaderFactory, Reason, Relation, RelationId,
-    RelationReader, Resource, ResourceId, ResourceName, Revision, Subject, Subjectset, Verdict,
-    testkit::{Expr, History, MemoryNames, MemoryReader, down, hash},
+    Answers, Asked, CheckError, Closures, Decision, DepthLimit, FactReader, HeadReader, Identity,
+    Name, NameReader, NamedResource, NamedSubject, NamedSubjectset, Question, ReadError,
+    ReaderFactory, Reason, Relation, RelationId, RelationReader, ResourceName, Revision, Subject,
+    Subjectset, Verdict,
+    testkit::{MemoryNames, MemoryReader, down},
 };
+pub use sungma_check_service::sample::{checkers, identity, set};
+#[allow(unused_imports)]
+pub use sungma_check_service::sample::{fact, resource};
 use sungma_check_service::{
     Caller, Checked, ClientId, Clock, Filtered, Refusals, RefusedRequest, Request, RequestId,
-    RequestRecord, Service,
+    RequestRecord, Service, Store,
     eventing::{
         Event, EventStore, Origin, Payload, ReachableStore, Recorder, Source, TraceId, TraceIds,
         UniqueIds, Unrecorded,
     },
     origin,
+    sample::{Model, relation_id},
     settings::Refused,
 };
 use time::OffsetDateTime;
@@ -43,41 +47,8 @@ pub fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub fn resource(namespace: &str, id: &str) -> Resource {
-    Resource {
-        namespace: NamespaceId(hash(namespace)),
-        id: ResourceId(u64::from(hash(id))),
-    }
-}
-
-pub fn set(namespace: &str, id: &str, relation: &str) -> Subjectset {
-    Subjectset {
-        resource: resource(namespace, id),
-        relation: NameId(hash(relation)),
-    }
-}
-
-pub fn identity(name: &str) -> Subject {
-    Subject::Identity(IdentityId(hash(name)))
-}
-
-pub fn fact(set: Subjectset, subject: Subject) -> Fact {
-    Fact { set, subject }
-}
-
-pub fn checkers(resource: &str) -> Subjectset {
-    set("sungma.check", resource, "checker")
-}
-
 pub fn excluded(resource: &str) -> Subjectset {
     set("sungma.check", resource, "excluded")
-}
-
-fn relation_id(namespace: &str, relation: &str) -> RelationId {
-    RelationId {
-        namespace: NamespaceId(hash(namespace)),
-        name: NameId(hash(relation)),
-    }
 }
 
 type Reads = Arc<Mutex<Vec<&'static str>>>;
@@ -151,8 +122,7 @@ impl FactReader for View {
 
 #[derive(Clone)]
 pub struct World {
-    pub table: MemoryNames,
-    pub history: History,
+    pub model: Model,
     pub heads: Vec<Result<Revision, ReadError>>,
     pub fact_errors: Vec<(Subjectset, ReadError)>,
     pub relation_errors: Vec<(RelationId, ReadError)>,
@@ -164,7 +134,7 @@ impl ReaderFactory for World {
     type Facts = View;
 
     fn readers(&self, revision: Revision) -> (View, View) {
-        let mut read = MemoryReader::new(&self.history, revision);
+        let mut read = MemoryReader::new(&self.model.history, revision);
         for (set, error) in &self.fact_errors {
             read = read.fail_facts(set, error.clone());
         }
@@ -181,90 +151,48 @@ impl ReaderFactory for World {
 
 impl World {
     pub fn new(head: u64) -> Result<Self, ReadError> {
-        let of_parent = Expr::FactTo {
-            factset: NameId(hash("parent")),
-            name: NameId(hash("checker")),
-        };
-        let checker = Expr::Exclusion(
-            Box::new(Expr::Union(vec![Expr::This, of_parent])),
-            Box::new(Expr::Computed(NameId(hash("excluded")))),
-        );
-        let world = Self {
-            table: MemoryNames::default(),
-            history: History::default(),
+        Ok(Self {
+            model: Model::new()?,
             heads: vec![Ok(Revision(head))],
             fact_errors: Vec::new(),
             relation_errors: Vec::new(),
             reads: Reads::default(),
-        };
-        world
-            .names(&["sungma.check", "checker", "excluded", "parent"])
-            .declare_as(1, "sungma.check", "parent", &Expr::This)?
-            .declare_as(1, "sungma.check", "excluded", &Expr::This)?
-            .declare_as(1, "sungma.check", "checker", &checker)
+        })
     }
 
     pub fn names(mut self, names: &[&str]) -> Self {
-        for name in names {
-            self.table = self.table.record(name, NameId(hash(name)));
-        }
+        self.model = self.model.names(names);
         self
     }
 
     pub fn resources(mut self, resources: &[&str]) -> Self {
-        for id in resources {
-            self.table = self
-                .table
-                .record_resource(id, ResourceId(u64::from(hash(id))));
-        }
+        self.model = self.model.resources(resources);
         self
     }
 
     pub fn identities(mut self, identities: &[&str]) -> Self {
-        for name in identities {
-            self.table = self.table.record_identity(name, IdentityId(hash(name)));
-        }
+        self.model = self.model.identities(identities);
         self
     }
 
-    fn declare_as(
-        mut self,
-        at: u64,
-        namespace: &str,
-        relation: &str,
-        rewrite: &Expr,
-    ) -> Result<Self, ReadError> {
-        let id = relation_id(namespace, relation);
-        let rewrite = Bytecode::new(rewrite.words())?;
-        self.history = self.history.declare(Revision(at), id, rewrite);
+    pub fn declare(mut self, at: u64, namespace: &str, relation: &str) -> Result<Self, ReadError> {
+        self.model = self.model.declare(at, namespace, relation)?;
         Ok(self)
-    }
-
-    pub fn declare(self, at: u64, namespace: &str, relation: &str) -> Result<Self, ReadError> {
-        let of_relation = format!("{namespace}/{relation}@{at}");
-        let of_namespace = format!("{namespace}@1");
-        let parent = |id: &str| set("sungma.check", id, "parent");
-        let up = |id: &str| Subject::ResourceMember(resource("sungma.check", id));
-        Ok(self
-            .names(&[namespace, relation])
-            .resources(&[&of_relation, &of_namespace])
-            .declare_as(at, namespace, relation, &Expr::This)?
-            .write(at, parent(&of_relation), up(&of_namespace)))
     }
 
     pub fn retire_relation(mut self, at: u64, namespace: &str, relation: &str) -> Self {
         let id = relation_id(namespace, relation);
-        self.history = self.history.retire_relation(Revision(at), id);
+        self.model.history = self.model.history.retire_relation(Revision(at), id);
         self
     }
 
     pub fn write(mut self, at: u64, set: Subjectset, subject: Subject) -> Self {
-        self.history = self.history.write(Revision(at), &set, &subject);
+        self.model = self.model.write(at, set, subject);
         self
     }
 
     pub fn retire(mut self, at: u64, set: Subjectset, subject: Subject) -> Self {
-        self.history = self.history.retire(Revision(at), &set, &subject);
+        self.model.history = self.model.history.retire(Revision(at), &set, &subject);
         self
     }
 
@@ -318,17 +246,26 @@ impl World {
         Service::new(self.closures(), recorder)
     }
 
-    pub fn closures(&self) -> Closures<Head, Names, Self> {
+    pub fn store(&self) -> Store<Head, Names, Self> {
         let head = Head {
             heads: self.heads.clone(),
             asked: Arc::default(),
             reads: Arc::clone(&self.reads),
         };
         let names = Names {
-            table: self.table.clone(),
+            table: self.model.table.clone(),
             reads: Arc::clone(&self.reads),
         };
-        Closures::new(head, names, self.clone(), DepthLimit(100))
+        Store {
+            head,
+            names,
+            factory: self.clone(),
+        }
+    }
+
+    pub fn closures(&self) -> Closures<Head, Names, Self> {
+        let store = self.store();
+        Closures::new(store.head, store.names, store.factory, DepthLimit(100))
     }
 }
 

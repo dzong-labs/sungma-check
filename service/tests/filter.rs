@@ -404,7 +404,7 @@ async fn e54_a_relation_that_cannot_be_read_is_an_error() -> TestResult {
         (garbled(), Reason::BadData, Answer::Failed),
     ] {
         let mut no_names = world.at(10);
-        no_names.table = no_names.table.fail(met.clone());
+        no_names.model.table = no_names.model.table.fail(met.clone());
         let no_relation = world.at(10).fail_relation("file", "viewer", met);
         for world in [no_names, no_relation] {
             let (answer, event) = ask(&world, "billing", about_bob()).await;

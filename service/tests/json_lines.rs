@@ -1,13 +1,18 @@
 mod common;
+mod written;
 
 use std::{
     io::{self, Write},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 use common::{
-    TestResult, WAIT, about_bob, checked, checkers, error, fact, held, identity, not_member,
-    question, received_at, request, resource, set, source, world,
+    TestResult, WAIT, about_bob, checked, checkers, error, fact, identity, not_member, question,
+    received_at, request, resource, set, source, world,
 };
 use serde_json::{Value, json};
 use sungma_check::{
@@ -18,27 +23,7 @@ use sungma_check_service::{
     eventing::{Envelope, Event, EventStore, JsonLines, Payload, ReachableStore},
 };
 use time::{Duration, OffsetDateTime};
-
-#[derive(Clone, Default)]
-struct Written(Arc<Mutex<Vec<u8>>>);
-
-impl Write for Written {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        held(&self.0).extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Written {
-    fn lines(&self) -> Result<Vec<String>, std::string::FromUtf8Error> {
-        let text = String::from_utf8(held(&self.0).clone())?;
-        Ok(text.lines().map(str::to_owned).collect())
-    }
-}
+use written::Written;
 
 fn event(filter: Filtered, result: Option<Checked>) -> Event<RequestRecord> {
     let request = request(
@@ -73,7 +58,7 @@ fn let_through() -> Filtered {
 async fn written(event: &Event<RequestRecord>) -> Result<Value, Box<dyn std::error::Error>> {
     let written = Written::default();
     JsonLines::new(written.clone())?.record(event).await?;
-    let lines = written.lines()?;
+    let lines = written.lines();
     assert_eq!(lines.len(), 1);
     Ok(serde_json::from_str(lines.first().ok_or("no line")?)?)
 }
@@ -290,7 +275,7 @@ async fn each_event_is_one_line() -> TestResult {
             .record(&event(let_through(), Some(Ok(not_member(10)))))
             .await?;
     }
-    let lines = written.lines()?;
+    let lines = written.lines();
     assert_eq!(lines.len(), 3);
     for line in &lines {
         serde_json::from_str::<Value>(line)?;
@@ -305,7 +290,7 @@ async fn a_time_that_has_no_text_is_not_recorded() -> TestResult {
     let mut event = event(let_through(), None);
     event.envelope.recorded_at = OffsetDateTime::UNIX_EPOCH - Duration::days(800_000);
     assert!(lines.record(&event).await.is_err());
-    assert!(written.lines()?.is_empty());
+    assert!(written.lines().is_empty());
     Ok(())
 }
 
@@ -344,7 +329,7 @@ async fn a_line_cut_short_is_not_recorded_and_does_not_spoil_the_next() -> TestR
     assert_eq!(text, "the event was not recorded: full");
     lines.record(&event(let_through(), None)).await?;
     lines.record(&event(let_through(), None)).await?;
-    let lines = written.lines()?;
+    let lines = written.lines();
     assert_eq!(lines.len(), 3);
     for line in lines.iter().skip(1) {
         serde_json::from_str::<Value>(line)?;
@@ -352,35 +337,37 @@ async fn a_line_cut_short_is_not_recorded_and_does_not_spoil_the_next() -> TestR
     Ok(())
 }
 
-struct FlushFailsOnce {
+#[derive(Default)]
+struct FlushFails {
     written: Written,
-    failed: bool,
+    asked: Arc<AtomicUsize>,
+    at: usize,
 }
 
-impl Write for FlushFailsOnce {
+impl Write for FlushFails {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         self.written.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if self.failed {
-            return Ok(());
+        if self.asked.fetch_add(1, Ordering::Relaxed) + 1 == self.at {
+            return Err(io::Error::other("full"));
         }
-        self.failed = true;
-        Err(io::Error::other("full"))
+        Ok(())
     }
 }
 
 #[tokio::test]
 async fn a_failed_flush_is_not_recorded_and_leaves_no_empty_line() -> TestResult {
     let written = Written::default();
-    let lines = JsonLines::new(FlushFailsOnce {
+    let lines = JsonLines::new(FlushFails {
         written: written.clone(),
-        failed: false,
+        at: 1,
+        ..FlushFails::default()
     })?;
     assert!(lines.record(&event(let_through(), None)).await.is_err());
     lines.record(&event(let_through(), None)).await?;
-    let lines = written.lines()?;
+    let lines = written.lines();
     assert_eq!(lines.len(), 2);
     for line in &lines {
         serde_json::from_str::<Value>(line)?;
@@ -417,7 +404,7 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
     let asked = request("billing", about_bob());
     let answered = service.answer(asked).await;
     assert_eq!(answered, Answer::Unavailable);
-    assert!(written.lines()?.is_empty());
+    assert!(written.lines().is_empty());
     release.send(())?;
     Ok(())
 }
@@ -425,14 +412,38 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
 #[tokio::test]
 async fn it_is_reached_by_a_flush_that_records_nothing() -> TestResult {
     let written = Written::default();
-    let lines = JsonLines::new(FlushFailsOnce {
+    let lines = JsonLines::new(FlushFails {
         written: written.clone(),
-        failed: false,
+        at: 1,
+        ..FlushFails::default()
     })?;
     let failed = lines.reach().await.map_err(|error| error.0);
     assert_eq!(failed, Err("full".into()));
     assert_eq!(lines.reach().await, Ok(()));
-    assert!(written.lines()?.is_empty());
+    assert!(written.lines().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reaching_it_flushes_only_at_first_and_after_a_failure() -> TestResult {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let flushes = || asked.load(Ordering::Relaxed);
+    let lines = JsonLines::new(FlushFails {
+        asked: Arc::clone(&asked),
+        at: 3,
+        ..FlushFails::default()
+    })?;
+    let event = event(let_through(), None);
+    lines.reach().await?;
+    lines.reach().await?;
+    assert_eq!(flushes(), 1);
+    lines.record(&event).await?;
+    lines.reach().await?;
+    assert_eq!(flushes(), 2);
+    assert!(lines.record(&event).await.is_err());
+    lines.reach().await?;
+    lines.reach().await?;
+    assert_eq!(flushes(), 4);
     Ok(())
 }
 
@@ -454,13 +465,5 @@ async fn a_writer_that_is_stuck_is_not_reached() -> TestResult {
     .await;
     assert!(waited.is_err());
     release.send(())?;
-    Ok(())
-}
-
-#[tokio::test]
-async fn standard_output_takes_an_event() -> TestResult {
-    JsonLines::stdout()?
-        .record(&event(let_through(), Some(Ok(not_member(10)))))
-        .await?;
     Ok(())
 }
