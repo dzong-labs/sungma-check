@@ -73,6 +73,10 @@ jobs:
     - name: Clippy
       run: cargo clippy --workspace --all-targets --all-features --locked
 
+    # Tests turn on the service's sample-store feature; this builds without it.
+    - name: Check the service without its features
+      run: cargo clippy -p sungma-check-service --locked -- -D warnings
+
     - name: Docs
       run: cargo doc --workspace --no-deps --locked
 

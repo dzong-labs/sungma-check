@@ -2,8 +2,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     error::Error,
     fmt,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     num::NonZeroU32,
     ops::RangeInclusive,
+    path::PathBuf,
     time::Duration,
 };
 
@@ -16,6 +18,8 @@ use serde::{
     },
 };
 
+use sungma_check::DepthLimit;
+
 use crate::{
     ClientId,
     tokens::{self, Algorithm, LONGEST_ID, Url, is_secure},
@@ -26,6 +30,9 @@ const SHORTEST_RETRY: Duration = Duration::from_secs(1);
 const EVENT_WAIT: Duration = Duration::from_secs(1);
 const HEALTH_WAIT: Duration = Duration::from_secs(1);
 const COUNT_INTERVAL: Duration = Duration::from_secs(60);
+const REQUEST_WAIT: Duration = Duration::from_secs(10);
+const STOP_WAIT: Duration = Duration::from_secs(30);
+const LISTEN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const ADDRESSES: NonZeroU32 = NonZeroU32::new(1000).unwrap();
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -36,6 +43,36 @@ pub struct Settings {
     pub health_wait: Duration,
     pub refused: Refused,
     pub address_header: Option<HeaderName>,
+    pub listen: SocketAddr,
+    pub health_listen: Option<SocketAddr>,
+    pub events_file: PathBuf,
+    pub refused_events_file: PathBuf,
+    pub log_format: LogFormat,
+    pub depth_limit: DepthLimit,
+    pub request_wait: Duration,
+    pub stop_wait: Duration,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LogFormat {
+    Json,
+    Text,
+}
+
+impl LogFormat {
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Text => "text",
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        [Self::Json, Self::Text]
+            .into_iter()
+            .find(|format| format.name() == name)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -79,6 +116,13 @@ struct File {
     event_wait: Option<String>,
     health_wait: Option<String>,
     address_header: Option<String>,
+    listen: Option<String>,
+    health_listen: Option<String>,
+    events_file: String,
+    log_format: Option<String>,
+    depth_limit: Option<u32>,
+    request_wait: Option<String>,
+    stop_wait: Option<String>,
     rate_limit: FileRateLimit,
     refused: FileRefused,
 }
@@ -88,6 +132,7 @@ struct File {
 struct FileRefused {
     count_interval: Option<String>,
     addresses: Option<u32>,
+    events_file: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -141,6 +186,8 @@ impl File {
         let mut count_interval = COUNT_INTERVAL;
         let mut event_wait = EVENT_WAIT;
         let mut health_wait = HEALTH_WAIT;
+        let mut request_wait = REQUEST_WAIT;
+        let mut stop_wait = STOP_WAIT;
         for (name, text, target) in [
             ("clock_skew", self.clock_skew, &mut tokens.clock_skew),
             ("jwks_max_age", self.jwks_max_age, &mut tokens.jwks_max_age),
@@ -154,6 +201,8 @@ impl File {
                 self.refused.count_interval,
                 &mut count_interval,
             ),
+            ("request_wait", self.request_wait, &mut request_wait),
+            ("stop_wait", self.stop_wait, &mut stop_wait),
         ] {
             let Some(text) = text else { continue };
             match duration(&text) {
@@ -164,9 +213,6 @@ impl File {
             }
         }
         check_durations(&tokens, event_wait, health_wait, &mut problems);
-        if count_interval.is_zero() {
-            problems.push("refused.count_interval must be above zero".into());
-        }
         let addresses = self
             .refused
             .addresses
@@ -175,8 +221,54 @@ impl File {
             problems.push("refused.addresses must be above zero".into());
         }
         let rate_limit = self.rate_limit.validate(&mut problems);
-        match (rate_limit, addresses) {
-            (Some(rate_limit), Some(addresses)) if problems.is_empty() => Ok(Settings {
+        let listen = self
+            .listen
+            .map_or(Some(LISTEN), |text| address("listen", &text, &mut problems));
+        let health_listen = self
+            .health_listen
+            .and_then(|text| address("health_listen", &text, &mut problems));
+        let events_file = file("events_file", &self.events_file, &mut problems);
+        let refused_events_file = file(
+            "refused.events_file",
+            &self.refused.events_file,
+            &mut problems,
+        );
+        if events_file.is_some() && events_file == refused_events_file {
+            problems.push("refused.events_file must not be the same file as events_file".into());
+        }
+        let log_format = self
+            .log_format
+            .map_or(Some(LogFormat::Json), |name| LogFormat::named(&name));
+        if log_format.is_none() {
+            problems.push("log_format must be json or text".into());
+        }
+        let depth_limit = self
+            .depth_limit
+            .map_or(Some(DepthLimit::default()), |limit| {
+                (limit > 0).then_some(DepthLimit(limit))
+            });
+        if depth_limit.is_none() {
+            problems.push("depth_limit must be above zero".into());
+        }
+        for (name, value) in [
+            ("refused.count_interval", count_interval),
+            ("request_wait", request_wait),
+            ("stop_wait", stop_wait),
+        ] {
+            if value.is_zero() {
+                problems.push(format!("{name} must be above zero"));
+            }
+        }
+        match (
+            (rate_limit, addresses),
+            (listen, log_format, depth_limit),
+            (events_file, refused_events_file),
+        ) {
+            (
+                (Some(rate_limit), Some(addresses)),
+                (Some(listen), Some(log_format), Some(depth_limit)),
+                (Some(events_file), Some(refused_events_file)),
+            ) if problems.is_empty() => Ok(Settings {
                 tokens,
                 rate_limit,
                 event_wait,
@@ -186,6 +278,14 @@ impl File {
                     addresses,
                 },
                 address_header,
+                listen,
+                health_listen,
+                events_file,
+                refused_events_file,
+                log_format,
+                depth_limit,
+                request_wait,
+                stop_wait,
             }),
             _ => Err(Problems(problems)),
         }
@@ -215,6 +315,22 @@ impl FileRateLimit {
             clients,
         })
     }
+}
+
+fn address(name: &str, text: &str, problems: &mut Vec<String>) -> Option<SocketAddr> {
+    let address = text.parse().ok();
+    if address.is_none() {
+        problems.push(format!("{name} is not an IP address with a port"));
+    }
+    address
+}
+
+fn file(name: &str, path: &str, problems: &mut Vec<String>) -> Option<PathBuf> {
+    if path.is_empty() {
+        problems.push(format!("{name} is missing or empty"));
+        return None;
+    }
+    Some(path.into())
 }
 
 fn secure_address(text: &str) -> Option<Url> {

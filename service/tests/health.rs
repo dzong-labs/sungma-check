@@ -246,6 +246,7 @@ async fn beside_check_health_takes_no_token_has_no_limit_and_no_event() -> TestR
         Arc::new(Limiter::new(limit, rig.clock.clone())),
         refusals(),
         None,
+        Duration::from_secs(10),
         sources,
     );
     let merged = check.merge(rig.router.clone());

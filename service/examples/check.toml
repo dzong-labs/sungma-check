@@ -1,6 +1,14 @@
 issuer = "https://idp.example.com"
 audience = "sungma-check"
 
+listen = "127.0.0.1:8080"
+health_listen = "127.0.0.1:8081"
+events_file = "events.jsonl"
+log_format = "json"
+depth_limit = 100
+request_wait = "00:00:10"
+stop_wait = "00:00:30"
+
 jwks_url = "https://idp.example.com/jwks.json"
 algorithms = ["ES256"]
 clock_skew = "00:00:30"
@@ -19,5 +27,6 @@ requests_per_second = 100
 billing = 500
 
 [refused]
+events_file = "refused.jsonl"
 count_interval = "00:01:00"
 addresses = 1000

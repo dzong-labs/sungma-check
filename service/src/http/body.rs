@@ -1,4 +1,4 @@
-use std::fmt;
+use std::{fmt, time::Duration};
 
 use axum::{
     body::{Body, Bytes},
@@ -7,6 +7,7 @@ use axum::{
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use serde_json::Value;
 use sungma_check::{Name, NamedResource, NamedSubjectset, ResourceName, Revision};
+use tokio::time::timeout;
 
 use super::{only, reply::Outcome};
 use crate::object::Object;
@@ -55,22 +56,22 @@ impl fmt::Display for Fault {
     }
 }
 
-pub(super) async fn read(head: &Parts, body: Body) -> Result<Asked, Outcome> {
-    let bytes = within_limit(head, body).await?;
+pub(super) async fn read(head: &Parts, body: Body, wait: Duration) -> Result<Asked, Outcome> {
+    let bytes = within_limit(head, body, wait).await?;
     if !is_json(head) {
         return Err(Outcome::Malformed(Fault::ContentType));
     }
     parse(&bytes).map_err(Outcome::Malformed)
 }
 
-async fn within_limit(head: &Parts, body: Body) -> Result<Bytes, Outcome> {
+async fn within_limit(head: &Parts, body: Body, wait: Duration) -> Result<Bytes, Outcome> {
     let room = LARGEST_REQUEST
         .checked_sub(head_size(head))
         .ok_or(Outcome::TooLarge)?;
-    match Limited::new(body, room).collect().await {
-        Ok(collected) => Ok(collected.to_bytes()),
-        Err(error) if error.is::<LengthLimitError>() => Err(Outcome::TooLarge),
-        Err(_) => Err(Outcome::Malformed(Fault::Unread)),
+    match timeout(wait, Limited::new(body, room).collect()).await {
+        Ok(Ok(collected)) => Ok(collected.to_bytes()),
+        Ok(Err(error)) if error.is::<LengthLimitError>() => Err(Outcome::TooLarge),
+        Ok(Err(_)) | Err(_) => Err(Outcome::Malformed(Fault::Unread)),
     }
 }
 

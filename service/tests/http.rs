@@ -118,6 +118,7 @@ where
         Arc::new(limiter),
         refusals(),
         None,
+        Duration::from_secs(10),
         sources,
     );
     Ok(Rig {
