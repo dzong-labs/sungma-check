@@ -1,7 +1,7 @@
-issuer = "https://tsong.internal.example.com"
+issuer = "https://idp.example.com"
 audience = "sungma-check"
 
-jwks_url = "https://tsong.internal.example.com/jwks.json"
+jwks_url = "https://idp.example.com/jwks.json"
 algorithms = ["ES256"]
 clock_skew = "00:00:30"
 jwks_max_age = "01:00:00"
@@ -10,6 +10,7 @@ jwks_retry = "00:00:10"
 jwks_timeout = "00:00:10"
 
 event_wait = "00:00:01"
+health_wait = "00:00:01"
 
 [rate_limit]
 requests_per_second = 100

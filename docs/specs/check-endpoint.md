@@ -106,6 +106,16 @@ Both hold the service's version.
 | `Degraded` | 200 | One can't, and the node still gives reliable verdicts: the identity provider can't be reached, and the signing keys the node holds are younger than the maximum age. |
 | `Unhealthy` | 503 | The node can give no verdict: it can't reach the store, it can't record events, or the signing keys it holds are older than the maximum age, or it has none. |
 
+- Each dependency is `Healthy` or `Unhealthy`. A reply holds nothing but states and the version, never what failed.
+- The store is reached when its head can be read. The event store is reached when it says so without recording an event. The one that writes lines is reached unless its output is stuck, or its last write failed and it still can't be written to. An output that is closed shows only once an event can't be written to it. Both are asked at the same time, each for no longer than `health_wait`, after which it counts as not reached.
+- Readiness doesn't ask the issuer. The identity provider can't be reached when the last fetch of the signing keys failed, or when the keys the node holds are older than the maximum age or it has none.
+- Every response of both has `Cache-Control: no-store`. Neither is rate limited.
+- They can be served on the port of `POST /check` or on another.
+
+## Signing keys
+
+The service gets the issuer's keys when it starts, and then looks every `jwks_retry` whether to get them again. It does when they are past three quarters of `jwks_max_age`, when the last fetch failed, or when it has none, and never sooner than `jwks_retry` after a failed fetch. A failure doesn't stop it looking. A token can also have them fetched ([G15](../check-service-assume-guarantee.md#guarantees)).
+
 ## Logs
 
 The logs are for whoever runs the service. They hold:
@@ -120,7 +130,7 @@ The logs are for whoever runs the service. They hold:
 These are in the service's TOML file. A name the service doesn't know is refused, and the service doesn't start while a setting breaks its rule. A duration is a string in the form `[d.]hh:mm:ss[.fffffff]`.
 
 ```toml
-issuer = "https://tsong.internal.example.com"
+issuer = "https://idp.example.com"
 audience = "sungma-check"
 jwks_max_age = "00:30:00"
 
@@ -140,9 +150,10 @@ billing = 500
 | `clock_skew` | How far the issuer's clock and the service's may differ when a token's times are checked. | `00:05:00` | At most 5 minutes |
 | `jwks_max_age` | The maximum age of the issuer's signing keys. | `01:00:00` | Above zero |
 | `jwks_refetch` | The least time between a fetch of the keys and the next that a token asks for. | `00:00:30` | Above zero, and shorter than `jwks_max_age` |
-| `jwks_retry` | The least time between a failed fetch and the next. | `00:00:10` | Above zero, and shorter than `jwks_max_age` |
+| `jwks_retry` | The least time between a failed fetch and the next. | `00:00:10` | At least 1 second, and shorter than an eighth of `jwks_max_age`, so that a renewal that fails is tried again before the keys are too old |
 | `jwks_timeout` | How long to wait for each request to the issuer. | `00:00:10` | Above zero |
 | `event_wait` | How long to wait for an event to be recorded. | `00:00:01` | Above zero |
+| `health_wait` | How long readiness waits for the store, and for the event store. | `00:00:01` | Above zero |
 | `rate_limit.requests_per_second` | The rate limit of every caller ([G23](../check-service-assume-guarantee.md#guarantees)). A caller may send that many at once, and then one more each time that share of a second has passed. | Required | Above zero |
 | `rate_limit.clients` | Rates that replace it for single client ids. | None | Each above zero, and each client id from 1 to 255 bytes |
 

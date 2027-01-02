@@ -47,16 +47,10 @@ impl Held {
         self.fetched_at.is_some_and(|at| age(now, at) < max_age)
     }
 
-    fn may_retry(&self, now: OffsetDateTime, settings: &Settings) -> bool {
-        self.failure
-            .is_none_or(|(at, _)| age(now, at) >= settings.jwks_retry)
-    }
-
-    fn may_fetch(&self, now: OffsetDateTime, settings: &Settings) -> bool {
-        if self.failure.is_some() {
-            self.may_retry(now, settings)
-        } else {
-            !self.fresh(now, settings.jwks_refetch.min(settings.jwks_max_age))
+    fn may_fetch(&self, now: OffsetDateTime, renew_at: Duration, settings: &Settings) -> bool {
+        match self.failure {
+            Some((at, _)) => age(now, at) >= settings.jwks_retry,
+            None => !self.fresh(now, renew_at),
         }
     }
 
@@ -169,10 +163,11 @@ where
         }
         let turn = Arc::clone(&self.fetching).lock_owned().await;
         let now = self.now();
+        let renew_at = settings.jwks_refetch.min(settings.jwks_max_age);
         {
             let held = lock(&self.held);
             let found = held.key(kid, rejected, now, settings);
-            if found.is_ok() || !held.may_fetch(now, settings) {
+            if found.is_ok() || !held.may_fetch(now, renew_at, settings) {
                 return found;
             }
         }
@@ -184,11 +179,8 @@ where
         let renew_at = settings.jwks_max_age - settings.jwks_max_age / 4;
         let turn = Arc::clone(&self.fetching).lock_owned().await;
         let now = self.now();
-        {
-            let held = lock(&self.held);
-            if held.fresh(now, renew_at) || !held.may_retry(now, settings) {
-                return Ok(());
-            }
+        if !lock(&self.held).may_fetch(now, renew_at, settings) {
+            return Ok(());
         }
         self.fetch(now, turn).await
     }

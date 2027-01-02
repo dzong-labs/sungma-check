@@ -1,6 +1,6 @@
 mod issuer;
 
-use std::{sync::Arc, time::Duration};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use issuer::{
     AUDIENCE, FakeKeys, ISSUER, ManualClock, NOW, Signer, TestResult, claims, encode, with,
@@ -12,7 +12,10 @@ use sungma_check_service::{
     ClientId,
     tokens::{Algorithm, Cause, Claims, FetchError, KeyState, Settings, TokenError, Validator},
 };
-use tokio::task::{JoinSet, yield_now};
+use tokio::{
+    task::{JoinHandle, JoinSet, yield_now},
+    time::sleep,
+};
 
 const HOUR: Duration = Duration::from_secs(3600);
 const REFETCH: Duration = Duration::from_secs(30);
@@ -463,6 +466,70 @@ async fn keys_are_renewed_ahead_of_their_age() -> TestResult {
     assert_eq!(rig.validator.key_state(), KeyState::Fresh);
     rig.clock.advance(Duration::from_secs(1));
     assert_eq!(rig.validator.key_state(), KeyState::Unusable(None));
+    Ok(())
+}
+
+impl Rig {
+    fn renew(&self) -> JoinHandle<Infallible> {
+        let validator = Arc::clone(&self.validator);
+        tokio::spawn(async move { validator.keep_renewed().await })
+    }
+
+    async fn pass(&self, time: Duration) {
+        self.clock.advance(time);
+        sleep(time).await;
+        settle().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_keys_are_renewed_for_as_long_as_it_runs_whatever_fails() -> TestResult {
+    let signer = Signer::new("k1")?;
+    let rig = rig(&[&signer]);
+    rig.keys.fail();
+    let renewing = rig.renew();
+    settle().await;
+    assert_eq!(rig.keys.fetches(), 1);
+    let unreachable = Some(FetchError::Unreachable);
+    assert_eq!(rig.validator.key_state(), KeyState::Unusable(unreachable));
+    rig.pass(RETRY - Duration::from_millis(1)).await;
+    assert_eq!(rig.keys.fetches(), 1);
+    rig.keys.serve(vec![signer.jwk()]);
+    rig.pass(Duration::from_millis(1)).await;
+    assert_eq!(rig.keys.fetches(), 2);
+    assert_eq!(rig.validator.key_state(), KeyState::Fresh);
+    rig.pass(RETRY).await;
+    assert_eq!(rig.keys.fetches(), 2);
+    rig.keys.fail();
+    rig.pass(HOUR * 3 / 4).await;
+    assert_eq!(rig.keys.fetches(), 3);
+    let failing = KeyState::Failing(FetchError::Unreachable);
+    assert_eq!(rig.validator.key_state(), failing);
+    rig.keys.serve(vec![signer.jwk()]);
+    rig.pass(RETRY).await;
+    assert_eq!(rig.keys.fetches(), 4);
+    assert_eq!(rig.validator.key_state(), KeyState::Fresh);
+    assert!(!renewing.is_finished());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_fetch_is_due_again_while_the_keys_are_young() -> TestResult {
+    let signer = Signer::new("k1")?;
+    let other = Signer::new("k2")?;
+    let rig = rig(&[&signer]);
+    assert_eq!(rig.validator.refresh_due().await, Ok(()));
+    rig.keys.fail();
+    rig.clock.advance(REFETCH);
+    let unheld = other.sign(&claims())?;
+    assert_eq!(rig.validate(&unheld).await, Err(CANNOT_TELL));
+    rig.keys.serve(vec![signer.jwk()]);
+    assert_eq!(rig.validator.refresh_due().await, Ok(()));
+    assert_eq!(rig.keys.fetches(), 2);
+    rig.clock.advance(RETRY);
+    assert_eq!(rig.validator.refresh_due().await, Ok(()));
+    assert_eq!(rig.keys.fetches(), 3);
+    assert_eq!(rig.validator.key_state(), KeyState::Fresh);
     Ok(())
 }
 

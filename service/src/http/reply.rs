@@ -52,10 +52,14 @@ impl Reply {
     }
 
     fn send(&self, status: StatusCode) -> Response {
-        let body = serde_json::to_vec(self).unwrap_or_default();
-        let json = HeaderValue::from_static("application/json");
-        (status, [(CONTENT_TYPE, json)], body).into_response()
+        json(status, self)
     }
+}
+
+pub(super) fn json(status: StatusCode, body: &impl Serialize) -> Response {
+    let body = serde_json::to_vec(body).unwrap_or_default();
+    let json = HeaderValue::from_static("application/json");
+    (status, [(CONTENT_TYPE, json)], body).into_response()
 }
 
 pub(super) fn over_limit() -> Response {

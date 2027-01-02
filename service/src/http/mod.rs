@@ -1,4 +1,5 @@
 mod body;
+mod health;
 mod limiter;
 mod reply;
 mod route;
@@ -6,6 +7,7 @@ mod trace;
 
 use axum::http::{HeaderMap, HeaderName};
 
+pub use health::health_router;
 pub use limiter::Limiter;
 pub use route::{Sources, router};
 pub use trace::{RandomTraceIds, TraceIds};
