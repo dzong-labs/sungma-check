@@ -47,7 +47,7 @@ fn the_least_file_takes_the_defaults() -> TestResult {
 #[test]
 fn the_example_loads_with_everything_it_sets() -> TestResult {
     let settings = Settings::from_toml(include_str!("../examples/check.toml"))?;
-    let issuer = "https://tsong.internal.example.com";
+    let issuer = "https://idp.example.com";
     let mut expected = tokens::Settings::new(issuer.into(), "sungma-check".into());
     expected.jwks_url = Some(Url::parse(&format!("{issuer}/jwks.json"))?);
     expected.clock_skew = Duration::from_secs(30);

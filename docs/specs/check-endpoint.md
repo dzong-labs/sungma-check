@@ -130,7 +130,7 @@ The logs are for whoever runs the service. They hold:
 These are in the service's TOML file. A name the service doesn't know is refused, and the service doesn't start while a setting breaks its rule. A duration is a string in the form `[d.]hh:mm:ss[.fffffff]`.
 
 ```toml
-issuer = "https://tsong.internal.example.com"
+issuer = "https://idp.example.com"
 audience = "sungma-check"
 jwks_max_age = "00:30:00"
 
