@@ -1,3 +1,4 @@
+mod address;
 mod body;
 mod health;
 mod limiter;
@@ -10,7 +11,6 @@ use axum::http::{HeaderMap, HeaderName};
 pub use health::health_router;
 pub use limiter::Limiter;
 pub use route::{Sources, router};
-pub use trace::{RandomTraceIds, TraceIds};
 
 fn only<'a>(headers: &'a HeaderMap, name: &HeaderName) -> Option<&'a str> {
     let mut values = headers.get_all(name).iter();

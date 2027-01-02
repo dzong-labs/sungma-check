@@ -6,9 +6,25 @@ use sungma_check::{
 use time::OffsetDateTime;
 
 use crate::{
-    Checked, Filtered, Request, RequestRecord,
+    Caller, Checked, Filtered, RefusedCounts, RefusedRequest, Request, RequestRecord,
+    UnauthenticatedRequest,
     eventing::{Payload, rfc3339},
 };
+
+impl Payload for RefusedRequest {
+    const TYPE: &'static str = "sungma.check.refused_request";
+    const SCHEMA_VERSION: u32 = 1;
+}
+
+impl Payload for UnauthenticatedRequest {
+    const TYPE: &'static str = "sungma.check.unauthenticated_request";
+    const SCHEMA_VERSION: u32 = 1;
+}
+
+impl Payload for RefusedCounts {
+    const TYPE: &'static str = "sungma.check.refused_counts";
+    const SCHEMA_VERSION: u32 = 1;
+}
 
 impl Payload for RequestRecord {
     const TYPE: &'static str = "sungma.check.request";
@@ -38,14 +54,8 @@ struct RequestJson<'a> {
     id: &'a str,
     #[serde(serialize_with = "rfc3339")]
     received_at: OffsetDateTime,
-    caller: CallerJson<'a>,
+    caller: &'a Caller,
     question: QuestionJson<'a>,
-}
-
-#[derive(Serialize)]
-struct CallerJson<'a> {
-    identity: &'a str,
-    client_id: &'a str,
 }
 
 #[derive(Serialize)]
@@ -133,10 +143,7 @@ impl<'a> From<&'a Request> for RequestJson<'a> {
         Self {
             id: &request.id.0,
             received_at: request.received_at,
-            caller: CallerJson {
-                identity: request.caller.identity.as_str(),
-                client_id: &request.caller.client_id.0,
-            },
+            caller: &request.caller,
             question: QuestionJson {
                 set: SetJson::from(&question.set),
                 subject: SubjectJson::from(&question.subject),

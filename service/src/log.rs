@@ -1,5 +1,6 @@
 use std::fmt::Display;
 
+use axum::http::HeaderName;
 use sungma_check::CheckError;
 use tracing::{error, info, warn};
 
@@ -19,6 +20,10 @@ pub(crate) fn check_failed(id: &RequestId, trace_id: TraceId, check: &str, error
 
 pub(crate) fn panicked(id: &RequestId, trace_id: TraceId) {
     error!(request_id = %id.0, %trace_id, failed = "panic", "{REQUEST_FAILED}");
+}
+
+pub(crate) fn counts_unrecorded(trace_id: TraceId, error: &dyn Display) {
+    error!(%trace_id, %error, "the counts of refused requests were not recorded");
 }
 
 pub(crate) fn fetch_failed(error: &dyn Display) {
@@ -55,6 +60,9 @@ impl Settings {
             health_wait = ?self.health_wait,
             rate_limit.requests_per_second = self.rate_limit.requests_per_second.get(),
             rate_limit.clients = self.rate_limit.clients.len(),
+            refused.count_interval = ?self.refused.count_interval,
+            refused.addresses = self.refused.addresses.get(),
+            address_header = self.address_header.as_ref().map_or("none", HeaderName::as_str),
             "the service started"
         );
     }

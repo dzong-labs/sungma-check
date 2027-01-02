@@ -9,7 +9,7 @@ use serde::Serialize;
 use sungma_check::Revision;
 
 use super::body::Fault;
-use crate::{Answer, ErrorCode, tokens::TokenError};
+use crate::{Answer, ErrorCode, RefusedCause, tokens::TokenError};
 
 const UNAVAILABLE: &str = "the service can't answer now; try again";
 const FAILED: &str = "the service failed, and another try won't clear it";
@@ -88,6 +88,16 @@ pub(super) fn over_limit() -> Response {
 }
 
 impl Outcome {
+    pub(super) fn refusal(&self) -> Option<RefusedCause> {
+        match self {
+            Self::TooLarge => Some(RefusedCause::RequestTooLarge),
+            Self::Malformed(_) => Some(RefusedCause::MalformedRequest),
+            Self::Subject(TokenError::Invalid { .. }) => Some(RefusedCause::InvalidSubjectToken),
+            Self::Subject(TokenError::CannotTell(_)) => Some(RefusedCause::UncheckedSubjectToken),
+            Self::Bearer(_) | Self::Answered(_) | Self::Panicked => None,
+        }
+    }
+
     pub(super) fn respond(self, request_id: String) -> Response {
         let (status, reply) = match &self {
             Self::Bearer(TokenError::Invalid { .. }) => Reply::error(

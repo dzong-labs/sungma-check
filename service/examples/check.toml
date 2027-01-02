@@ -17,3 +17,7 @@ requests_per_second = 100
 
 [rate_limit.clients]
 billing = 500
+
+[refused]
+count_interval = "00:01:00"
+addresses = 1000
