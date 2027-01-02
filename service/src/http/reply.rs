@@ -9,7 +9,7 @@ use serde::Serialize;
 use sungma_check::Revision;
 
 use super::body::Fault;
-use crate::{Answer, Answered, tokens::TokenError};
+use crate::{Answer, tokens::TokenError};
 
 const UNAVAILABLE: &str = "the service can't answer now; try again";
 const FAILED: &str = "the service failed, and another try won't clear it";
@@ -19,7 +19,7 @@ pub(super) enum Outcome {
     TooLarge,
     Malformed(Fault),
     Subject(TokenError),
-    Answered(Box<Answered>),
+    Answered(Answer),
     Panicked,
 }
 
@@ -92,7 +92,7 @@ impl Outcome {
                 StatusCode::BAD_REQUEST,
                 Reply::error(format!("subject_token isn't valid: {cause}")),
             ),
-            Self::Answered(answered) => match answered.answer {
+            Self::Answered(answer) => match *answer {
                 Answer::Member(revision) => (StatusCode::OK, Reply::verdict("member", revision)),
                 Answer::NotMember(revision) => {
                     (StatusCode::OK, Reply::verdict("not_member", revision))

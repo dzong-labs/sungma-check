@@ -3,9 +3,10 @@ use std::sync::Arc;
 use sungma_check::{Closures, HeadReader, NameReader, ReaderFactory};
 
 use crate::{
-    Answer, Answered, Clock, Filtered, Request, RequestRecord,
+    Answer, Clock, Filtered, Request, RequestRecord,
     eventing::{EventStore, Origin, Recorder, UniqueIds},
     filter::asks_checker,
+    log,
 };
 
 #[must_use]
@@ -36,33 +37,34 @@ where
         Self { closures, recorder }
     }
 
-    pub async fn answer(&self, request: Request) -> Answered {
+    pub async fn answer(&self, request: Request) -> Answer {
+        let id = request.id.clone();
+        let trace_id = request.trace_id;
         let filter = self.filter(&request).await;
-        let (answer, failure, result) = match filter.stops() {
-            Some(answer) => (answer, filter.failure().cloned(), None),
+        if let Some(failure) = filter.failure() {
+            log::check_failed(&id, trace_id, "filter_check", failure);
+        }
+        let (answer, result) = match filter.stops() {
+            Some(answer) => (answer, None),
             None => {
                 let result = self.closures.probe(&request.question).await;
-                let failure = result.as_ref().err().cloned();
-                (Answer::of(&result), failure, Some(result))
+                if let Err(failure) = &result {
+                    log::check_failed(&id, trace_id, "question_check", failure);
+                }
+                (Answer::of(&result), Some(result))
             }
         };
-        let trace_id = request.trace_id;
         let record = RequestRecord {
             request,
             filter,
             result,
         };
         match self.recorder.record(trace_id, record).await {
-            Ok(()) => Answered {
-                answer,
-                failure,
-                unrecorded: None,
-            },
-            Err(error) => Answered {
-                answer: answer.unrecorded(),
-                failure,
-                unrecorded: Some(error),
-            },
+            Ok(()) => answer,
+            Err(error) => {
+                log::failed(&id, trace_id, "event", &error.0);
+                answer.unrecorded()
+            }
         }
     }
 

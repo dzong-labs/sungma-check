@@ -1,26 +1,18 @@
 mod common;
 mod issuer;
 
-use std::{
-    num::NonZeroU32,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Duration,
-};
+use std::{num::NonZeroU32, sync::Arc, time::Duration};
 
 use axum::{
     Router,
     body::{Body, to_bytes},
     http::{Request, StatusCode, header},
 };
-use common::{FakeEvents, Numbered, files, held, recorder};
+use common::{Dependency, FakeEvents, Numbered, State, files, recorder};
 use issuer::{AUDIENCE, FakeKeys, ISSUER, ManualClock, Signer, TestResult, claims};
 use serde_json::{Value, json};
-use sungma_check::{HeadReader, ReadError, Revision, testkit::down};
+use sungma_check::testkit::down;
 use sungma_check_service::{
-    eventing::ReachableStore,
     http::{Limiter, RandomTraceIds, Sources, health_router, router},
     settings::RateLimit,
     tokens::{Settings, Validator},
@@ -31,56 +23,6 @@ use tower::ServiceExt;
 const WAIT: Duration = Duration::from_secs(3);
 const HOUR: Duration = Duration::from_secs(3600);
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-#[derive(Clone, Copy, Default)]
-enum State {
-    #[default]
-    Up,
-    Down,
-    Silent,
-}
-
-#[derive(Clone, Default)]
-struct Dependency {
-    state: Arc<Mutex<State>>,
-    asked: Arc<AtomicUsize>,
-}
-
-impl Dependency {
-    fn set(&self, state: State) {
-        *held(&self.state) = state;
-    }
-
-    fn asked(&self) -> usize {
-        self.asked.load(Ordering::Relaxed)
-    }
-
-    async fn up(&self) -> bool {
-        self.asked.fetch_add(1, Ordering::Relaxed);
-        let state = *held(&self.state);
-        match state {
-            State::Up => true,
-            State::Down => false,
-            State::Silent => std::future::pending().await,
-        }
-    }
-}
-
-impl HeadReader for Dependency {
-    async fn head(&self) -> Result<Revision, ReadError> {
-        if self.up().await {
-            Ok(Revision(10))
-        } else {
-            Err(down())
-        }
-    }
-}
-
-impl ReachableStore for Dependency {
-    async fn reach(&self) -> bool {
-        self.up().await
-    }
-}
 
 struct Rig {
     router: Router,
@@ -235,14 +177,14 @@ async fn a_dependency_that_fails_or_never_answers_makes_the_node_unhealthy() -> 
     let unhealthy = |store, event_store| report("Unhealthy", store, "Healthy", event_store);
     for (store, events, expected, waited) in [
         (
-            State::Down,
+            State::Fails(down()),
             State::Up,
             unhealthy("Unhealthy", "Healthy"),
             Duration::ZERO,
         ),
         (
             State::Up,
-            State::Down,
+            State::Fails(down()),
             unhealthy("Healthy", "Unhealthy"),
             Duration::ZERO,
         ),

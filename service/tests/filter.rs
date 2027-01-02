@@ -16,10 +16,9 @@ async fn ask(world: &World, caller: &str, question: Question) -> (Answer, Option
         .serve(events.clone())
         .answer(request(caller, question))
         .await;
-    assert_eq!(answered.unrecorded, None);
     let mut kept = events.kept();
     assert_eq!(kept.len(), 1);
-    (answered.answer, kept.pop().map(|event| event.data))
+    (answered, kept.pop().map(|event| event.data))
 }
 
 #[tokio::test]
@@ -77,9 +76,9 @@ async fn e31_a_caller_removed_between_the_checks_gets_that_one_answer() -> TestR
     let service = heads(&world, [100, 100, 102]).serve(events.clone());
     let asked = || request("mallory", about_bob());
     let first = service.answer(asked()).await;
-    assert_eq!(first.answer, Answer::Member(Revision(102)));
+    assert_eq!(first, Answer::Member(Revision(102)));
     let second = service.answer(asked()).await;
-    assert_eq!(second.answer, Answer::Refused);
+    assert_eq!(second, Answer::Refused);
     let kept = events.kept();
     let event = &kept.first().ok_or("no event")?.data;
     let revision = |result: &Checked| result.as_ref().ok().map(|found| found.revision);
@@ -198,7 +197,7 @@ async fn e47_each_refusal_has_an_event_that_names_the_caller_and_its_question() 
     .map(|(namespace, relation)| request("billing", question(namespace, "7", relation, "bob")));
     for request in &asked {
         let answered = service.answer(request.clone()).await;
-        assert_eq!(answered.answer, Answer::Refused);
+        assert_eq!(answered, Answer::Refused);
     }
     let requests: Vec<_> = events
         .kept()

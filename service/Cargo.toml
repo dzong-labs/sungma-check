@@ -19,6 +19,7 @@ sungma-check = { version = "0.1.0", path = ".." }
 time = { version = "0.3.55", default-features = false, features = ["formatting", "std"] }
 tokio = { version = "1.54.1", default-features = false, features = ["macros", "rt", "sync", "time"] }
 toml = { version = "1.2.1", default-features = false, features = ["parse", "serde", "std"] }
+tracing = { version = "0.1.45", default-features = false }
 
 [dev-dependencies]
 aws-lc-rs = { version = "1.19.0", features = ["prebuilt-nasm"] }
@@ -28,6 +29,7 @@ proptest = "1.11.0"
 sungma-check = { version = "0.1.0", path = "..", features = ["testkit"] }
 tokio = { version = "1.54.1", default-features = false, features = ["io-util", "macros", "net", "rt", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

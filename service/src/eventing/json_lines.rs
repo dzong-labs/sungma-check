@@ -65,8 +65,8 @@ impl JsonLines {
 }
 
 impl ReachableStore for JsonLines {
-    async fn reach(&self) -> bool {
-        self.write(Vec::new()).await.is_ok()
+    async fn reach(&self) -> Result<(), Unrecorded> {
+        self.write(Vec::new()).await
     }
 }
 

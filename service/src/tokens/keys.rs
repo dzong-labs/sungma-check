@@ -12,7 +12,7 @@ use time::OffsetDateTime;
 use tokio::sync::OwnedMutexGuard;
 
 use super::{FetchError, KeyFetcher, Settings};
-use crate::Clock;
+use crate::{Clock, log};
 
 pub(super) enum NoKey {
     Unknown,
@@ -201,7 +201,13 @@ where
             let fetched = tokio::spawn(async move { fetcher.fetch().await })
                 .await
                 .unwrap_or(Err(FetchError::Unfinished));
+            let had_failed = lock(&held).failure.is_some();
             let kept = lock(&held).keep(started, clock.now(), fetched);
+            match kept {
+                Err(error) => log::fetch_failed(&error),
+                Ok(()) if had_failed => log::fetch_works_again(),
+                Ok(()) => {}
+            }
             drop(turn);
             kept
         });

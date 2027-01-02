@@ -3,7 +3,8 @@ mod issuer;
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use issuer::{
-    AUDIENCE, FakeKeys, ISSUER, ManualClock, NOW, Signer, TestResult, claims, encode, with,
+    AUDIENCE, FakeKeys, ISSUER, ManualClock, NOW, Signer, TestResult, claims, encode, settle,
+    spawn_many, with,
 };
 use jsonwebtoken::{EncodingKey, Header};
 use serde_json::{Value, json};
@@ -12,10 +13,7 @@ use sungma_check_service::{
     ClientId,
     tokens::{Algorithm, Cause, Claims, FetchError, KeyState, Settings, TokenError, Validator},
 };
-use tokio::{
-    task::{JoinHandle, JoinSet, yield_now},
-    time::sleep,
-};
+use tokio::{task::JoinHandle, time::sleep};
 
 const HOUR: Duration = Duration::from_secs(3600);
 const REFETCH: Duration = Duration::from_secs(30);
@@ -538,7 +536,7 @@ async fn keys_age_from_the_start_of_their_fetch() -> TestResult {
     let signer = Signer::new("k1")?;
     let rig = rig(&[&signer]);
     rig.keys.stick();
-    let asked = spawn_many(&rig, &signer.sign(&claims())?);
+    let asked = spawn_many(&rig.validator, &signer.sign(&claims())?);
     settle().await;
     rig.clock.advance(RETRY);
     rig.keys.release();
@@ -555,7 +553,7 @@ async fn a_fetch_that_breaks_down_is_a_failure_even_when_nobody_waits() -> TestR
     let token = signer.sign(&claims())?;
     rig.keys.break_down(true);
     rig.keys.stick();
-    let mut asked = spawn_many(&rig, &token);
+    let mut asked = spawn_many(&rig.validator, &token);
     settle().await;
     asked.shutdown().await;
     rig.keys.release();
@@ -611,22 +609,6 @@ async fn keys_are_fetched_again_when_the_clock_goes_back() -> TestResult {
     Ok(())
 }
 
-async fn settle() {
-    for _ in 0..100 {
-        yield_now().await;
-    }
-}
-
-fn spawn_many(rig: &Rig, token: &str) -> JoinSet<Result<Claims, TokenError>> {
-    let mut asked = JoinSet::new();
-    for _ in 0..50 {
-        let validator = Arc::clone(&rig.validator);
-        let token = token.to_owned();
-        asked.spawn(async move { validator.validate(&token).await });
-    }
-    asked
-}
-
 #[tokio::test]
 async fn many_unknown_kids_at_once_cause_one_fetch() -> TestResult {
     let held = Signer::new("k1")?;
@@ -641,7 +623,7 @@ async fn many_unknown_kids_at_once_cause_one_fetch() -> TestResult {
             rig.keys.fail();
         }
         rig.keys.stick();
-        let asked = spawn_many(&rig, &unknown.sign(&claims())?);
+        let asked = spawn_many(&rig.validator, &unknown.sign(&claims())?);
         settle().await;
         rig.keys.release();
         let told = if fails { CANNOT_TELL } else { BADLY_SIGNED };
@@ -658,7 +640,7 @@ async fn a_fetch_that_fails_late_is_not_retried_by_those_who_waited() -> TestRes
     let unknown = Signer::new("k1")?;
     let rig = rig(&[]);
     rig.keys.stick();
-    let asked = spawn_many(&rig, &unknown.sign(&claims())?);
+    let asked = spawn_many(&rig.validator, &unknown.sign(&claims())?);
     settle().await;
     rig.clock.advance(RETRY);
     rig.keys.fail();
@@ -679,7 +661,7 @@ async fn a_held_key_works_while_a_fetch_is_stuck() -> TestResult {
     rig.validate(&token).await?;
     rig.clock.advance(REFETCH);
     rig.keys.stick();
-    let asked = spawn_many(&rig, &unknown.sign(&claims())?);
+    let asked = spawn_many(&rig.validator, &unknown.sign(&claims())?);
     settle().await;
     assert_eq!(rig.keys.fetches(), 2);
     assert_eq!(rig.validate(&token).await, Ok(alice()));
@@ -695,7 +677,7 @@ async fn a_caller_that_leaves_does_not_stop_the_fetch() -> TestResult {
     let rig = rig(&[&signer]);
     let token = signer.sign(&claims())?;
     rig.keys.stick();
-    let mut asked = spawn_many(&rig, &token);
+    let mut asked = spawn_many(&rig.validator, &token);
     settle().await;
     asked.shutdown().await;
     rig.keys.release();

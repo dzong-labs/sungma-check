@@ -416,7 +416,7 @@ async fn a_writer_that_is_stuck_holds_up_no_request_for_longer() -> TestResult {
     let service = world.serve(JsonLines::new(writer)?);
     let asked = request("billing", about_bob());
     let answered = service.answer(asked).await;
-    assert_eq!(answered.answer, Answer::Error { retry: true });
+    assert_eq!(answered, Answer::Error { retry: true });
     assert!(written.lines()?.is_empty());
     release.send(())?;
     Ok(())
@@ -429,8 +429,9 @@ async fn it_is_reached_by_a_flush_that_records_nothing() -> TestResult {
         written: written.clone(),
         failed: false,
     })?;
-    assert!(!lines.reach().await);
-    assert!(lines.reach().await);
+    let failed = lines.reach().await.map_err(|error| error.0);
+    assert_eq!(failed, Err("full".into()));
+    assert_eq!(lines.reach().await, Ok(()));
     assert!(written.lines()?.is_empty());
     Ok(())
 }
@@ -447,7 +448,7 @@ async fn a_writer_that_is_stuck_is_not_reached() -> TestResult {
         tokio::select! {
             biased;
             recorded = lines.record(&recorded) => recorded.is_ok(),
-            reached = lines.reach() => reached,
+            reached = lines.reach() => reached.is_ok(),
         }
     })
     .await;

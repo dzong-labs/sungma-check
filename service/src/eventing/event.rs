@@ -75,7 +75,7 @@ impl fmt::Display for Unrecorded {
 impl Error for Unrecorded {}
 
 pub trait ReachableStore {
-    fn reach(&self) -> impl Future<Output = bool> + Send;
+    fn reach(&self) -> impl Future<Output = Result<(), Unrecorded>> + Send;
 }
 
 pub trait EventStore<P> {
